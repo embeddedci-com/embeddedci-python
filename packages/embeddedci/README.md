@@ -327,7 +327,8 @@ cloud connection; over plaintext Ethernet or Wi-Fi the pod refuses (`PodLockedEr
 ### Signature locks
 
 Firmware with the `sig_lock` feature can lock its signature policy for good. Two locks exist, and
-**neither can be undone in software**: only a USB DFU install of the release file clears them.
+**no network command undoes them**: only `sig-lock clear confirm` on the pod's USB serial console
+clears them. A USB DFU install does not.
 
 ```python
 lock = bp.sig_lock()                        # SigLock: sig_policy, keys, revoked_release_keys

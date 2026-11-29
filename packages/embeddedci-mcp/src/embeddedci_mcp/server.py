@@ -2313,14 +2313,16 @@ async def lan_tls(
 async def sig_lock(
     require_pq: Annotated[bool, Field(description=(
         "True: from now on the pod accepts only format 2 (post-quantum, .sig2) firmware manifests. "
-        "CANNOT BE UNDONE: only a USB DFU install clears it. Needs confirm='require-pq'. The pod "
+        "CANNOT BE UNDONE over the network: only the pod's USB serial console clears it. Needs "
+        "confirm='require-pq'. The pod "
         "refuses it unless its running firmware was installed from a format 2 manifest."))] = False,
     force: Annotated[bool, Field(description=(
         "With require_pq: set it even when the running firmware was not installed from a format 2 "
         "manifest, which can leave the pod unable to update. The reply has a warning."))] = False,
     revoke: Annotated[Optional[str], Field(description=(
         "A signing key id (16 hex digits) to revoke, from the keys this tool lists. CANNOT BE "
-        "UNDONE: only a USB DFU install clears it. Needs kind and confirm='revoke-key'."))] = None,
+        "UNDONE over the network: only the pod's USB serial console clears it. Needs kind and "
+        "confirm='revoke-key'."))] = None,
     kind: Annotated[Optional[Literal["ed25519", "lms", "lms-release"]], Field(description=(
         "With revoke: the kind of key."))] = None,
     confirm: Annotated[Optional[str], Field(description=(
@@ -2328,7 +2330,8 @@ async def sig_lock(
         "give it after the user said yes."))] = None,
 ) -> m.SigLockResult:
     """Read the pod's signature policy and signing keys (no arguments), or lock it. require_pq and
-    revoke CANNOT BE UNDONE: only a USB DFU install of the release file clears them. Ask the user
+    revoke CANNOT BE UNDONE over the network: only `sig-lock clear confirm` on the pod's USB serial
+    console clears them (a DFU install does not). Ask the user
     before using either, say what it does, and pass the confirm word only after they agreed. Never
     use them on your own. Over LAN the computer must be paired; the cloud needs an organization
     owner or admin. Refusals read 'sig_lock: <why>'. Needs pod firmware with sig_lock."""

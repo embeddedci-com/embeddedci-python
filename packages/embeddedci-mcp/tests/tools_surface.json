@@ -5844,7 +5844,7 @@
         },
         "require_pq": {
           "default": false,
-          "description": "True: from now on the pod accepts only format 2 (post-quantum, .sig2) firmware manifests. CANNOT BE UNDONE: only a USB DFU install clears it. Needs confirm='require-pq'. The pod refuses it unless its running firmware was installed from a format 2 manifest.",
+          "description": "True: from now on the pod accepts only format 2 (post-quantum, .sig2) firmware manifests. CANNOT BE UNDONE over the network: only the pod's USB serial console clears it. Needs confirm='require-pq'. The pod refuses it unless its running firmware was installed from a format 2 manifest.",
           "title": "Require Pq",
           "type": "boolean"
         },
@@ -5858,7 +5858,7 @@
             }
           ],
           "default": null,
-          "description": "A signing key id (16 hex digits) to revoke, from the keys this tool lists. CANNOT BE UNDONE: only a USB DFU install clears it. Needs kind and confirm='revoke-key'.",
+          "description": "A signing key id (16 hex digits) to revoke, from the keys this tool lists. CANNOT BE UNDONE over the network: only the pod's USB serial console clears it. Needs kind and confirm='revoke-key'.",
           "title": "Revoke"
         }
       },

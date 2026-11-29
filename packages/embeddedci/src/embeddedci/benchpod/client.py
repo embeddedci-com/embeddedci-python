@@ -1966,7 +1966,8 @@ class BenchPod:
         ``sig_lock(revoke="<16 hex>", kind="ed25519"|"lms"|"lms-release", confirm="revoke-key")``
         revokes a signing key.
 
-        Both locks **cannot be undone in software**: only a USB DFU install clears them. The exact
+        No network command undoes either lock: only ``sig-lock clear confirm`` on the pod's USB serial
+        console clears them (a USB DFU install does not). The exact
         ``confirm`` word is required (``ValueError`` otherwise). Needs the cloud, USB or a paired
         LAN computer, as an organization owner or admin. A pod that refuses raises
         :class:`FirmwareError` (``sig_lock: <why>``)."""

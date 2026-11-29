@@ -4,7 +4,7 @@
 
 - **`sig_lock` tool**: reads the pod's signature policy and signing keys, or locks it with `require_pq`
   (only format 2 manifests, `force` to set it anyway) or `revoke` (`kind` `ed25519`, `lms` or
-  `lms-release`). Neither lock can be undone (only a USB DFU install clears them), so the tool
+  `lms-release`). Neither lock can be undone over the network (only the pod's USB serial console clears them), so the tool
   needs the exact `confirm` word and its description tells the agent to ask the user first.
   Needs embeddedci with `BenchPod.sig_lock` and pod firmware with `sig_lock`.
 
