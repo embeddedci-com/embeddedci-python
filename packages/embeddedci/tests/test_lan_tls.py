@@ -273,6 +273,8 @@ def test_a_refused_handshake_is_retried_then_named(monkeypatch, pin_dir):
     try:
         with pytest.raises(ConnectionClosedError, match="refused the TLS connection"):
             t.command({"cmd": "ping"})
-        assert len(accepted) == 4  # the first try and 3 retries
+        # The first try and 3 retries. A reset that lands during the TCP connect itself is
+        # retried by the dialer too, so one more accept is possible.
+        assert 4 <= len(accepted) <= 5
     finally:
         srv.close()
