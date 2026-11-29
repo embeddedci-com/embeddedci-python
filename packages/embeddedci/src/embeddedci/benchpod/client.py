@@ -124,7 +124,7 @@ from .lease import DEFAULT_LEASE_TTL, DEFAULT_LEASE_WAIT, DeviceLease
 from .lowlevel import LowLevel
 from .power import PowerProfile, PowerProfileSession
 from .replay import DacHandle, Fault, ReplayHandle, normalize_fault
-from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, MacAddresses, SigLock, Trigger
+from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, LoaderUpdate, MacAddresses, SigLock, Trigger
 from .wiring import Signal, Wiring
 from .state import (
     AdcRangeState,
@@ -1996,6 +1996,22 @@ class BenchPod:
             raise ValueError('sig_lock: revoking a key cannot be undone; pass confirm="revoke-key"')
         return SigLock.from_reply(self.command({"cmd": "sig_lock", "revoke": revoke.lower(),
                                                 "kind": kind, "confirm": confirm}))
+
+    def loader_update(self, *, confirm: Optional[str] = None) -> "LoaderUpdate":
+        """Check, or write, the boot loader of the running release (feature ``loader_update``).
+
+        ``loader_update()`` only checks: ``result`` is ``would-update``, ``same`` or a refusal word
+        (``reason`` says why). ``loader_update(confirm="update-loader")`` writes the loader of the
+        running release over the running loader (``us`` is how long the write took); it runs from the
+        next reset. **A power cut during the write (about 0.1 s) leaves no working loader**: the pod
+        then needs BOOT0 and USB DFU. Any other ``confirm`` raises ``ValueError``. Needs the cloud,
+        USB or a paired LAN computer, as an organization owner or admin. A pod that refuses the write
+        raises :class:`FirmwareError` (``loader_update: <why>``)."""
+        if confirm is None:
+            return LoaderUpdate.from_reply(self.command({"cmd": "loader_update"}))
+        if confirm != "update-loader":
+            raise ValueError('loader_update: writing the loader needs confirm="update-loader"')
+        return LoaderUpdate.from_reply(self.command({"cmd": "loader_update", "confirm": confirm}))
 
     # -- LAN pairing ----------------------------------------------------------
 

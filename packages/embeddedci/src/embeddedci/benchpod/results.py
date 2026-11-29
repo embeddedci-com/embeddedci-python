@@ -455,6 +455,7 @@ class SigKey:
     kind: str       # "ed25519" or "lms"
     key_id: str     # 16 hex digits
     revoked: bool = False
+    in_loader: Optional[bool] = None   # the running boot loader trusts it too; None: no loader info
 
 
 @dataclass(frozen=True)
@@ -465,6 +466,7 @@ class SigLock:
     keys: Tuple[SigKey, ...] = ()
     revoked_release_keys: Tuple[str, ...] = ()
     warning: str = ""                        # set when ``force`` was needed
+    loader_version: Optional[int] = None     # the running boot loader's version; None when not reported
 
     @property
     def pq_required(self) -> bool:
@@ -475,8 +477,43 @@ class SigLock:
     def from_reply(cls, data: Any) -> "SigLock":
         d = data if isinstance(data, dict) else {}
         keys = tuple(SigKey(kind=str(k.get("kind") or ""), key_id=str(k.get("key_id") or ""),
-                            revoked=bool(k.get("revoked")))
+                            revoked=bool(k.get("revoked")),
+                            in_loader=None if k.get("in_loader") is None else bool(k.get("in_loader")))
                      for k in (d.get("keys") or []) if isinstance(k, dict))
         return cls(sig_policy=str(d.get("sig_policy") or ""), keys=keys,
                    revoked_release_keys=tuple(str(x) for x in (d.get("revoked_release_keys") or [])),
-                   warning=str(d.get("warning") or ""))
+                   warning=str(d.get("warning") or ""),
+                   loader_version=None if d.get("loader_version") is None else int(d["loader_version"]))
+
+
+@dataclass(frozen=True)
+class LoaderUpdate:
+    """The boot loader check or update (:meth:`BenchPod.loader_update`, feature ``loader_update``)."""
+
+    result: str                              # "would-update", "done", "same" or a refusal word
+    loader_version: Optional[int] = None     # the running loader's version
+    release_loader_version: Optional[int] = None   # the loader in this firmware's release file
+    reason: str = ""                         # why not, for a refusal word
+    sectors: Optional[int] = None            # sectors written (after a write)
+    us: Optional[int] = None                 # microseconds the write took (after a write)
+
+    @property
+    def would_update(self) -> bool:
+        """True when a write would replace the loader."""
+        return self.result == "would-update"
+
+    @property
+    def done(self) -> bool:
+        """True when the loader was written; it runs from the next reset."""
+        return self.result == "done"
+
+    @classmethod
+    def from_reply(cls, data: Any) -> "LoaderUpdate":
+        d = data if isinstance(data, dict) else {}
+
+        def opt(key: str) -> Optional[int]:
+            return None if d.get(key) is None else int(d[key])
+
+        return cls(result=str(d.get("result") or ""), loader_version=opt("loader_version"),
+                   release_loader_version=opt("release_loader_version"),
+                   reason=str(d.get("reason") or ""), sectors=opt("sectors"), us=opt("us"))

@@ -2341,8 +2341,34 @@ async def sig_lock(
                             force=force)
         return m.SigLockResult(
             sig_policy=lock.sig_policy, pq_required=lock.pq_required,
-            keys=[m.SigKeyInfo(kind=k.kind, key_id=k.key_id, revoked=k.revoked) for k in lock.keys],
-            revoked_release_keys=list(lock.revoked_release_keys), warning=lock.warning)
+            keys=[m.SigKeyInfo(kind=k.kind, key_id=k.key_id, revoked=k.revoked, in_loader=k.in_loader)
+                  for k in lock.keys],
+            revoked_release_keys=list(lock.revoked_release_keys), warning=lock.warning,
+            loader_version=lock.loader_version)
+
+    return await _call(op)
+
+
+@mcp.tool(annotations=_ann("Update the boot loader", destructive=True))
+async def loader_update(
+    confirm: Annotated[Optional[str], Field(description=(
+        "Omit to only check. 'update-loader' writes the loader. Only give it after the user said "
+        "yes."))] = None,
+) -> m.LoaderUpdateResult:
+    """Check (no arguments) or write the boot loader of the running firmware release over the
+    running loader, so a loader with new signing keys or fixes gets onto the pod without USB DFU.
+    The write REPLACES THE BOOT LOADER: a power cut during it (about 0.1 s) leaves the pod with no
+    working loader and it then needs BOOT0 + USB DFU to recover. Check first and read the result;
+    ask the user before writing, say what it does, and pass confirm='update-loader' only after they
+    agreed. Never write on your own. The loader runs from the next reset (reboot). Over LAN the
+    computer must be paired; the cloud needs an organization owner or admin. Refusals read
+    'loader_update: <why>'. Needs pod firmware with loader_update."""
+    def op() -> m.LoaderUpdateResult:
+        pod = SESSION.require()
+        r = pod.loader_update(confirm=confirm)
+        return m.LoaderUpdateResult(
+            result=r.result, loader_version=r.loader_version,
+            release_loader_version=r.release_loader_version, reason=r.reason, sectors=r.sectors, us=r.us)
 
     return await _call(op)
 

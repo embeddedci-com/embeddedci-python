@@ -146,6 +146,7 @@
     "lan_tls": "(self) -> \"'LanTls'\"",
     "leased": "property",
     "load_wiring": "(self, name: 'Optional[str]' = None) -> 'Wiring'",
+    "loader_update": "(self, *, confirm: 'Optional[str]' = None) -> \"'LoaderUpdate'\"",
     "local_lease": "(self) -> 'LocalLease'",
     "log_level": "(self) -> 'str'",
     "loop_input": "(self, input_code: 'Optional[int]' = None, *, source: 'Optional[LoopSource]' = None, step: 'Optional[int]' = None) -> 'LoopState'",
@@ -862,6 +863,19 @@
     ],
     "to_dict": "(self) -> 'Dict[str, str]'"
   },
+  "LoaderUpdate": {
+    "__fields__": [
+      "result",
+      "loader_version",
+      "release_loader_version",
+      "reason",
+      "sectors",
+      "us"
+    ],
+    "done": "property",
+    "from_reply": "(cls, data: 'Any') -> \"'LoaderUpdate'\"",
+    "would_update": "property"
+  },
   "LocalLease": {
     "__fields__": [
       "held",
@@ -1243,7 +1257,8 @@
     "__fields__": [
       "kind",
       "key_id",
-      "revoked"
+      "revoked",
+      "in_loader"
     ]
   },
   "SigLock": {
@@ -1251,7 +1266,8 @@
       "sig_policy",
       "keys",
       "revoked_release_keys",
-      "warning"
+      "warning",
+      "loader_version"
     ],
     "from_reply": "(cls, data: 'Any') -> \"'SigLock'\"",
     "pq_required": "property"
@@ -1826,6 +1842,7 @@
     "LanClients",
     "LanTls",
     "LibraryEntry",
+    "LoaderUpdate",
     "LocalLease",
     "LoopInputMap",
     "LoopSource",

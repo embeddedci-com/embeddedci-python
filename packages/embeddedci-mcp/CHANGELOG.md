@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`loader_update` tool**: checks (no arguments) or writes the boot loader of the running release over
+  the running loader, so a loader with new signing keys or fixes gets onto a pod without USB DFU. A power
+  cut during the write leaves the pod needing BOOT0 and USB DFU, so the tool needs the exact `confirm`
+  word and its description tells the agent to check first and ask the user before writing. `sig_lock`
+  also reports `in_loader` per key and `loader_version`. Needs embeddedci with `BenchPod.loader_update`
+  and pod firmware with `loader_update`.
+
 - **`sig_lock` tool**: reads the pod's signature policy and signing keys, or locks it with `require_pq`
   (only format 2 manifests, `force` to set it anyway) or `revoke` (`kind` `ed25519`, `lms` or
   `lms-release`). Neither lock can be undone over the network (only the pod's USB serial console clears them), so the tool

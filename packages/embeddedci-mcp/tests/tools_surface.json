@@ -4043,6 +4043,34 @@
       "type": "object"
     }
   },
+  "loader_update": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Update the boot loader"
+    },
+    "input": {
+      "properties": {
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Omit to only check. 'update-loader' writes the loader. Only give it after the user said yes.",
+          "title": "Confirm"
+        }
+      },
+      "title": "loader_updateArguments",
+      "type": "object"
+    }
+  },
   "log_level": {
     "annotations": {
       "destructiveHint": false,
