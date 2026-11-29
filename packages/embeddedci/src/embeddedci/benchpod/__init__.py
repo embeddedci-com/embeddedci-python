@@ -176,7 +176,7 @@ from .lease import DeviceLease
 from .lowlevel import LowLevel
 from .power import PowerProfile, PowerProfileSession
 from .replay import DacHandle, Fault, ReplayHandle, Segment
-from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, MacAddresses, SigKey, SigLock, Trigger
+from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, LoaderUpdate, MacAddresses, SigKey, SigLock, Trigger
 from .transport.tls import delete_pin as forget_lan_tls, trust_lan_tls
 from .server_api import ServerApi, ServerApiError, ServerPermissionDeniedError
 from .state import (
@@ -312,6 +312,7 @@ __all__ = [
     "LanTls",
     "SigKey",
     "SigLock",
+    "LoaderUpdate",
     "MacAddresses",
     "TlsDowngradeError",
     "TlsPinMismatchError",

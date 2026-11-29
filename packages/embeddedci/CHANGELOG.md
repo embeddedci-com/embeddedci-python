@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`BenchPod.loader_update`** (firmware feature `loader_update`): `loader_update()` checks whether the
+  boot loader of the running release would replace the running one; `loader_update(confirm="update-loader")`
+  writes it (it runs from the next reset). A power cut during the write (about 0.1 s) leaves the pod
+  needing BOOT0 and USB DFU, so any other `confirm` raises `ValueError` before anything is sent. Returns
+  `LoaderUpdate`. `SigKey.in_loader` and `SigLock.loader_version` (both `None` when the pod does not
+  report them) show whether the running loader trusts each key and its version.
+
 - **`BenchPod.sig_lock`** (firmware feature `sig_lock`): reads the signature policy and keys, locks the pod
   to format 2 (post-quantum) manifests (`require_pq`, with `force`) or revokes a signing key
   (`revoke`, `kind`). Neither lock can be undone in software, so the exact `confirm` word is

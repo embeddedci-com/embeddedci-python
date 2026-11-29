@@ -1039,6 +1039,8 @@ class SigKeyInfo(BaseModel):
     kind: str = Field(description='"ed25519" or "lms".')
     key_id: str = Field(description="The key id (16 hex digits).")
     revoked: bool = Field(description="True: manifests signed with this key are refused.")
+    in_loader: Optional[bool] = Field(None, description=(
+        "Whether the running boot loader trusts this key too; null when the pod reports no loader."))
 
 
 class SigLockResult(BaseModel):
@@ -1048,6 +1050,20 @@ class SigLockResult(BaseModel):
     keys: List[SigKeyInfo] = Field(default_factory=list, description="The signing keys this firmware trusts.")
     revoked_release_keys: List[str] = Field(default_factory=list, description="Revoked HSS release key ids.")
     warning: str = Field("", description="Set when require_pq was forced.")
+    loader_version: Optional[int] = Field(None, description="The running boot loader's version; null when not reported.")
+
+
+class LoaderUpdateResult(BaseModel):
+    """The boot loader check or update (firmware feature loader_update)."""
+    result: str = Field(description=(
+        '"would-update" (check: a write would replace the loader), "done" (written, runs from the next '
+        'reset), "same", or a refusal word (not-confirmed, unsigned, need-format2, bad-image, no-policy, '
+        'downgrade, missing-key, low-supply, busy, no-loader).'))
+    loader_version: Optional[int] = Field(None, description="The running loader's version.")
+    release_loader_version: Optional[int] = Field(None, description="The loader version in this firmware's release file.")
+    reason: str = Field("", description="Why not, for a refusal word.")
+    sectors: Optional[int] = Field(None, description="Sectors written (after a write).")
+    us: Optional[int] = Field(None, description="Microseconds the write took (after a write).")
 
 
 class LogLevelResult(BaseModel):

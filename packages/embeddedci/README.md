@@ -343,6 +343,24 @@ manifest; `force=True` sets it anyway (`SigLock.warning` says so). Both locks ne
 cloud, the USB link or a paired LAN computer as an organization owner or admin. A refusal raises
 `FirmwareError` (`sig_lock: <why>`).
 
+### Boot loader update
+
+Firmware with the `loader_update` feature can write the boot loader of its running release over the
+running loader, so a loader with new signing keys or fixes gets onto a pod without USB DFU. An OTA
+installs only the firmware.
+
+```python
+r = bp.loader_update()                      # LoaderUpdate: check only
+r.result                                    # "would-update", "same" or a refusal word (r.reason says why)
+bp.loader_update(confirm="update-loader")   # write; r.done, r.us (about 0.1 s). Runs from the next reset
+```
+
+**A power cut during the write leaves the pod without a working loader**: it then needs BOOT0 and USB
+DFU. Any other `confirm` raises `ValueError` before anything is sent. `sig_lock()` shows `loader_version`
+and, per key, `in_loader` (the running loader trusts it too). The pod needs the cloud, the USB link or a
+paired LAN computer as an organization owner or admin; a refused write raises `FirmwareError`
+(`loader_update: <why>`).
+
 ### LAN pairing
 
 From firmware 4.0.1 the pod answers only status to a computer on Ethernet or Wi-Fi that is not
@@ -3113,7 +3131,7 @@ lease_wait=600.0, lease_ttl=120, wiring=None, lease_purpose=None)`. A context ma
 
 | Area | Methods and properties |
 |---|---|
-| Connection and device | `ping()`, `status()`, `diag()` (heap, per-task stacks, network-stack and console counters: the `diag` command), `mac_addresses(status=None)` (the Ethernet and Wi-Fi MACs, see [MAC addresses](#mac-addresses-managed-networks)), `capabilities`, `refresh_capabilities()` (drop the cached capabilities and read them again), `close()`, `leased` (true while this client holds a lease, see [Device leases](#device-leases)), `local_lease()` (the pod's own lease: `LocalLease`), `wiring`, `save_wiring(wiring=None, name=None)` (store a wiring profile on the pod; firmware before 3.10.8: on embeddedci.com), `signal(name)`, `fpga_image(image)`, `has_bus_masters()` (the running gateware image has SWD, JTAG, the SPI and I2C masters: gateware before v65, or the loop and deep-replay images), `usb_cc()`, `usb_network(on=None)` (the USB network setting; `False` turns the adapter off over the USB link), `lan_tls()`, `set_lan_tls_https_only(on)`, `regenerate_lan_tls()`, `set_lan_tls_cert(cert_pem, key_pem)` (the LAN API over TLS, see [TLS on the LAN](#tls-on-the-lan)), `sig_lock(...)` (read or set the signature locks, see [Signature locks](#signature-locks)) |
+| Connection and device | `ping()`, `status()`, `diag()` (heap, per-task stacks, network-stack and console counters: the `diag` command), `mac_addresses(status=None)` (the Ethernet and Wi-Fi MACs, see [MAC addresses](#mac-addresses-managed-networks)), `capabilities`, `refresh_capabilities()` (drop the cached capabilities and read them again), `close()`, `leased` (true while this client holds a lease, see [Device leases](#device-leases)), `local_lease()` (the pod's own lease: `LocalLease`), `wiring`, `save_wiring(wiring=None, name=None)` (store a wiring profile on the pod; firmware before 3.10.8: on embeddedci.com), `signal(name)`, `fpga_image(image)`, `has_bus_masters()` (the running gateware image has SWD, JTAG, the SPI and I2C masters: gateware before v65, or the loop and deep-replay images), `usb_cc()`, `usb_network(on=None)` (the USB network setting; `False` turns the adapter off over the USB link), `lan_tls()`, `set_lan_tls_https_only(on)`, `regenerate_lan_tls()`, `set_lan_tls_cert(cert_pem, key_pem)` (the LAN API over TLS, see [TLS on the LAN](#tls-on-the-lan)), `sig_lock(...)` (read or set the signature locks, see [Signature locks](#signature-locks)), `loader_update(confirm=None)` (check, or write, the boot loader, see [Boot loader update](#boot-loader-update)) |
 | LA voltage | `set_la_voltage(volts)`, `get_la_voltage()` |
 | Power and reset | `power_on(supply=None, *, delay=None)`, `power_off(supply=None, *, delay=None)`, `target_power(supply=None, *, on, delay=None)`, `target_status()`, `power_status()`, `measure_power(duration, *, supply=None, rate_hz=500.0, keep_samples=0, monitor=None)`, `power_profile(*, supply=None, rate_hz=500.0, keep_samples=4096, max_duration=60.0, monitor=None)`, `reset_target(*, pulse=0.1)`, `set_reset(asserted)`, `reset_state()` |
 | USB host and flashing | `usb_host(enable=True, *, port=None, timeout_s=60)`, `usb_host_status()`, `usb_wait_device(vid=None, pid=None, timeout=10)`, `usb_flash(file, *, address=None, name=None, leave=True, mode=None, port=None, timeout=None, device_timeout=10, progress=None, verify=False)`, `usb_flash_status()`, `usb_flash_abort()`, `usb_check(test, *, count=None, off_ms=None, timeout_ms=None, duration_ms=None, settle_ms=None, port=None, device_timeout=10, timeout=None, progress=None)`, `usb_check_status()`, `usb_check_abort()`, `usb_hid_interfaces()`, `usb_hid_capture(enable=True)`, `usb_hid_read(count=1, timeout=2.0, instance=None)` (see [USB host mode and USB flashing](#usb-host-mode-and-usb-flashing)) |
@@ -3150,7 +3168,8 @@ few built from other shapes); `to_dict()` goes the other way where a type is sen
 | `ResetState` | `reset_target`, `set_reset`, `reset_state` | `asserted`, `supported` |
 | `MacAddresses` | `mac_addresses` | `eth_mac`, `wifi_mac` (None while not known), `has_wifi`, `source` (`pod`, `server` or empty) |
 | `LanTls` | `lan_tls`, `set_lan_tls_https_only`, `regenerate_lan_tls`, `set_lan_tls_cert` | `port`, `https_only`, `sessions`, `origin` (`generated`/`user`), `key`, `subject`, `san`, `not_after`, `sha256` (what clients pin), `error` (no certificate) |
-| `SigLock`, `SigKey` | `sig_lock` | `sig_policy` (`pq-required` or `format1-allowed`), `pq_required`, `keys` (`SigKey`: `kind`, `key_id`, `revoked`), `revoked_release_keys`, `warning` |
+| `SigLock`, `SigKey` | `sig_lock` | `sig_policy` (`pq-required` or `format1-allowed`), `pq_required`, `keys` (`SigKey`: `kind`, `key_id`, `revoked`, `in_loader`), `revoked_release_keys`, `warning`, `loader_version` |
+| `LoaderUpdate` | `loader_update` | `result` (`would-update`, `done`, `same` or a refusal word), `would_update`, `done`, `loader_version`, `release_loader_version`, `reason`, `sectors`, `us` |
 | `LanClients` | `lan_clients`, `pair` | `pairing` (computers on the LAN must be paired), `count`, `max`, `clients` (`LanClient`: `name`, `spki_sha256`, `this`), `has(spki_sha256)` |
 | `DetectResult` | `detect` | `powered`, `findings`, `skipped`, `notes`, `to_dict()` |
 | `DetectFinding` | `DetectResult.findings` | `method`, `chip`, `vendor`, `core`, `id`, `confidence`, `pins`, `raw`, `invasive`, `summary`, `to_dict()` |
