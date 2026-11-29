@@ -4,7 +4,7 @@
   "revision": 23,
   "api": 2,
   "min_client_api": 2,
-  "table_sha256": "d428a65a75c673b2337e367d045fe53402d9e44b40b72983138d9fb2ed2d9740",
+  "table_sha256": "31a67fb2210ec7acb55d7ff24c0e3dc3ed0f58b9b7fef1c5c3aea81d5af5de9a",
   "floor": "3.9.2",
   "docs_base": "https://github.com/embeddedci-com/benchpod-firmware/blob/main/docs/",
   "facts": {
@@ -180,6 +180,11 @@
       "firmware": "4.0.7",
       "gateware": 68,
       "date": "2026-11-26"
+    },
+    {
+      "firmware": "4.0.8",
+      "gateware": 68,
+      "date": "2026-11-29"
     }
   ],
   "features": {
@@ -915,13 +920,13 @@
     },
     "reboot": {
       "rev": 23,
-      "firmware": "next",
+      "firmware": "4.0.8",
       "board": "any",
       "docs": "API.md#reboot--restart-the-pod"
     },
     "reboot_hard": {
       "rev": 23,
-      "firmware": "next",
+      "firmware": "4.0.8",
       "board": "any",
       "requires": [
         "power_cycle"

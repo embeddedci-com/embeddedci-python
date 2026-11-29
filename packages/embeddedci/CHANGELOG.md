@@ -1,6 +1,6 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.0.8
 
 - **Cloud connections are kept.** A cloud command reuses its HTTPS connection (keep-alive) instead of
   a new TCP and TLS handshake per command; the tunnel WebSocket pings the server every 30 s so a quiet
