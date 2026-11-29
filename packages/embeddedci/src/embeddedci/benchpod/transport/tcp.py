@@ -1,11 +1,18 @@
 """JSON-over-TCP transport (wifi/network): TLS on 8443 for a LAN address, plaintext 8080 on the
 pod's USB network adapter or when the port is given (see :mod:`.tls`).
 
-Mirrors the Go ``tcpclient``: each command dials a fresh connection (the
-firmware serves one client at a time), disables Nagle, sends one JSON line and
-reads the reply. ``dap_start`` is special — after its ack the same socket
-switches to a raw length-framed CMSIS-DAP stream, so the ack must be read one
-byte at a time so no DAP bytes are swallowed.
+Commands (:meth:`TcpTransport.command`) go over one connection that the transport keeps open,
+like a test instrument's socket session: a TLS handshake costs the pod 0.2 to 0.3 s and a TLS 1.3
+resumption still about 0.15 s (it repeats the key exchange), so a connection per command made every
+command that much slower. Before each command a closed connection (the pod rebooted, or dropped it)
+is noticed and dialed again; a reused connection that is lost before any byte of the reply is dialed
+again once and the command sent once more. Commands from several threads share it: each sends as
+soon as it can and waits for its own reply (the pod answers a connection's requests in order, and one
+task on the pod runs every command anyway, so more connections would add handshakes and take its few
+TLS sessions without running anything sooner). Captures, uploads, the UART proxy and DAP keep their
+own connections. Nagle is off. ``dap_start`` is special: after its ack the same socket
+switches to a raw length-framed CMSIS-DAP stream, so the ack must be read one byte at a time so no
+DAP bytes are swallowed.
 
 A host name is resolved once per transport (IPv4 first, see :func:`resolve_host`) and the address
 is reused for the following connections; a connect that fails resolves the name again, so a pod
@@ -17,8 +24,13 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
+import random
+import select
 import socket
+import ssl
+import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional
@@ -34,9 +46,15 @@ from ..protocol import encode_request, parse_reply, raise_for_status
 from .base import RawLink, Transport, request_timeout
 from . import tls as _tls
 
+_log = logging.getLogger(__name__)
+
 DEFAULT_DIAL_TIMEOUT = 10.0  # total budget to establish a connection
 _DIAL_ATTEMPT_TIMEOUT = 0.5
-_DIAL_RETRY_BACKOFF = 0.1
+_DIAL_RETRY_BACKOFF = 0.1      # the first retry's wait; it doubles up to _DIAL_RETRY_MAX, with jitter
+_DIAL_RETRY_MAX = 1.0
+#: TCP keep-alive on every connection: a kept connection whose pod vanished (power, cable) is noticed
+#: in about 30 s instead of at the next command's timeout. The pod probes from its side too.
+_KEEPALIVE_IDLE_S, _KEEPALIVE_INTERVAL_S, _KEEPALIVE_COUNT = 20, 5, 3
 #: Floor for an upload's timeout (``load_bin``): the pod acknowledges a large upload slowly.
 _UPLOAD_TIMEOUT = 60.0
 _LINK_LOST = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
@@ -58,6 +76,62 @@ def _io_errors(what: str, timeout: Optional[float]) -> Iterator[None]:
         raise ConnectionClosedError(f"{what}: the connection was lost ({exc})") from exc
     except OSError as exc:
         raise TransportError(f"{what}: {exc}") from exc
+
+
+def _keepalive(sock: socket.socket) -> None:
+    """TCP keep-alive with short timers where the platform lets us set them."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except (OSError, AttributeError):
+        return
+    idle = getattr(socket, "TCP_KEEPIDLE", None) or getattr(socket, "TCP_KEEPALIVE", None)  # macOS
+    for opt, val in ((idle, _KEEPALIVE_IDLE_S),
+                     (getattr(socket, "TCP_KEEPINTVL", None), _KEEPALIVE_INTERVAL_S),
+                     (getattr(socket, "TCP_KEEPCNT", None), _KEEPALIVE_COUNT)):
+        if opt is None:
+            continue
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, opt, val)
+        except (OSError, AttributeError):
+            pass
+
+
+def _close_quietly(sock: socket.socket) -> None:
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
+def _peer_closed(sock: socket.socket) -> bool:
+    """Whether a kept connection is no longer usable: the pod closed or reset it, or sent bytes
+    nobody asked for. Never blocks. A TLS record that carries no data (a TLS 1.3 session ticket)
+    is read and is not a reason."""
+    try:
+        if sock.fileno() < 0:
+            return True
+        readable, _, _ = select.select([sock], [], [], 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return True
+    if not readable and not (isinstance(sock, ssl.SSLSocket) and sock.pending()):
+        return False
+    old = sock.gettimeout()
+    try:
+        sock.setblocking(False)
+        if isinstance(sock, ssl.SSLSocket):
+            sock.recv(1)
+        else:
+            sock.recv(1, socket.MSG_PEEK)
+        return True  # b"" (closed) or unasked bytes: either way start again
+    except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
+        return False
+    except OSError:
+        return True
+    finally:
+        try:
+            sock.settimeout(old)
+        except OSError:
+            pass
 
 
 def _is_ip_literal(host: str) -> bool:
@@ -156,6 +230,20 @@ class TcpTransport(Transport):
         self.tls_ca = tls_ca if tls_ca is not None else (os.environ.get("BENCHPOD_TLS_CA") or None)
         #: Host name -> its resolved addresses, reused until a connect to them fails.
         self._resolved: Dict[str, List[str]] = {}
+        #: The kept command connection (see the module docstring) and its read buffer. Sends and
+        #: tickets under the send lock; the reading turn (the next ticket to read) under _cmd_turn;
+        #: _cmd_gen changes whenever the connection is dropped, failing every request waiting on it.
+        self._cmd_sock: Optional[socket.socket] = None
+        self._cmd_buf = bytearray()
+        self._cmd_send_lock = threading.Lock()
+        self._cmd_turn = threading.Condition()
+        self._cmd_gen = 0
+        self._cmd_next_ticket = 0
+        self._cmd_next_read = 0
+        self._cmd_inflight = 0
+        self._cmd_last: Any = None
+        #: Connections dialed for commands, kept or not (for tests and diagnostics).
+        self.command_dials = 0
 
     # -- connection helpers -------------------------------------------------
 
@@ -183,17 +271,29 @@ class TcpTransport(Transport):
             assert p.plain is not None
             self.last_tls = False
             return self._connect(p.plain, self.dial_timeout, io_timeout)
-        raw = self._connect(tls_to, self.dial_timeout, io_timeout)
-        try:
-            sock = _tls.wrap(raw, tls_to[0], tls_to[1], ca=self.tls_ca)
-        except BenchPodError:
-            raw.close()
-            raise
-        except (OSError, ValueError) as exc:  # ssl.SSLError is an OSError
-            raw.close()
-            raise TransportError(f"TLS handshake with {tls_to[0]}:{tls_to[1]}: {exc}") from exc
-        self.last_tls = True
-        return sock
+        # A pod whose TLS connections are all busy (none idle to close for us) or low on memory
+        # resets the handshake: say so, and try again a few times, as other clients go away.
+        for attempt, wait in enumerate((0.2, 0.4, 0.8, None)):
+            raw = self._connect(tls_to, self.dial_timeout, io_timeout)
+            try:
+                sock = _tls.wrap(raw, tls_to[0], tls_to[1], ca=self.tls_ca)
+            except BenchPodError:
+                raw.close()
+                raise
+            except (*_LINK_LOST, ssl.SSLEOFError, ssl.SSLZeroReturnError) as exc:
+                raw.close()
+                if wait is not None:
+                    time.sleep(random.uniform(wait / 2, wait))
+                    continue
+                raise ConnectionClosedError(
+                    f"the pod at {tls_to[0]}:{tls_to[1]} refused the TLS connection: it already has "
+                    f"3 TLS clients busy, or is low on memory (status lan_tls.refused counts them)") from exc
+            except (OSError, ValueError) as exc:  # ssl.SSLError is an OSError
+                raw.close()
+                raise TransportError(f"TLS handshake with {tls_to[0]}:{tls_to[1]}: {exc}") from exc
+            self.last_tls = True
+            return sock
+        raise AssertionError("unreachable")
 
     def _connect(self, addr: "tuple[str, int]", budget: float, io_timeout: Optional[float],
                  *, retry: bool = True,
@@ -203,17 +303,23 @@ class TcpTransport(Transport):
         deadline = time.monotonic() + budget
         last: Optional[Exception] = None
         host, port = addr
+        backoff = _DIAL_RETRY_BACKOFF
         while True:
             try:
                 sock = self._connect_resolved(host, port, attempt_timeout)
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                _keepalive(sock)
                 sock.settimeout(io_timeout)
                 return sock
             except OSError as exc:
                 last = exc
-                if not retry or time.monotonic() >= deadline:
+                left = deadline - time.monotonic()
+                if not retry or left <= 0:
                     break
-                time.sleep(_DIAL_RETRY_BACKOFF)
+                # Growing, jittered waits: many clients that lost the pod at once (a reboot) do not
+                # all knock at the same moment.
+                time.sleep(min(left, random.uniform(backoff / 2, backoff)))
+                backoff = min(backoff * 2, _DIAL_RETRY_MAX)
         hint = ""
         if addr[1] == _tls.PLAIN_PORT and not _tls.is_usb_link(addr[0]):
             hint = ("; firmware 4.0 serves its API on the LAN over TLS only: connect without :8080 "
@@ -346,20 +452,105 @@ class TcpTransport(Transport):
             sock.close()
 
     def command(self, req: dict) -> Any:
-        """Send one JSON command and return its ``data`` (raises on error)."""
+        """Send one JSON command and return its ``data`` (raises on error). Commands from every
+        thread share the kept connection in order (see the module docstring)."""
         timeout = request_timeout(req, self.timeout)
-        sock = self._dial(timeout)
-        try:
-            with _io_errors(f"{req.get('cmd')}", timeout):
-                sock.sendall(self._encode(req))
-                reply = parse_reply(self._recv_line(sock, bytearray()))
-            self._raise_for_status(reply, cmd=req.get("cmd"))
-            return reply.data
-        finally:
+        reply = self._command_kept(req, timeout)
+        self._raise_for_status(reply, cmd=req.get("cmd"))
+        return reply.data
+
+    def _command_kept(self, req: dict, timeout: float) -> Any:
+        """``req`` on the kept connection; returns the parsed reply.
+
+        Pipelined: a thread sends under the send lock, takes the next ticket, and waits only for
+        its own reply (the pod answers a connection's requests in order). A connection the pod
+        closed is dialed again before a send when nothing is in flight; a reused connection lost
+        before any reply byte, with no other request in flight, is dialed again once."""
+        line = self._encode(req)
+        for attempt in (0, 1):
+            with self._cmd_send_lock:
+                if self._cmd_sock is not None and self._cmd_inflight == 0:
+                    # Bytes nobody asked for (a reply with more lines than one) would be read as the
+                    # next command's reply: start again on a new connection instead.
+                    if self._cmd_buf:
+                        _log.warning("unread reply bytes after %r on the kept connection: dialing again",
+                                     self._cmd_last)
+                        self._break_cmd_sock(self._cmd_gen)
+                    elif _peer_closed(self._cmd_sock):
+                        self._break_cmd_sock(self._cmd_gen)
+                reused = self._cmd_sock is not None
+                if not reused:
+                    self._cmd_sock = self._dial(timeout)
+                    self.command_dials += 1
+                    self._cmd_gen += 1
+                    self._cmd_next_ticket = self._cmd_next_read = 0
+                sock, gen = self._cmd_sock, self._cmd_gen
+                alone = self._cmd_inflight == 0
+                try:
+                    with _io_errors(f"{req.get('cmd')}", timeout):
+                        sock.sendall(line)
+                except ConnectionClosedError:
+                    self._break_cmd_sock(gen)
+                    if attempt == 0 and reused and alone:
+                        continue
+                    raise
+                except BaseException:
+                    self._break_cmd_sock(gen)
+                    raise
+                ticket = self._cmd_next_ticket
+                self._cmd_next_ticket += 1
+                self._cmd_inflight += 1
+                self._cmd_last = req.get("cmd")
+            with self._cmd_turn:
+                while self._cmd_gen == gen and self._cmd_next_read != ticket:
+                    self._cmd_turn.wait()
+                if self._cmd_gen != gen:
+                    raise ConnectionClosedError(f"{req.get('cmd')}: the connection was lost before its reply")
+            # Our turn: only this thread reads now; replies after ours stay in the buffer.
             try:
-                sock.close()
-            except OSError:
-                pass
+                sock.settimeout(timeout)
+                with _io_errors(f"{req.get('cmd')}", timeout):
+                    raw = self._recv_line_counted(sock, self._cmd_buf)
+                reply = parse_reply(raw)
+            except ConnectionClosedError as exc:
+                self._break_cmd_sock(gen)
+                if attempt == 0 and reused and alone and getattr(exc, "_bp_reply_bytes", 0) == 0:
+                    continue
+                raise
+            except BaseException:
+                self._break_cmd_sock(gen)   # a timeout or a bad reply leaves it out of step
+                raise
+            with self._cmd_turn:
+                if self._cmd_gen == gen:
+                    self._cmd_next_read += 1
+                    self._cmd_inflight -= 1
+                self._cmd_turn.notify_all()
+            return reply
+        raise AssertionError("unreachable")
+
+    def _recv_line_counted(self, sock: socket.socket, buf: bytearray) -> bytes:
+        """:meth:`_recv_line`, but a lost connection says how many reply bytes had arrived."""
+        start = len(buf)
+        try:
+            return self._recv_line(sock, buf)
+        except (ConnectionClosedError, *_LINK_LOST) as exc:
+            err = exc if isinstance(exc, ConnectionClosedError) else ConnectionClosedError(
+                f"the connection was lost ({exc})")
+            err._bp_reply_bytes = len(buf) - start  # type: ignore[attr-defined]
+            raise err from (None if err is exc else exc)
+
+    def _break_cmd_sock(self, gen: int) -> None:
+        """Drop kept connection generation ``gen`` (no-op if it is already gone); every request
+        waiting on it fails."""
+        with self._cmd_turn:
+            if self._cmd_gen != gen or self._cmd_sock is None:
+                return
+            self._cmd_gen += 1
+            self._cmd_inflight = 0
+            self._cmd_turn.notify_all()
+            sock, self._cmd_sock = self._cmd_sock, None
+            self._cmd_buf.clear()
+        _close_quietly(sock)
 
     def samples(self, req: dict) -> List[int]:
         """Send a command whose reply is a chunked sample array, flattened from its decimal
@@ -597,5 +788,6 @@ class TcpTransport(Transport):
         return self._raw_handshake(req, "uart_proxy_start", "uart")
 
     def close(self) -> None:
-        # Nothing persistent is held; connections are per-command.
-        return None
+        """Close the kept command connection (the next command dials a new one)."""
+        with self._cmd_send_lock:
+            self._break_cmd_sock(self._cmd_gen)
