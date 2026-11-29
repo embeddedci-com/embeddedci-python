@@ -22,6 +22,7 @@ keyed by it, and it is the SNI for a name.
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import json
 import logging
@@ -280,15 +281,21 @@ class TcpTransport(Transport):
             except BenchPodError:
                 raw.close()
                 raise
-            except (*_LINK_LOST, ssl.SSLEOFError, ssl.SSLZeroReturnError) as exc:
+            except OSError as exc:  # ssl.SSLError is an OSError
                 raw.close()
+                # A reset of the handshake: the pod refused it. macOS reports a socket the peer
+                # reset before the handshake as EINVAL or ENOTCONN (from getpeername), not ECONNRESET.
+                refused = isinstance(exc, (*_LINK_LOST, ssl.SSLEOFError, ssl.SSLZeroReturnError)) or (
+                    not isinstance(exc, ssl.SSLError) and exc.errno in (errno.EINVAL, errno.ENOTCONN))
+                if not refused:
+                    raise TransportError(f"TLS handshake with {tls_to[0]}:{tls_to[1]}: {exc}") from exc
                 if wait is not None:
                     time.sleep(random.uniform(wait / 2, wait))
                     continue
                 raise ConnectionClosedError(
                     f"the pod at {tls_to[0]}:{tls_to[1]} refused the TLS connection: it already has "
                     f"3 TLS clients busy, or is low on memory (status lan_tls.refused counts them)") from exc
-            except (OSError, ValueError) as exc:  # ssl.SSLError is an OSError
+            except ValueError as exc:
                 raw.close()
                 raise TransportError(f"TLS handshake with {tls_to[0]}:{tls_to[1]}: {exc}") from exc
             self.last_tls = True
