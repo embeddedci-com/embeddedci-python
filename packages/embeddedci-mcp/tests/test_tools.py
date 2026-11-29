@@ -1303,6 +1303,11 @@ def test_lan_tls_reads_and_changes(fake_open, fake_transport, monkeypatch):
     assert seen == ["read", True, "regen"]
 
 
+needs_sig_lock_sdk = pytest.mark.skipif(not hasattr(__import__("embeddedci.benchpod", fromlist=["BenchPod"]).BenchPod, "sig_lock"),
+                                         reason="needs an embeddedci with BenchPod.sig_lock")
+
+
+@needs_sig_lock_sdk
 def test_sig_lock_reads_and_locks(fake_open, fake_transport, monkeypatch):
     from embeddedci.benchpod import SigKey, SigLock
     call("connect", connection="usb", la_voltage=3.3)
@@ -1326,6 +1331,7 @@ def test_sig_lock_reads_and_locks(fake_open, fake_transport, monkeypatch):
     assert seen[-1]["revoke"] == "b8941b336ef346a2" and seen[-1]["kind"] == "lms"
 
 
+@needs_sig_lock_sdk
 def test_sig_lock_needs_the_confirm_word_and_surfaces_refusals(fake_open, fake_transport):
     call("connect", connection="usb", la_voltage=3.3)
     with pytest.raises(Exception, match="confirm"):
