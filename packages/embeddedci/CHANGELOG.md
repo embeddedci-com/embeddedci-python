@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Cloud connections are kept.** A cloud command reuses its HTTPS connection (keep-alive) instead of
+  a new TCP and TLS handshake per command; the tunnel WebSocket pings the server every 30 s so a quiet
+  UART console is not cut by the edge's idle limit; a pod that answers "device busy" is asked again
+  with a growing, jittered wait (still 15 s in all).
+
 - **A refused TLS connection is retried and named.** When the pod resets the handshake (all its TLS
   connections busy, or low memory) the SDK tries 3 more times with jittered 0.2/0.4/0.8 s waits, then
   raises `ConnectionClosedError` saying so (firmware 4.0.8 counts these in `status` `lan_tls.refused`).

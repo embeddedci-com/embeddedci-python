@@ -324,7 +324,8 @@ def test_cloud_transport_command_device_busy_gives_up(monkeypatch):
     monkeypatch.setattr(_http, "urlopen", fake_urlopen)
     with pytest.raises(FirmwareError, match="BP0052: The pod is still running the previous cloud command"):
         t.command({"cmd": "dac_out", "path": "5v", "v": 1.0})
-    assert 10 < len(calls) <= cloud._BUSY_RETRY_BUDGET / cloud._BUSY_RETRY_WAIT + 1
+    # The wait grows to the cap and is jittered: about one retry per second at the end.
+    assert 8 < len(calls) <= cloud._BUSY_RETRY_BUDGET / (cloud._BUSY_RETRY_WAIT * 0.75) + 1
 
 
 def test_cloud_transport_command_other_busy_is_not_retried(monkeypatch):
@@ -895,3 +896,34 @@ def test_benchpod_cloud_connection_without_login_leaves_the_transport_to_fail(mo
                         lambda spec, **kw: opened.update(kw) or CloudTransport(spec.device_name, token="sess"))
     BenchPod("embeddedci:dev-a", lease=False)
     assert opened["user_token"] is None
+
+
+def test_ws_tunnel_pings_while_open_and_stops_on_close(monkeypatch):
+    """A tunnel pings the server on an interval, so a quiet one is not cut by the edge's idle limit."""
+    import threading
+    import time as _time
+
+    from embeddedci.benchpod.transport import cloud
+
+    class _Ws:
+        pings = 0
+
+        def ping(self):
+            _Ws.pings += 1
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cloud, "TUNNEL_PING_INTERVAL", 0.01)
+    sock = cloud._WsTunnelSocket.__new__(cloud._WsTunnelSocket)
+    sock._ws, sock._buf, sock._closed = _Ws(), bytearray(), False
+    sock._stop = threading.Event()
+    sock._ping_thread = threading.Thread(target=sock._ping_loop, daemon=True)
+    sock._ping_thread.start()
+    deadline = _time.monotonic() + 2
+    while _Ws.pings < 2 and _time.monotonic() < deadline:
+        _time.sleep(0.01)
+    assert _Ws.pings >= 2
+    sock.close()
+    sock._ping_thread.join(1)
+    assert not sock._ping_thread.is_alive()
