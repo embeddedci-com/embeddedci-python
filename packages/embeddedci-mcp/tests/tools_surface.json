@@ -5795,6 +5795,77 @@
       "type": "object"
     }
   },
+  "sig_lock": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Signature locks"
+    },
+    "input": {
+      "properties": {
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The word that confirms a lock: 'require-pq' for require_pq, 'revoke-key' for revoke. Only give it after the user said yes.",
+          "title": "Confirm"
+        },
+        "force": {
+          "default": false,
+          "description": "With require_pq: set it even when the running firmware was not installed from a format 2 manifest, which can leave the pod unable to update. The reply has a warning.",
+          "title": "Force",
+          "type": "boolean"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "ed25519",
+                "lms",
+                "lms-release"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With revoke: the kind of key.",
+          "title": "Kind"
+        },
+        "require_pq": {
+          "default": false,
+          "description": "True: from now on the pod accepts only format 2 (post-quantum, .sig2) firmware manifests. CANNOT BE UNDONE over the network: only the pod's USB serial console clears it. Needs confirm='require-pq'. The pod refuses it unless its running firmware was installed from a format 2 manifest.",
+          "title": "Require Pq",
+          "type": "boolean"
+        },
+        "revoke": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A signing key id (16 hex digits) to revoke, from the keys this tool lists. CANNOT BE UNDONE over the network: only the pod's USB serial console clears it. Needs kind and confirm='revoke-key'.",
+          "title": "Revoke"
+        }
+      },
+      "title": "sig_lockArguments",
+      "type": "object"
+    }
+  },
   "spi_flash_info": {
     "annotations": {
       "idempotentHint": false,

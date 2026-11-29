@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`BenchPod.sig_lock`** (firmware feature `sig_lock`): reads the signature policy and keys, locks the pod
+  to format 2 (post-quantum) manifests (`require_pq`, with `force`) or revokes a signing key
+  (`revoke`, `kind`). Neither lock can be undone in software, so the exact `confirm` word is
+  required (`ValueError` otherwise) and the key id and kind are checked before anything is sent.
+  Returns `SigLock`.
+
 - **`usb` auto-detection only opens pods.** It used to write `status` into every USB serial port,
   which froze a tinySA spectrum analyzer on ST's generic 0483:5740 id. It now opens a port only when
   its USB id is 1209:EC10, its manufacturer is EmbeddedCI, or its product contains "bench". Any other

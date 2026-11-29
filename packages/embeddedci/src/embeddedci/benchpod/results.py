@@ -446,3 +446,37 @@ class LanTls:
             sha256=str(d.get("sha256") or ""),
             error=str(d.get("error") or ""),
         )
+
+
+@dataclass(frozen=True)
+class SigKey:
+    """One signing key the firmware trusts (:class:`SigLock` ``keys``)."""
+
+    kind: str       # "ed25519" or "lms"
+    key_id: str     # 16 hex digits
+    revoked: bool = False
+
+
+@dataclass(frozen=True)
+class SigLock:
+    """The signature locks of the pod (:meth:`BenchPod.sig_lock`, feature ``sig_lock``)."""
+
+    sig_policy: str                          # "pq-required" or "format1-allowed"
+    keys: Tuple[SigKey, ...] = ()
+    revoked_release_keys: Tuple[str, ...] = ()
+    warning: str = ""                        # set when ``force`` was needed
+
+    @property
+    def pq_required(self) -> bool:
+        """True once only format 2 (post-quantum) manifests are accepted."""
+        return self.sig_policy == "pq-required"
+
+    @classmethod
+    def from_reply(cls, data: Any) -> "SigLock":
+        d = data if isinstance(data, dict) else {}
+        keys = tuple(SigKey(kind=str(k.get("kind") or ""), key_id=str(k.get("key_id") or ""),
+                            revoked=bool(k.get("revoked")))
+                     for k in (d.get("keys") or []) if isinstance(k, dict))
+        return cls(sig_policy=str(d.get("sig_policy") or ""), keys=keys,
+                   revoked_release_keys=tuple(str(x) for x in (d.get("revoked_release_keys") or [])),
+                   warning=str(d.get("warning") or ""))

@@ -124,7 +124,7 @@ from .lease import DEFAULT_LEASE_TTL, DEFAULT_LEASE_WAIT, DeviceLease
 from .lowlevel import LowLevel
 from .power import PowerProfile, PowerProfileSession
 from .replay import DacHandle, Fault, ReplayHandle, normalize_fault
-from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, MacAddresses, Trigger
+from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, MacAddresses, SigLock, Trigger
 from .wiring import Signal, Wiring
 from .state import (
     AdcRangeState,
@@ -271,6 +271,10 @@ LOG_LEVELS = ("error", "warn", "info", "debug")
 #: The modes of :meth:`BenchPod.reboot`: ``soft`` restarts the processor, ``hard`` also switches
 #: the pod's own power off and on (only a pod with the circuit for it, see :meth:`BenchPod.reboot`).
 REBOOT_MODES = ("soft", "hard")
+
+#: The ``kind`` values of :meth:`BenchPod.sig_lock` ``revoke``.
+SIG_LOCK_KINDS = ("ed25519", "lms", "lms-release")
+
 #: How long :meth:`BenchPod.reboot` waits for the pod to answer again, in seconds.
 REBOOT_WAIT_TIMEOUT = 60.0
 #: The pod keeps answering for ~0.4 s after the reply (its reset is deferred so the reply flushes),
@@ -1944,6 +1948,54 @@ class BenchPod:
         certificate in use (its SHA-256 is what clients pin). Raises
         :class:`UnsupportedFeatureError` on older firmware."""
         return LanTls.from_reply(self.command({"cmd": "lan_tls"}))
+
+    # -- signature locks ------------------------------------------------------
+
+    def sig_lock(self, *, require_pq: bool = False, revoke: Optional[str] = None,
+                 kind: Optional[str] = None, confirm: Optional[str] = None,
+                 force: bool = False) -> "SigLock":
+        """Read the pod's signature locks, or set one (feature ``sig_lock``).
+
+        ``sig_lock()`` reads: the policy (``pq-required`` or ``format1-allowed``), the trusted
+        signing keys and the revoked release keys.
+
+        ``sig_lock(require_pq=True, confirm="require-pq")`` accepts only format 2 (post-quantum)
+        manifests from now on. The pod refuses it unless the running firmware was installed from a
+        format 2 manifest; ``force=True`` sets it anyway (the reply has a ``warning``).
+
+        ``sig_lock(revoke="<16 hex>", kind="ed25519"|"lms"|"lms-release", confirm="revoke-key")``
+        revokes a signing key.
+
+        No network command undoes either lock: only ``sig-lock clear confirm`` on the pod's USB serial
+        console clears them (a USB DFU install does not). The exact
+        ``confirm`` word is required (``ValueError`` otherwise). Needs the cloud, USB or a paired
+        LAN computer, as an organization owner or admin. A pod that refuses raises
+        :class:`FirmwareError` (``sig_lock: <why>``)."""
+        if require_pq and revoke is not None:
+            raise ValueError("sig_lock: set require_pq or revoke, not both")
+        if not require_pq and revoke is None:
+            if force or kind is not None or confirm is not None:
+                raise ValueError("sig_lock: force, kind and confirm only go with require_pq or revoke")
+            return SigLock.from_reply(self.command({"cmd": "sig_lock"}))
+        if require_pq:
+            if kind is not None:
+                raise ValueError("sig_lock: kind only goes with revoke")
+            if confirm != "require-pq":
+                raise ValueError('sig_lock: require_pq cannot be undone; pass confirm="require-pq"')
+            req: Dict[str, Any] = {"cmd": "sig_lock", "require_pq": True, "confirm": confirm}
+            if force:
+                req["force"] = True
+            return SigLock.from_reply(self.command(req))
+        if force:
+            raise ValueError("sig_lock: force only goes with require_pq")
+        if not isinstance(revoke, str) or not re.fullmatch(r"[0-9a-fA-F]{16}", revoke):
+            raise ValueError("sig_lock: revoke is a key id of 16 hex digits")
+        if kind not in SIG_LOCK_KINDS:
+            raise ValueError(f"sig_lock: kind is one of {', '.join(SIG_LOCK_KINDS)}")
+        if confirm != "revoke-key":
+            raise ValueError('sig_lock: revoking a key cannot be undone; pass confirm="revoke-key"')
+        return SigLock.from_reply(self.command({"cmd": "sig_lock", "revoke": revoke.lower(),
+                                                "kind": kind, "confirm": confirm}))
 
     # -- LAN pairing ----------------------------------------------------------
 

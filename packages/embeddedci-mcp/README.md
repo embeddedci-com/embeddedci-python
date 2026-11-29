@@ -318,6 +318,7 @@ version the SDK pins (0.1.0, bundled) unless `BENCHPOD_SENSOR_LIBRARY`, the CLI'
 
 | Tool | Purpose | Parameters |
 | --- | --- | --- |
+| `sig_lock` | Read the pod's signature policy and signing keys, or lock it: `require_pq` (only format 2 firmware manifests) and `revoke` (a signing key). Both **cannot be undone** over the network (only the pod's USB serial console clears them): the agent asks the user first and passes the exact `confirm` word (`require-pq` or `revoke-key`) only after a yes. | `require_pq`, `force`, `revoke`, `kind`, `confirm` |
 | `reboot` | Restart the pod and wait until it answers again (up to 60 s). `soft` restarts the processor: the DAC, DUT power, pulls, sensors and open sessions are gone, the wiring profile's pin directions and I/O voltage are sent again. `hard` power-cycles the pod, only on a pod that can (none today; BP0093). | `mode=soft` |
 
 ### GPIO on the LA pins

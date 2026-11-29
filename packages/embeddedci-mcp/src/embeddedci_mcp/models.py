@@ -1035,6 +1035,21 @@ class LanTlsResult(BaseModel):
     error: str = Field("", description="Why there is no certificate in use.")
 
 
+class SigKeyInfo(BaseModel):
+    kind: str = Field(description='"ed25519" or "lms".')
+    key_id: str = Field(description="The key id (16 hex digits).")
+    revoked: bool = Field(description="True: manifests signed with this key are refused.")
+
+
+class SigLockResult(BaseModel):
+    """The pod's signature locks (firmware feature sig_lock)."""
+    sig_policy: str = Field(description='"pq-required" (only format 2 manifests) or "format1-allowed".')
+    pq_required: bool = Field(description="True when sig_policy is pq-required.")
+    keys: List[SigKeyInfo] = Field(default_factory=list, description="The signing keys this firmware trusts.")
+    revoked_release_keys: List[str] = Field(default_factory=list, description="Revoked HSS release key ids.")
+    warning: str = Field("", description="Set when require_pq was forced.")
+
+
 class LogLevelResult(BaseModel):
     """The pod's console log level (firmware newer than 3.10.12)."""
     level: str = Field(description='"error", "warn", "info" (the default) or "debug". Stored on the pod.')

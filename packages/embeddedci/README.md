@@ -324,6 +324,25 @@ cloud connection; over plaintext Ethernet or Wi-Fi the pod refuses (`PodLockedEr
 `set_lan_tls_cert` needs a network connection (it uploads the bundle); after it and after
 `regenerate_lan_tls()` the SDK pins the new certificate for the address it used.
 
+### Signature locks
+
+Firmware with the `sig_lock` feature can lock its signature policy for good. Two locks exist, and
+**no network command undoes them**: only `sig-lock clear confirm` on the pod's USB serial console
+clears them. A USB DFU install does not.
+
+```python
+lock = bp.sig_lock()                        # SigLock: sig_policy, keys, revoked_release_keys
+lock.pq_required                            # True once only format 2 (.sig2) manifests are accepted
+bp.sig_lock(require_pq=True, confirm="require-pq")
+bp.sig_lock(revoke="b8941b336ef346a2", kind="lms", confirm="revoke-key")   # SIG_LOCK_KINDS
+```
+
+`require_pq` is refused by the pod unless the running firmware was installed from a format 2
+manifest; `force=True` sets it anyway (`SigLock.warning` says so). Both locks need the exact
+`confirm` word, otherwise the SDK raises `ValueError` before anything is sent, and they need the
+cloud, the USB link or a paired LAN computer as an organization owner or admin. A refusal raises
+`FirmwareError` (`sig_lock: <why>`).
+
 ### LAN pairing
 
 From firmware 4.0.1 the pod answers only status to a computer on Ethernet or Wi-Fi that is not
@@ -3094,7 +3113,7 @@ lease_wait=600.0, lease_ttl=120, wiring=None, lease_purpose=None)`. A context ma
 
 | Area | Methods and properties |
 |---|---|
-| Connection and device | `ping()`, `status()`, `diag()` (heap, per-task stacks, network-stack and console counters: the `diag` command), `mac_addresses(status=None)` (the Ethernet and Wi-Fi MACs, see [MAC addresses](#mac-addresses-managed-networks)), `capabilities`, `refresh_capabilities()` (drop the cached capabilities and read them again), `close()`, `leased` (true while this client holds a lease, see [Device leases](#device-leases)), `local_lease()` (the pod's own lease: `LocalLease`), `wiring`, `save_wiring(wiring=None, name=None)` (store a wiring profile on the pod; firmware before 3.10.8: on embeddedci.com), `signal(name)`, `fpga_image(image)`, `has_bus_masters()` (the running gateware image has SWD, JTAG, the SPI and I2C masters: gateware before v65, or the loop and deep-replay images), `usb_cc()`, `usb_network(on=None)` (the USB network setting; `False` turns the adapter off over the USB link), `lan_tls()`, `set_lan_tls_https_only(on)`, `regenerate_lan_tls()`, `set_lan_tls_cert(cert_pem, key_pem)` (the LAN API over TLS, see [TLS on the LAN](#tls-on-the-lan)) |
+| Connection and device | `ping()`, `status()`, `diag()` (heap, per-task stacks, network-stack and console counters: the `diag` command), `mac_addresses(status=None)` (the Ethernet and Wi-Fi MACs, see [MAC addresses](#mac-addresses-managed-networks)), `capabilities`, `refresh_capabilities()` (drop the cached capabilities and read them again), `close()`, `leased` (true while this client holds a lease, see [Device leases](#device-leases)), `local_lease()` (the pod's own lease: `LocalLease`), `wiring`, `save_wiring(wiring=None, name=None)` (store a wiring profile on the pod; firmware before 3.10.8: on embeddedci.com), `signal(name)`, `fpga_image(image)`, `has_bus_masters()` (the running gateware image has SWD, JTAG, the SPI and I2C masters: gateware before v65, or the loop and deep-replay images), `usb_cc()`, `usb_network(on=None)` (the USB network setting; `False` turns the adapter off over the USB link), `lan_tls()`, `set_lan_tls_https_only(on)`, `regenerate_lan_tls()`, `set_lan_tls_cert(cert_pem, key_pem)` (the LAN API over TLS, see [TLS on the LAN](#tls-on-the-lan)), `sig_lock(...)` (read or set the signature locks, see [Signature locks](#signature-locks)) |
 | LA voltage | `set_la_voltage(volts)`, `get_la_voltage()` |
 | Power and reset | `power_on(supply=None, *, delay=None)`, `power_off(supply=None, *, delay=None)`, `target_power(supply=None, *, on, delay=None)`, `target_status()`, `power_status()`, `measure_power(duration, *, supply=None, rate_hz=500.0, keep_samples=0, monitor=None)`, `power_profile(*, supply=None, rate_hz=500.0, keep_samples=4096, max_duration=60.0, monitor=None)`, `reset_target(*, pulse=0.1)`, `set_reset(asserted)`, `reset_state()` |
 | USB host and flashing | `usb_host(enable=True, *, port=None, timeout_s=60)`, `usb_host_status()`, `usb_wait_device(vid=None, pid=None, timeout=10)`, `usb_flash(file, *, address=None, name=None, leave=True, mode=None, port=None, timeout=None, device_timeout=10, progress=None, verify=False)`, `usb_flash_status()`, `usb_flash_abort()`, `usb_check(test, *, count=None, off_ms=None, timeout_ms=None, duration_ms=None, settle_ms=None, port=None, device_timeout=10, timeout=None, progress=None)`, `usb_check_status()`, `usb_check_abort()`, `usb_hid_interfaces()`, `usb_hid_capture(enable=True)`, `usb_hid_read(count=1, timeout=2.0, instance=None)` (see [USB host mode and USB flashing](#usb-host-mode-and-usb-flashing)) |
@@ -3131,6 +3150,7 @@ few built from other shapes); `to_dict()` goes the other way where a type is sen
 | `ResetState` | `reset_target`, `set_reset`, `reset_state` | `asserted`, `supported` |
 | `MacAddresses` | `mac_addresses` | `eth_mac`, `wifi_mac` (None while not known), `has_wifi`, `source` (`pod`, `server` or empty) |
 | `LanTls` | `lan_tls`, `set_lan_tls_https_only`, `regenerate_lan_tls`, `set_lan_tls_cert` | `port`, `https_only`, `sessions`, `origin` (`generated`/`user`), `key`, `subject`, `san`, `not_after`, `sha256` (what clients pin), `error` (no certificate) |
+| `SigLock`, `SigKey` | `sig_lock` | `sig_policy` (`pq-required` or `format1-allowed`), `pq_required`, `keys` (`SigKey`: `kind`, `key_id`, `revoked`), `revoked_release_keys`, `warning` |
 | `LanClients` | `lan_clients`, `pair` | `pairing` (computers on the LAN must be paired), `count`, `max`, `clients` (`LanClient`: `name`, `spki_sha256`, `this`), `has(spki_sha256)` |
 | `DetectResult` | `detect` | `powered`, `findings`, `skipped`, `notes`, `to_dict()` |
 | `DetectFinding` | `DetectResult.findings` | `method`, `chip`, `vendor`, `core`, `id`, `confidence`, `pins`, `raw`, `invasive`, `summary`, `to_dict()` |

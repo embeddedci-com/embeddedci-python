@@ -30,7 +30,7 @@ EXPECTED_TOOLS = {
     "sensor_set", "sensor_stimulus_load", "sensor_stimulus_start", "sensor_stimulus_stop",
     "sensor_fault", "sensor_fault_clear", "sensor_stop", "sensor_status", "sensor_regs",
     "sensor_capture",
-    "set_pull", "pull_status", "usb_network", "log_level", "lan_tls", "reboot",
+    "set_pull", "pull_status", "usb_network", "log_level", "lan_tls", "reboot", "sig_lock",
     "analog_path", "dac_output", "current_out", "adc_read", "adc_range", "calibration", "calibrate", "calibrate_dac", "calibrate_adc_gain",
     "capture_adc", "capture_la", "capture_correlated", "decode_la", "la_timing",
     "generate", "dac_stop", "replay", "list_waveforms",
@@ -1301,6 +1301,47 @@ def test_lan_tls_reads_and_changes(fake_open, fake_transport, monkeypatch):
     call("lan_tls", https_only=True)
     call("lan_tls", regenerate=True)
     assert seen == ["read", True, "regen"]
+
+
+needs_sig_lock_sdk = pytest.mark.skipif(not hasattr(__import__("embeddedci.benchpod", fromlist=["BenchPod"]).BenchPod, "sig_lock"),
+                                         reason="needs an embeddedci with BenchPod.sig_lock")
+
+
+@needs_sig_lock_sdk
+def test_sig_lock_reads_and_locks(fake_open, fake_transport, monkeypatch):
+    from embeddedci.benchpod import SigKey, SigLock
+    call("connect", connection="usb", la_voltage=3.3)
+    pod = SESSION.require()
+    seen = []
+    lock = SigLock(sig_policy="pq-required", keys=(SigKey("lms", "b8941b336ef346a2"),),
+                   revoked_release_keys=("11" * 8,), warning="forced")
+
+    def fake(**kw):
+        seen.append(kw)
+        return lock
+
+    monkeypatch.setattr(pod, "sig_lock", fake, raising=False)
+    res = call("sig_lock")
+    assert seen[-1] == dict(require_pq=False, revoke=None, kind=None, confirm=None, force=False)
+    assert res["pq_required"] and res["keys"] == [{"kind": "lms", "key_id": "b8941b336ef346a2", "revoked": False}]
+    assert res["revoked_release_keys"] == ["11" * 8] and res["warning"] == "forced"
+    call("sig_lock", require_pq=True, confirm="require-pq", force=True)
+    assert seen[-1] == dict(require_pq=True, revoke=None, kind=None, confirm="require-pq", force=True)
+    call("sig_lock", revoke="b8941b336ef346a2", kind="lms", confirm="revoke-key")
+    assert seen[-1]["revoke"] == "b8941b336ef346a2" and seen[-1]["kind"] == "lms"
+
+
+@needs_sig_lock_sdk
+def test_sig_lock_needs_the_confirm_word_and_surfaces_refusals(fake_open, fake_transport):
+    call("connect", connection="usb", la_voltage=3.3)
+    with pytest.raises(Exception, match="confirm"):
+        call("sig_lock", require_pq=True)
+    with pytest.raises(Exception, match="16 hex"):
+        call("sig_lock", revoke="nothex", kind="lms", confirm="revoke-key")
+    with pytest.raises(Exception, match="kind"):
+        call("sig_lock", revoke="b8941b336ef346a2", confirm="revoke-key")
+    descr = next(t.description for t in __import__("anyio").run(mcp.list_tools) if t.name == "sig_lock")
+    assert "CANNOT BE UNDONE" in descr and "Ask the user" in descr
 
 
 def test_reboot_waits_and_closes_the_sessions(fake_open, fake_transport, monkeypatch):
