@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A refused TLS connection is retried and named.** When the pod resets the handshake (all its TLS
+  connections busy, or low memory) the SDK tries 3 more times with jittered 0.2/0.4/0.8 s waits, then
+  raises `ConnectionClosedError` saying so (firmware 4.0.8 counts these in `status` `lan_tls.refused`).
+- **Planned certificate rotation.** `trust_lan_tls(host, sha256=new, keep_old=True)` announces the
+  next certificate without contacting the pod: both are accepted until the pod presents the new one,
+  which then replaces the pin (`"sha256_next"` in `known_pods.json`, shared with `benchpod`).
+- **No fall back from TLS 1.3.** Once a pod spoke TLS 1.3 (firmware 4.0.8+), a TLS 1.2 handshake with
+  it raises the new `TlsDowngradeError`; after a deliberate firmware downgrade, `trust_lan_tls` clears
+  it (`"tls": "1.3"` in its `known_pods.json` entry).
+
 - **Commands over the network share one connection.** `TcpTransport` keeps its command connection
   open instead of dialing one per command, like a test instrument's socket session: a TLS handshake
   costs the pod 0.2 to 0.3 s, and a TLS 1.3 resumption still about 0.15 s. A connection the pod

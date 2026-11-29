@@ -201,3 +201,78 @@ def test_commands_share_one_tls_connection(tmp_path, pin_dir):
     finally:
         pod.close()
         T.forget_sessions()
+
+
+def test_a_next_pin_is_accepted_then_becomes_the_pin(tmp_path, pin_dir):
+    T.forget_sessions()
+    pod = _TlsPod(tmp_path)
+    try:
+        t = TcpTransport(f"127.0.0.1:{pod.port}", tls="on", timeout=5, dial_timeout=2)
+        assert t.command({"cmd": "ping"}) == "pong"
+        old = T.get_pin("127.0.0.1", pod.port)
+        pod.rotate()
+        new = T.fingerprint(pod.der)
+        assert trust_lan_tls("127.0.0.1", pod.port, sha256=new, keep_old=True) == new
+        assert T.get_pin("127.0.0.1", pod.port) == old  # announced, not in use yet
+        t.close()
+        assert t.command({"cmd": "ping"}) == "pong"  # the next certificate is accepted
+        assert T.get_pin("127.0.0.1", pod.port) == new  # and is the pin now
+        data = json.loads((pin_dir / "benchpod-cli" / "known_pods.json").read_text())
+        assert "sha256_next" not in data["pods"][f"127.0.0.1:{pod.port}"]
+    finally:
+        pod.close()
+        T.forget_sessions()
+
+
+def test_a_pod_that_spoke_tls13_may_not_fall_back(tmp_path, pin_dir):
+    from embeddedci.benchpod import TlsDowngradeError
+
+    T.forget_sessions()
+    pod = _TlsPod(tmp_path)
+    try:
+        t = TcpTransport(f"127.0.0.1:{pod.port}", tls="on", timeout=5, dial_timeout=2)
+        assert t.command({"cmd": "ping"}) == "pong"
+        data = json.loads((pin_dir / "benchpod-cli" / "known_pods.json").read_text())
+        assert data["pods"][f"127.0.0.1:{pod.port}"]["tls"] == "1.3"
+        pod.ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        t.close()
+        T.forget_sessions()
+        with pytest.raises(TlsDowngradeError):
+            t.command({"cmd": "ping"})
+        assert trust_lan_tls("127.0.0.1", pod.port) == T.fingerprint(pod.der)  # a deliberate downgrade
+        t.close()
+        assert t.command({"cmd": "ping"}) == "pong"
+    finally:
+        pod.close()
+        T.forget_sessions()
+
+
+def test_a_refused_handshake_is_retried_then_named(monkeypatch, pin_dir):
+    from embeddedci.benchpod.errors import ConnectionClosedError
+    import embeddedci.benchpod.transport.tcp as tcp_mod
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
+    port = srv.getsockname()[1]
+    accepted = []
+
+    def serve():  # the pod with every TLS connection busy: reset at once
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            accepted.append(1)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+            c.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(tcp_mod.time, "sleep", lambda s: None)
+    t = TcpTransport(f"127.0.0.1:{port}", tls="on", timeout=2, dial_timeout=2)
+    try:
+        with pytest.raises(ConnectionClosedError, match="refused the TLS connection"):
+            t.command({"cmd": "ping"})
+        assert len(accepted) == 4  # the first try and 3 retries
+    finally:
+        srv.close()

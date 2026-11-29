@@ -32,6 +32,13 @@ class ConnectionClosedError(TransportError):
     """The connection ended (EOF, reset or a closed tunnel) before the full reply arrived."""
 
 
+class TlsDowngradeError(TransportError):
+    """The pod spoke TLS 1.3 before and now offers only TLS 1.2. Either its firmware went back to
+    4.0.7 or older, or something between this computer and the pod forces the older version. After a
+    deliberate downgrade, trust the pod again with :func:`embeddedci.benchpod.trust_lan_tls` or
+    ``benchpod lan-tls trust``."""
+
+
 class TlsPinMismatchError(TransportError):
     """The pod presented a TLS certificate other than the one pinned for it (LAN TLS, firmware
     3.9.3+). Either its certificate was replaced or regenerated, or something is intercepting the

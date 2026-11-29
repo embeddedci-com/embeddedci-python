@@ -267,17 +267,29 @@ class TcpTransport(Transport):
             assert p.plain is not None
             self.last_tls = False
             return self._connect(p.plain, self.dial_timeout, io_timeout)
-        raw = self._connect(tls_to, self.dial_timeout, io_timeout)
-        try:
-            sock = _tls.wrap(raw, tls_to[0], tls_to[1], ca=self.tls_ca)
-        except BenchPodError:
-            raw.close()
-            raise
-        except (OSError, ValueError) as exc:  # ssl.SSLError is an OSError
-            raw.close()
-            raise TransportError(f"TLS handshake with {tls_to[0]}:{tls_to[1]}: {exc}") from exc
-        self.last_tls = True
-        return sock
+        # A pod whose TLS connections are all busy (none idle to close for us) or low on memory
+        # resets the handshake: say so, and try again a few times, as other clients go away.
+        for attempt, wait in enumerate((0.2, 0.4, 0.8, None)):
+            raw = self._connect(tls_to, self.dial_timeout, io_timeout)
+            try:
+                sock = _tls.wrap(raw, tls_to[0], tls_to[1], ca=self.tls_ca)
+            except BenchPodError:
+                raw.close()
+                raise
+            except (*_LINK_LOST, ssl.SSLEOFError, ssl.SSLZeroReturnError) as exc:
+                raw.close()
+                if wait is not None:
+                    time.sleep(random.uniform(wait / 2, wait))
+                    continue
+                raise ConnectionClosedError(
+                    f"the pod at {tls_to[0]}:{tls_to[1]} refused the TLS connection: it already has "
+                    f"3 TLS clients busy, or is low on memory (status lan_tls.refused counts them)") from exc
+            except (OSError, ValueError) as exc:  # ssl.SSLError is an OSError
+                raw.close()
+                raise TransportError(f"TLS handshake with {tls_to[0]}:{tls_to[1]}: {exc}") from exc
+            self.last_tls = True
+            return sock
+        raise AssertionError("unreachable")
 
     def _connect(self, addr: "tuple[str, int]", budget: float, io_timeout: Optional[float],
                  *, retry: bool = True,
