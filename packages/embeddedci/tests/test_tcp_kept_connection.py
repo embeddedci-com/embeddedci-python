@@ -49,6 +49,9 @@ class _Pod:
                     return
                 if what == "slow":
                     time.sleep(0.3)
+                if what == "double":  # a reply with a line too many
+                    c.sendall(b'{"status":"ok","data":%d}\n{"status":"ok","data":-1}\n' % n)
+                    continue
                 c.sendall(b'{"status":"ok","data":%d}\n' % n)
                 if what == "close":
                     return
@@ -169,3 +172,12 @@ def test_connections_have_tcp_keepalive(pod):
     p, t = pod()
     t.command({"cmd": "ping"})
     assert t._cmd_sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+
+
+def test_a_reply_line_too_many_is_not_read_as_the_next_reply(pod, caplog):
+    p, t = pod(["double"])
+    assert t.command({"cmd": "double"}) == 1
+    time.sleep(0.05)
+    with caplog.at_level("WARNING"):
+        assert t.command({"cmd": "ping"}) == 2  # not the stray -1
+    assert p.accepted == 2

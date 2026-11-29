@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
 import random
 import select
@@ -44,6 +45,8 @@ from ..errors import (
 from ..protocol import encode_request, parse_reply, raise_for_status
 from .base import RawLink, Transport, request_timeout
 from . import tls as _tls
+
+_log = logging.getLogger(__name__)
 
 DEFAULT_DIAL_TIMEOUT = 10.0  # total budget to establish a connection
 _DIAL_ATTEMPT_TIMEOUT = 0.5
@@ -238,6 +241,7 @@ class TcpTransport(Transport):
         self._cmd_next_ticket = 0
         self._cmd_next_read = 0
         self._cmd_inflight = 0
+        self._cmd_last: Any = None
         #: Connections dialed for commands, kept or not (for tests and diagnostics).
         self.command_dials = 0
 
@@ -465,8 +469,15 @@ class TcpTransport(Transport):
         line = self._encode(req)
         for attempt in (0, 1):
             with self._cmd_send_lock:
-                if self._cmd_sock is not None and self._cmd_inflight == 0 and _peer_closed(self._cmd_sock):
-                    self._break_cmd_sock(self._cmd_gen)
+                if self._cmd_sock is not None and self._cmd_inflight == 0:
+                    # Bytes nobody asked for (a reply with more lines than one) would be read as the
+                    # next command's reply: start again on a new connection instead.
+                    if self._cmd_buf:
+                        _log.warning("unread reply bytes after %r on the kept connection: dialing again",
+                                     self._cmd_last)
+                        self._break_cmd_sock(self._cmd_gen)
+                    elif _peer_closed(self._cmd_sock):
+                        self._break_cmd_sock(self._cmd_gen)
                 reused = self._cmd_sock is not None
                 if not reused:
                     self._cmd_sock = self._dial(timeout)
@@ -489,6 +500,7 @@ class TcpTransport(Transport):
                 ticket = self._cmd_next_ticket
                 self._cmd_next_ticket += 1
                 self._cmd_inflight += 1
+                self._cmd_last = req.get("cmd")
             with self._cmd_turn:
                 while self._cmd_gen == gen and self._cmd_next_read != ticket:
                     self._cmd_turn.wait()
