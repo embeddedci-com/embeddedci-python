@@ -54,6 +54,7 @@ class _TlsPod:
     def __init__(self, tmp_path):
         self.tmp = tmp_path
         self.n = 0
+        self.reused = []  # (version, session_reused) of each connection the server accepted
         self.rotate()
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
@@ -77,6 +78,7 @@ class _TlsPod:
                 return
             try:
                 t = self.ctx.wrap_socket(c, server_side=True)
+                self.reused.append((t.version(), t.session_reused))
                 f = t.makefile("rb")
                 for _ in f:
                     t.sendall(b'{"status":"ok","data":"pong"}\n')
@@ -119,6 +121,24 @@ def test_pin_on_first_use_mismatch_and_trust(tmp_path, pin_dir):
         assert T.get_pin("127.0.0.1", pod.port) is None
     finally:
         pod.close()
+
+
+@pytest.mark.parametrize("version", [ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_2])
+def test_later_connections_resume(tmp_path, pin_dir, version):
+    # Every command is a connection; the second and later ones resume the session. A TLS 1.3
+    # ticket arrives after the handshake, with the first reply (firmware with TLS 1.3).
+    T.forget_sessions()
+    pod = _TlsPod(tmp_path)
+    pod.ctx.maximum_version = version
+    name = {ssl.TLSVersion.TLSv1_3: "TLSv1.3", ssl.TLSVersion.TLSv1_2: "TLSv1.2"}[version]
+    try:
+        t = TcpTransport(f"127.0.0.1:{pod.port}", tls="on", timeout=5, dial_timeout=2)
+        for _ in range(3):
+            assert t.command({"cmd": "ping"}) == "pong"
+        assert pod.reused == [(name, False), (name, True), (name, True)]
+    finally:
+        pod.close()
+        T.forget_sessions()
 
 
 def test_pin_key_for_the_default_port_is_the_tls_port():

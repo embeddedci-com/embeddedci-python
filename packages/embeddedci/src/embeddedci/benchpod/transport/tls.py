@@ -188,11 +188,42 @@ def _check_pin(host: str, port: int, der: bytes) -> None:
 
 
 #: One SSLContext per CA mode (a session can only resume on the context that made it), and the
-#: last session per pod address: the pod resumes TLS 1.2 sessions (by ticket or id), so later
-#: connections skip its ~460 ms ECDHE + ECDSA and take ~20 ms. A resumed session proves the same
+#: last session per pod address: the pod resumes sessions (TLS 1.2 by ticket or id, TLS 1.3 by
+#: ticket), so later connections skip its ~460 ms ECDHE + ECDSA. A resumed session proves the same
 #: server as the full handshake whose certificate was pinned.
 _contexts: Dict[Tuple[Optional[str], bool], ssl.SSLContext] = {}
 _sessions: Dict[Tuple[str, int, Optional[str]], ssl.SSLSession] = {}
+
+
+class _PodSSLSocket(ssl.SSLSocket):
+    """An SSLSocket that keeps its session for the next connection once the session can resume.
+
+    A TLS 1.3 server sends its ticket after the handshake, so ``session`` right after connecting
+    cannot resume; the ticket is read with the first reply. Set ``_bp_skey`` to keep it then."""
+
+    _bp_skey: Optional[Tuple[str, int, Optional[str]]] = None
+
+    def _bp_keep(self) -> None:
+        key = self._bp_skey
+        if key is None:
+            return
+        try:
+            s = self.session
+        except (OSError, ValueError):
+            return
+        if s is not None and s.has_ticket:
+            _sessions[key] = s
+            self._bp_skey = None
+
+    def recv(self, buflen: int = 1024, flags: int = 0) -> bytes:
+        data = super().recv(buflen, flags)
+        self._bp_keep()
+        return data
+
+    def recv_into(self, buffer, nbytes=None, flags: int = 0) -> int:  # type: ignore[override]
+        n = super().recv_into(buffer, nbytes, flags)
+        self._bp_keep()
+        return n
 
 
 def _context(ca: Optional[str], verify: bool) -> ssl.SSLContext:
@@ -207,6 +238,7 @@ def _context(ca: Optional[str], verify: bool) -> ssl.SSLContext:
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE  # the pin is the check
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.sslsocket_class = _PodSSLSocket
             # LAN pairing (client_identity.py): firmware 4.0.1+ asks for a client certificate and
             # lets in only paired keys beyond status; older firmware never asks.
             files = client_identity.identity_files()
@@ -249,7 +281,10 @@ def wrap(sock: socket.socket, host: str, port: int, *, ca: Optional[str] = None,
         tls.close()
         raise
     if pin and tls.session is not None:
-        _sessions[skey] = tls.session
+        if tls.version() == "TLSv1.3":
+            tls._bp_skey = skey  # type: ignore[attr-defined]  # kept on the first read
+        else:
+            _sessions[skey] = tls.session
     tls.settimeout(old)
     return tls
 

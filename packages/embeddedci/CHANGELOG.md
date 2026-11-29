@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **LAN TLS 1.3 sessions resume.** Firmware with TLS 1.3 sends its session ticket after the
+  handshake, so the session the SDK kept right after connecting could not resume, and every command
+  over the LAN did a full handshake. The SDK now keeps the session once the ticket has arrived (with
+  the first reply). TLS 1.2 is unchanged.
+
 - **`bp.reboot(mode="soft", *, wait=True, timeout=60)` restarts the pod** (`{"cmd":"reboot"}`).
   A reply or a connection that drops right after the send is success. With `wait=True` it waits for
   the pod to answer again over the same connection (LAN, USB network or cloud), takes the pod lease
