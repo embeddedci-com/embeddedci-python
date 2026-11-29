@@ -152,3 +152,10 @@ def test_server_analog_is_tri_state():
     # merge keeps the status's answer when the server has none
     merged = Capabilities.from_status({"analog": False}).merge(Capabilities.from_parameters({}))
     assert merged.analog is False
+
+
+def test_ota_sig_format2_from_features_rev():
+    # Format 2 firmware manifests (.sig2) came with features rev 24; tools that update the pod's
+    # firmware send the full .sig2 only to a pod that has it.
+    assert "ota_sig_format2" in Capabilities.from_status({"features_rev": 24, "gateware": 68}).features
+    assert "ota_sig_format2" not in Capabilities.from_status({"features_rev": 23, "gateware": 68}).features
