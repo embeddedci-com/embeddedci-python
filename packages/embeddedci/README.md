@@ -303,6 +303,14 @@ presents now (`sha256` only accepts that one) and `forget_lan_tls(host)` drops t
 `BENCHPOD_TLS_CA=ca.pem` the certificate and host name are verified against that CA instead (for a
 certificate you installed, signed by your own CA).
 
+Commands share one connection that the SDK keeps open (like a test instrument's socket): a TLS
+handshake costs the pod 0.2 to 0.3 s, so dialing per command would make every command that much
+slower. Commands from several threads are sent on it at once and each gets its own reply. A
+connection the pod closed (it closes idle ones after 120 s, firmware 4.0.8+) is dialed again before
+the next command. Once a pod spoke TLS 1.3, a later TLS 1.2 handshake with it raises
+`TlsDowngradeError`. For a planned certificate change, `trust_lan_tls(host, sha256=new,
+keep_old=True)` accepts the new certificate next to the old one until the pod uses it.
+
 ```python
 bp = BenchPod("192.168.1.220")
 info = bp.lan_tls()            # LanTls: port, https_only, sessions, subject, san, sha256, ...
@@ -3019,6 +3027,7 @@ Match a pod refusal on its code or class, not its text: see [Error codes](#error
 | `TransportTimeout` (a `TransportError` and a `TimeoutError`) | the pod or tunnel did not answer in time | |
 | `ConnectionClosedError` (a `TransportError`) | the connection ended or reset before the reply | |
 | `TlsPinMismatchError` (a `TransportError`) | the pod's TLS certificate is not the one pinned for it (see [TLS on the LAN](#tls-on-the-lan)) | `addr`, `pinned`, `got` |
+| `TlsDowngradeError` (a `TransportError`) | a pod that spoke TLS 1.3 before now offers only TLS 1.2 (its firmware went back to 4.0.7 or older, or something forces the older version); `trust_lan_tls` clears it after a deliberate downgrade | |
 | `FirmwareError` | the pod replied with an error: a coded refusal (see [Error codes](#error-codes)), rendered from the catalog, or a refusal without a code, with the pod's text | `code`, `values`, `docs_url`, `firmware_message` (the pod's text, `""` for a coded refusal), `cmd` |
 | `FlashError` | OpenOCD failed, is missing, or lacks the TCP backend | |
 | `TargetUnreachableError` (a `FlashError`) | the probe worked but no target answered on SWD | |
@@ -3249,7 +3258,7 @@ timeout=60.0, lease_id=None)`. Errors raise `ServerApiError` (`status`), and an 
 |---|---|
 | `parse_connection(raw)` | parse a connection string into a `ConnSpec` (raises `ConnectionConfigError`) |
 | `resolve_connection(connection=None)` | the same, falling back to `BENCHPOD_CONNECTION` |
-| `trust_lan_tls(host, port=8443, *, sha256=None)`, `forget_lan_tls(host, port=8443)` | pin the TLS certificate the pod presents now (returns its SHA-256), or drop the pin (see [TLS on the LAN](#tls-on-the-lan)) |
+| `trust_lan_tls(host, port=8443, *, sha256=None, keep_old=False)`, `forget_lan_tls(host, port=8443)` | pin the TLS certificate the pod presents now (returns its SHA-256), or drop the pin; `keep_old=True` with `sha256` announces the next certificate for a planned change, accepted alongside the old one until the pod uses it (see [TLS on the LAN](#tls-on-the-lan)) |
 | `sensor_library(version=None, *, cache_dir=None, offline=False, refresh=False, timeout=30.0)` | the sensor library (see [The sensor library](#the-sensor-library)); `SENSOR_LIBRARY_VERSION` is the pinned version |
 | `load_definition(source, *, library=None, base_dir=None)`, `load_stimulus(source, *, library=None, base_dir=None)` | a definition or stimulus (name, path, dict or YAML/JSON text) as the dict the pod receives; header problems raise `DefinitionError` |
 | `make_build_reporter(*, api_base=None, audience=None, target="", name="")` | a `BuildReporter` inside GitHub Actions, else a `NoopBuildReporter` |
