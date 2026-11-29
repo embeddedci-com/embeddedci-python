@@ -4,7 +4,7 @@
   "revision": 26,
   "api": 2,
   "min_client_api": 2,
-  "table_sha256": "bdc9644698a1610fdef81cf9015e605ae76d7f92b01aed5524bb5f3d6d2f9ce3",
+  "table_sha256": "6a08e427f6499d04845a1d7877f524c8cb106ea57757a75e82be3b3c8930ecfa",
   "floor": "3.9.2",
   "docs_base": "https://github.com/embeddedci-com/benchpod-firmware/blob/main/docs/",
   "facts": {
@@ -183,6 +183,11 @@
     },
     {
       "firmware": "4.0.8",
+      "gateware": 68,
+      "date": "2026-11-29"
+    },
+    {
+      "firmware": "4.0.9",
       "gateware": 68,
       "date": "2026-11-29"
     }
@@ -935,19 +940,19 @@
     },
     "ota_sig_format2": {
       "rev": 24,
-      "firmware": "next",
+      "firmware": "4.0.9",
       "board": "any",
       "docs": "API.md#firmware-and-blob-updates-ota"
     },
     "sig_lock": {
       "rev": 25,
-      "firmware": "next",
+      "firmware": "4.0.9",
       "board": "any",
       "docs": "API.md#sig_lock--lock-the-signature-policy-for-good"
     },
     "loader_update": {
       "rev": 26,
-      "firmware": "next",
+      "firmware": "4.0.9",
       "board": "any",
       "docs": "API.md#loader_update--replace-the-boot-loader"
     }
