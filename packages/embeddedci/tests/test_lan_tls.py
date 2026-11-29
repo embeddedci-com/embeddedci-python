@@ -76,16 +76,21 @@ class _TlsPod:
                 c, _ = self.sock.accept()
             except OSError:
                 return
-            try:
-                t = self.ctx.wrap_socket(c, server_side=True)
-                self.reused.append((t.version(), t.session_reused))
-                f = t.makefile("rb")
-                for _ in f:
-                    t.sendall(b'{"status":"ok","data":"pong"}\n')
-            except (OSError, ssl.SSLError):
-                pass
-            finally:
-                c.close()
+            # One thread per connection, like the pod (several at once: a kept command
+            # connection next to a one-off one).
+            threading.Thread(target=self._conn, args=(c, self.ctx), daemon=True).start()
+
+    def _conn(self, c, ctx):
+        try:
+            t = ctx.wrap_socket(c, server_side=True)
+            self.reused.append((t.version(), t.session_reused))
+            f = t.makefile("rb")
+            for _ in f:
+                t.sendall(b'{"status":"ok","data":"pong"}\n')
+        except (OSError, ssl.SSLError):
+            pass
+        finally:
+            c.close()
 
     def close(self):
         self.sock.close()
@@ -105,6 +110,7 @@ def test_pin_on_first_use_mismatch_and_trust(tmp_path, pin_dir):
         assert t.command({"cmd": "ping"}) == "pong"
         old = pod.der
         pod.rotate()
+        t.close()  # the pin is checked when a connection is made
         with pytest.raises(TlsPinMismatchError) as ei:
             t.command({"cmd": "ping"})
         assert ei.value.pinned == T.fingerprint(old)
@@ -113,6 +119,7 @@ def test_pin_on_first_use_mismatch_and_trust(tmp_path, pin_dir):
         with pytest.raises(ValueError):
             trust_lan_tls("127.0.0.1", pod.port, sha256="00" * 32)
         assert trust_lan_tls("127.0.0.1", pod.port, sha256=ei.value.got) == ei.value.got
+        t.close()
         assert t.command({"cmd": "ping"}) == "pong"
         assert t.command_sequence([{"cmd": "ping"}, {"cmd": "ping"}]) == ["pong", "pong"]
 
@@ -135,6 +142,7 @@ def test_later_connections_resume(tmp_path, pin_dir, version):
         t = TcpTransport(f"127.0.0.1:{pod.port}", tls="on", timeout=5, dial_timeout=2)
         for _ in range(3):
             assert t.command({"cmd": "ping"}) == "pong"
+            t.close()  # a new connection each time (the transport keeps one otherwise)
         assert pod.reused == [(name, False), (name, True), (name, True)]
     finally:
         pod.close()
@@ -178,3 +186,18 @@ def test_an_explicit_8080_is_plaintext_and_says_what_to_do(monkeypatch):
     with pytest.raises(TransportError) as e:           # the USB link: no such hint
         TcpTransport("10.237.8.85:8080", dial_timeout=0.05)._dial()
     assert "TLS only" not in str(e.value)
+
+
+def test_commands_share_one_tls_connection(tmp_path, pin_dir):
+    # One handshake for many commands (the pod's TLS 1.3 resumption still repeats the key
+    # exchange, about 0.15 s, so the transport keeps its command connection).
+    T.forget_sessions()
+    pod = _TlsPod(tmp_path)
+    try:
+        t = TcpTransport(f"127.0.0.1:{pod.port}", tls="on", timeout=5, dial_timeout=2)
+        for _ in range(5):
+            assert t.command({"cmd": "ping"}) == "pong"
+        assert len(pod.reused) == 1 and t.command_dials == 1
+    finally:
+        pod.close()
+        T.forget_sessions()

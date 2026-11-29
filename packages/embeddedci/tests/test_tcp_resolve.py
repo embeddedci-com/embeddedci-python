@@ -82,6 +82,7 @@ def test_a_name_is_resolved_once_for_many_commands(monkeypatch):
     t = TcpTransport(f"{NAME}:8080")
     for _ in range(10):
         assert t.ping() == "pong"
+        t.close()  # a new connection each time (the transport keeps one otherwise)
     assert net.lookups == [(NAME, socket.AF_INET)]
     assert net.connects == [("192.168.1.164", 8080)] * 10
     # 10 commands cost one 0.04 s IPv4 lookup; before, each did a 5 s AF_UNSPEC one (50 s).
@@ -104,8 +105,10 @@ def test_a_failed_connect_resolves_again(monkeypatch):
     net = _Net(monkeypatch, answers=(("192.168.1.164",), ("192.168.1.165",)))
     t = TcpTransport(f"{NAME}:8080")
     assert t.ping() == "pong"
+    t.close()
     net.down.add("192.168.1.164")
     assert t.ping() == "pong"
+    t.close()
     assert t.ping() == "pong"
     assert [h for h, _ in net.lookups] == [NAME, NAME]
     assert net.connects == [("192.168.1.164", 8080), ("192.168.1.164", 8080),
@@ -123,6 +126,7 @@ def test_an_ip_literal_is_not_looked_up(monkeypatch):
     net = _Net(monkeypatch)
     t = TcpTransport("192.168.1.164:8080")
     t.ping()
+    t.close()
     t.ping()
     assert net.lookups == []
     assert net.connects == [("192.168.1.164", 8080)] * 2
@@ -141,6 +145,7 @@ def test_tls_keeps_the_name_for_the_pin_and_sni(monkeypatch):
     t = TcpTransport(f"{NAME}:8443")
     for _ in range(3):
         assert t.ping() == "pong"
+        t.close()
     assert wrapped == [(("192.168.1.164", 8443), NAME, 8443)] * 3
     assert len(net.lookups) == 1
 

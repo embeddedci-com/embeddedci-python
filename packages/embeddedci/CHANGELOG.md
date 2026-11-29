@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Commands over the network share one connection.** `TcpTransport` keeps its command connection
+  open instead of dialing one per command, like a test instrument's socket session: a TLS handshake
+  costs the pod 0.2 to 0.3 s, and a TLS 1.3 resumption still about 0.15 s. A connection the pod
+  closed (a reboot, a link reload) is dialed again before the next command, and a reused connection
+  lost before any byte of the reply is dialed again once. A command from a second thread while the
+  kept connection is busy gets a connection of its own. `close()` closes it. Captures, uploads, the
+  UART proxy and DAP keep their own connections.
+
 - **LAN TLS 1.3 sessions resume.** Firmware with TLS 1.3 sends its session ticket after the
   handshake, so the session the SDK kept right after connecting could not resume, and every command
   over the LAN did a full handshake. The SDK now keeps the session once the ticket has arrived (with
