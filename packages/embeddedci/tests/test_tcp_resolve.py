@@ -27,6 +27,9 @@ class _FakeSock:
     def setsockopt(self, *a):
         pass
 
+    def fileno(self):
+        return -1
+
     def settimeout(self, t):
         pass
 

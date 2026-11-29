@@ -6,8 +6,10 @@
   open instead of dialing one per command, like a test instrument's socket session: a TLS handshake
   costs the pod 0.2 to 0.3 s, and a TLS 1.3 resumption still about 0.15 s. A connection the pod
   closed (a reboot, a link reload) is dialed again before the next command, and a reused connection
-  lost before any byte of the reply is dialed again once. A command from a second thread while the
-  kept connection is busy gets a connection of its own. `close()` closes it. Captures, uploads, the
+  lost before any byte of the reply is dialed again once. Commands from several threads share the
+  connection: each is sent at once and waits for its own reply (pipelined; the pod answers in order).
+  `close()` closes it. Connections use TCP keep-alive, and a failed connect is retried with growing,
+  jittered waits. Captures, uploads, the
   UART proxy and DAP keep their own connections.
 
 - **LAN TLS 1.3 sessions resume.** Firmware with TLS 1.3 sends its session ticket after the

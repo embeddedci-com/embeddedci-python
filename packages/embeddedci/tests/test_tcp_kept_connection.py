@@ -1,7 +1,8 @@
 """The TCP transport's kept command connection (transport/tcp.py): one connection for many
 commands, a connection the pod closed is dialed again, a reused connection lost before the reply
-is retried once, a second thread gets a connection of its own."""
+is retried once, commands from several threads share it in order."""
 
+import json
 import socket
 import threading
 import time
@@ -39,9 +40,9 @@ class _Pod:
     def _conn(self, c):
         f = c.makefile("rb")
         try:
-            for _ in f:
+            for raw in f:
                 self.commands += 1
-                n = self.commands
+                n = json.loads(raw).get("n", self.commands)
                 what = self.plan.pop(0) if self.plan else "ok"
                 if what == "reset":
                     c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
@@ -106,15 +107,65 @@ def test_a_fresh_connection_lost_before_the_reply_is_not_retried(pod):
     assert t.command({"cmd": "ping"}) == 2  # and the next command starts again
 
 
-def test_a_second_thread_gets_its_own_connection(pod):
+def test_a_second_thread_shares_the_kept_connection(pod):
     p, t = pod(["slow"])
     out = {}
     th = threading.Thread(target=lambda: out.setdefault("a", t.command({"cmd": "slow"})))
     th.start()
-    time.sleep(0.1)  # the first command holds the kept connection
-    assert t.command({"cmd": "ping"}) == 2
+    time.sleep(0.1)  # the first command waits for its slow reply
+    t0 = time.monotonic()
+    assert t.command({"cmd": "ping"}) == 2  # sent at once, answered after the slow one
     th.join()
     assert out["a"] == 1
+    assert p.accepted == 1 and t.command_dials == 1
+    assert time.monotonic() - t0 < 1.0
+
+
+def test_many_threads_pipeline_on_one_connection(pod):
+    p, t = pod()
+    errors, got = [], {}
+
+    def worker(k):
+        try:
+            got[k] = [t.command({"cmd": "ping", "n": k * 100 + i}) for i in range(10)]
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    ths = [threading.Thread(target=worker, args=(k,)) for k in range(8)]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join()
+    assert not errors
+    assert got == {k: [k * 100 + i for i in range(10)] for k in range(8)}  # every reply to its own request
+    assert p.accepted == 1 and p.commands == 80
+
+
+def test_requests_waiting_on_a_lost_connection_fail_and_the_next_one_dials(pod):
+    p, t = pod(["ok", "slow", "reset"])
+    assert t.command({"cmd": "ping"}) == 1
+    out = {}
+
+    def run(name, req):
+        try:
+            out[name] = t.command(req)
+        except ConnectionClosedError as exc:
+            out[name] = exc
+
+    a = threading.Thread(target=run, args=("a", {"cmd": "slow"}))
+    a.start()
+    time.sleep(0.05)
+    b = threading.Thread(target=run, args=("b", {"cmd": "lost"}))
+    b.start()
+    a.join()
+    b.join()
+    assert out["a"] == 2
+    assert isinstance(out["b"], ConnectionClosedError)  # in flight behind another: not resent
+    assert t.command({"cmd": "ping"}) == 4
     assert p.accepted == 2
-    assert t.command({"cmd": "ping"}) == 3  # the kept one is used again
-    assert p.accepted == 2
+
+
+def test_connections_have_tcp_keepalive(pod):
+    p, t = pod()
+    t.command({"cmd": "ping"})
+    assert t._cmd_sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
