@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Cloud connections are kept.** A cloud command reuses its HTTPS connection (keep-alive) instead of
+  a new TCP and TLS handshake per command; the tunnel WebSocket pings the server every 30 s so a quiet
+  UART console is not cut by the edge's idle limit; a pod that answers "device busy" is asked again
+  with a growing, jittered wait (still 15 s in all).
+
 - **`bp.reboot(mode="soft", *, wait=True, timeout=60)` restarts the pod** (`{"cmd":"reboot"}`).
   A reply or a connection that drops right after the send is success. With `wait=True` it waits for
   the pod to answer again over the same connection (LAN, USB network or cloud), takes the pod lease

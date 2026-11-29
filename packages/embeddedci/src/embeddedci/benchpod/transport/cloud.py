@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import random
 import threading
 import time
 from datetime import datetime, timezone
@@ -45,12 +46,19 @@ _RETRY_DELAYS = (0.5, 1.5)
 #: The pod is still running the previous cloud command (cloud_command_busy): retried.
 _DEVICE_BUSY = "BP0052"
 _BUSY_RETRY_WAIT = 0.3
+#: The wait grows by this factor up to the cap, and each wait is spread by +/-25% so clients that
+#: all met a busy pod do not ask again in step.
+_BUSY_RETRY_GROWTH = 1.5
+_BUSY_RETRY_MAX_WAIT = 1.5
 #: How long one command keeps asking again while the pod answers "device busy".
 _BUSY_RETRY_BUDGET = 15.0
 _EDGE_ERRORS = {502, 503, 504, 520, 521, 522, 523, 524}
 #: The server's cap on how long one command-channel request may wait for the pod
 #: (benchpodCommandMaxTimeout).
 _SERVER_COMMAND_MAX_TIMEOUT = 120.0
+#: How often a tunnel WebSocket pings the server. The edge closes a connection that is silent for
+#: about 100 s, and a UART console can be silent that long.
+TUNNEL_PING_INTERVAL = 30.0
 #: Renew a minted session token this many seconds before it expires.
 _RENEW_MARGIN = 120.0
 
@@ -232,6 +240,19 @@ class _WsTunnelSocket:
             raise err from exc
         self._buf = bytearray()
         self._closed = False
+        self._stop = threading.Event()
+        self._ping_thread = threading.Thread(target=self._ping_loop, name="cloud-tunnel-ping",
+                                             daemon=True)
+        self._ping_thread.start()
+
+    def _ping_loop(self) -> None:
+        """Ping the server every :data:`TUNNEL_PING_INTERVAL` s, so a quiet tunnel (a UART console
+        with no traffic) is not closed by the edge's idle limit, and a dead path is noticed."""
+        while not self._stop.wait(TUNNEL_PING_INTERVAL):
+            try:
+                self._ws.ping()
+            except Exception:  # closed or broken: the reader reports it
+                return
 
     def settimeout(self, t) -> None:  # noqa: ANN001 - mirrors socket.settimeout
         self._ws.settimeout(t)
@@ -289,6 +310,9 @@ class _WsTunnelSocket:
         if self._closed:
             return
         self._closed = True
+        stop = getattr(self, "_stop", None)  # absent on a socket built without __init__ (tests)
+        if stop is not None:
+            stop.set()
         try:
             self._ws.close()
         except Exception:
@@ -335,6 +359,8 @@ class CloudTransport(TcpTransport):
         #: How many times a command was sent again because the pod answered "device busy" (read by
         #: the test-run recorder for the run's health).
         self.busy_retries = 0
+        # Keep-alive connections to the API: a command no longer pays a TCP + TLS handshake.
+        self._pool = _http.ConnectionPool()
 
     def _session_token(self) -> str:
         """The cloud session token, minted on first use and renewed shortly before it expires, so
@@ -429,13 +455,15 @@ class CloudTransport(TcpTransport):
         ).encode("utf-8")
         cmd = req.get("cmd")
         busy_until = time.monotonic() + _BUSY_RETRY_BUDGET
+        wait = _BUSY_RETRY_WAIT
         while True:
             payload = self._command_once(url, body, req, cmd, timeout)
             if (payload.get("status") == "error"
                     and str(payload.get("code") or "") == _DEVICE_BUSY
-                    and time.monotonic() + _BUSY_RETRY_WAIT < busy_until):
+                    and time.monotonic() + wait < busy_until):
                 self.busy_retries = getattr(self, "busy_retries", 0) + 1
-                time.sleep(_BUSY_RETRY_WAIT)
+                time.sleep(wait * random.uniform(0.75, 1.25))
+                wait = min(wait * _BUSY_RETRY_GROWTH, _BUSY_RETRY_MAX_WAIT)
                 continue
             break
         if payload.get("status") == "error":
@@ -463,7 +491,8 @@ class CloudTransport(TcpTransport):
             if self.lease_id:
                 request.add_header("X-Benchpod-Lease", self.lease_id)
             try:
-                with _http.urlopen(request, timeout=timeout + 10) as resp:
+                with _http.pooled_urlopen(self._pool, request, timeout + 10,
+                                          retry_stale=_repeatable(req)) as resp:
                     raw = resp.read()
                 break
             except urllib.error.HTTPError as exc:
@@ -504,5 +533,5 @@ class CloudTransport(TcpTransport):
         return payload
 
     def close(self) -> None:
-        # Each command/raw session owns its own tunnel; nothing persistent to release.
-        return None
+        # Each raw session owns its own tunnel; only the kept HTTPS connections are released.
+        self._pool.close()
