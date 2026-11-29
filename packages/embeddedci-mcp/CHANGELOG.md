@@ -1,6 +1,6 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.0.8
 
 - **`reboot` tool** (`mode` `soft` or `hard`, default `soft`): restarts the pod, waits until it answers
   again (up to 60 s) and returns the firmware version and I/O voltage. It closes the UART, CAN and

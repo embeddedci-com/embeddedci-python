@@ -686,6 +686,7 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0091": (FirmwareError, _NO_FIELDS),                       # power_supply_and_efuse
     "BP0092": (FirmwareError, _NO_FIELDS),                       # power_supply_not_on_pod {supply}
     "BP0093": (FirmwareError, _NO_FIELDS),                       # reboot_hard_not_on_pod
+    "BP0094": (FirmwareError, _NO_FIELDS),                       # duplicate_json_key {key}
 }
 
 
