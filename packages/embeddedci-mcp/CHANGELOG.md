@@ -1,6 +1,8 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.0.9
+
+Update the SDK, the MCP server and the CLI together with firmware 4.0.9. Needs embeddedci 4.0.9.
 
 - **`loader_update` tool**: checks (no arguments) or writes the boot loader of the running release over
   the running loader, so a loader with new signing keys or fixes gets onto a pod without USB DFU. A power

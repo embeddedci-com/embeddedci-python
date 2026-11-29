@@ -1,6 +1,11 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.0.9
+
+Update the SDK, the MCP server and the CLI together with firmware 4.0.9.
+
+- **Firmware signature format 2** (`.sig2`, 3,100 B, hybrid Ed25519 + two-level LMS/HSS): the feature tables (revision 26) know which pods accept it.
+- **macOS:** a refused TLS handshake is retried (#176).
 
 - **`BenchPod.loader_update`** (firmware feature `loader_update`): `loader_update()` checks whether the
   boot loader of the running release would replace the running one; `loader_update(confirm="update-loader")`
