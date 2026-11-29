@@ -166,8 +166,11 @@ def fingerprint(der: bytes) -> str:
     return hashlib.sha256(der).hexdigest()
 
 
-def _check_pin(host: str, port: int, der: bytes) -> None:
-    from ..errors import TlsPinMismatchError
+def _check_pin(host: str, port: int, der: bytes, version: Optional[str] = None) -> None:
+    """Pin on first use, else check: the pinned certificate, or the next one announced with
+    ``trust_lan_tls(..., keep_old=True)`` (then it becomes the pin). A pod that once spoke TLS 1.3 may
+    not fall back to TLS 1.2 (``"tls": "1.3"`` in its entry)."""
+    from ..errors import TlsDowngradeError, TlsPinMismatchError
 
     got = fingerprint(der)
     with _lock:
@@ -176,11 +179,30 @@ def _check_pin(host: str, port: int, der: bytes) -> None:
         key = _key(host, port)
         pod = data["pods"].get(key)
         if isinstance(pod, dict) and pod.get("sha256"):
+            changed = False
             if pod["sha256"].lower() != got:
-                raise TlsPinMismatchError(key, pod["sha256"].lower(), got)
+                nxt = str(pod.get("sha256_next") or "").lower()
+                if nxt != got:
+                    raise TlsPinMismatchError(key, pod["sha256"].lower(), got)
+                pod["sha256"] = got  # the announced next certificate is in use now
+                pod.pop("sha256_next", None)
+                changed = True
+            if version == "TLSv1.2" and pod.get("tls") == "1.3":
+                raise TlsDowngradeError(
+                    f"the pod at {key} spoke TLS 1.3 before and now offers TLS 1.2: if its firmware "
+                    f"went back to 4.0.7 or older, trust it again (benchpod lan-tls trust); otherwise "
+                    f"something on the network is forcing the older version")
+            if version == "TLSv1.3" and pod.get("tls") != "1.3":
+                pod["tls"] = "1.3"
+                changed = True
+            if changed:
+                _save(path, data)
             return
-        data["pods"][key] = {"sha256": got, "subject": "",
-                             "added": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        entry = {"sha256": got, "subject": "",
+                 "added": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if version == "TLSv1.3":
+            entry["tls"] = "1.3"
+        data["pods"][key] = entry
         _save(path, data)
 
 
@@ -188,11 +210,42 @@ def _check_pin(host: str, port: int, der: bytes) -> None:
 
 
 #: One SSLContext per CA mode (a session can only resume on the context that made it), and the
-#: last session per pod address: the pod resumes TLS 1.2 sessions (by ticket or id), so later
-#: connections skip its ~460 ms ECDHE + ECDSA and take ~20 ms. A resumed session proves the same
+#: last session per pod address: the pod resumes sessions (TLS 1.2 by ticket or id, TLS 1.3 by
+#: ticket), so later connections skip its ~460 ms ECDHE + ECDSA. A resumed session proves the same
 #: server as the full handshake whose certificate was pinned.
 _contexts: Dict[Tuple[Optional[str], bool], ssl.SSLContext] = {}
 _sessions: Dict[Tuple[str, int, Optional[str]], ssl.SSLSession] = {}
+
+
+class _PodSSLSocket(ssl.SSLSocket):
+    """An SSLSocket that keeps its session for the next connection once the session can resume.
+
+    A TLS 1.3 server sends its ticket after the handshake, so ``session`` right after connecting
+    cannot resume; the ticket is read with the first reply. Set ``_bp_skey`` to keep it then."""
+
+    _bp_skey: Optional[Tuple[str, int, Optional[str]]] = None
+
+    def _bp_keep(self) -> None:
+        key = self._bp_skey
+        if key is None:
+            return
+        try:
+            s = self.session
+        except (OSError, ValueError):
+            return
+        if s is not None and s.has_ticket:
+            _sessions[key] = s
+            self._bp_skey = None
+
+    def recv(self, buflen: int = 1024, flags: int = 0) -> bytes:
+        data = super().recv(buflen, flags)
+        self._bp_keep()
+        return data
+
+    def recv_into(self, buffer, nbytes=None, flags: int = 0) -> int:  # type: ignore[override]
+        n = super().recv_into(buffer, nbytes, flags)
+        self._bp_keep()
+        return n
 
 
 def _context(ca: Optional[str], verify: bool) -> ssl.SSLContext:
@@ -207,6 +260,7 @@ def _context(ca: Optional[str], verify: bool) -> ssl.SSLContext:
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE  # the pin is the check
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.sslsocket_class = _PodSSLSocket
             # LAN pairing (client_identity.py): firmware 4.0.1+ asks for a client certificate and
             # lets in only paired keys beyond status; older firmware never asks.
             files = client_identity.identity_files()
@@ -243,13 +297,16 @@ def wrap(sock: socket.socket, host: str, port: int, *, ca: Optional[str] = None,
             der = tls.getpeercert(binary_form=True)
             if not der:
                 raise ssl.SSLError("the pod sent no certificate")
-            _check_pin(host, port, der)
+            _check_pin(host, port, der, tls.version())
     except BaseException:
         _sessions.pop(skey, None)
         tls.close()
         raise
     if pin and tls.session is not None:
-        _sessions[skey] = tls.session
+        if tls.version() == "TLSv1.3":
+            tls._bp_skey = skey  # type: ignore[attr-defined]  # kept on the first read
+        else:
+            _sessions[skey] = tls.session
     tls.settimeout(old)
     return tls
 
@@ -260,10 +317,28 @@ def forget_sessions() -> None:
 
 
 def trust_lan_tls(host: str, port: int = TLS_PORT, *, sha256: Optional[str] = None,
-                  timeout: float = 10.0) -> str:
+                  keep_old: bool = False, timeout: float = 10.0) -> str:
     """Pin the certificate the pod at ``host`` presents now (after a deliberate change), like
     ``benchpod lan-tls trust``. With ``sha256`` only that certificate is trusted. Returns the
-    pinned SHA-256."""
+    pinned SHA-256.
+
+    ``keep_old=True`` (with ``sha256``) announces a certificate before the pod uses it, for a planned
+    rotation: both are accepted until the pod presents the new one, which then replaces the old pin.
+    Nothing is sent to the pod."""
+    if keep_old:
+        want = (sha256 or "").strip().lower()
+        if len(want) != 64 or any(c not in "0123456789abcdef" for c in want):
+            raise ValueError("keep_old needs the new certificate's sha256 (64 hex digits)")
+        _sessions.clear()
+        with _lock:
+            path = pin_store_path()
+            data = _load(path)
+            pod = data["pods"].get(_key(host, port))
+            if not isinstance(pod, dict) or not pod.get("sha256"):
+                raise ValueError(f"no certificate is pinned for {host}:{port} yet: connect once first")
+            pod["sha256_next"] = want
+            _save(path, data)
+        return want
     der = peer_certificate(host, port, timeout=timeout)
     got = fingerprint(der)
     if sha256 and sha256.strip().lower() != got:

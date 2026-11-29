@@ -7,6 +7,31 @@
   UART console is not cut by the edge's idle limit; a pod that answers "device busy" is asked again
   with a growing, jittered wait (still 15 s in all).
 
+- **A refused TLS connection is retried and named.** When the pod resets the handshake (all its TLS
+  connections busy, or low memory) the SDK tries 3 more times with jittered 0.2/0.4/0.8 s waits, then
+  raises `ConnectionClosedError` saying so (firmware 4.0.8 counts these in `status` `lan_tls.refused`).
+- **Planned certificate rotation.** `trust_lan_tls(host, sha256=new, keep_old=True)` announces the
+  next certificate without contacting the pod: both are accepted until the pod presents the new one,
+  which then replaces the pin (`"sha256_next"` in `known_pods.json`, shared with `benchpod`).
+- **No fall back from TLS 1.3.** Once a pod spoke TLS 1.3 (firmware 4.0.8+), a TLS 1.2 handshake with
+  it raises the new `TlsDowngradeError`; after a deliberate firmware downgrade, `trust_lan_tls` clears
+  it (`"tls": "1.3"` in its `known_pods.json` entry).
+
+- **Commands over the network share one connection.** `TcpTransport` keeps its command connection
+  open instead of dialing one per command, like a test instrument's socket session: a TLS handshake
+  costs the pod 0.2 to 0.3 s, and a TLS 1.3 resumption still about 0.15 s. A connection the pod
+  closed (a reboot, a link reload) is dialed again before the next command, and a reused connection
+  lost before any byte of the reply is dialed again once. Commands from several threads share the
+  connection: each is sent at once and waits for its own reply (pipelined; the pod answers in order).
+  `close()` closes it. Connections use TCP keep-alive, and a failed connect is retried with growing,
+  jittered waits. Captures, uploads, the
+  UART proxy and DAP keep their own connections.
+
+- **LAN TLS 1.3 sessions resume.** Firmware with TLS 1.3 sends its session ticket after the
+  handshake, so the session the SDK kept right after connecting could not resume, and every command
+  over the LAN did a full handshake. The SDK now keeps the session once the ticket has arrived (with
+  the first reply). TLS 1.2 is unchanged.
+
 - **`bp.reboot(mode="soft", *, wait=True, timeout=60)` restarts the pod** (`{"cmd":"reboot"}`).
   A reply or a connection that drops right after the send is success. With `wait=True` it waits for
   the pod to answer again over the same connection (LAN, USB network or cloud), takes the pod lease
