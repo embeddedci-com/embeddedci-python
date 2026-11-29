@@ -29,7 +29,7 @@ from . import sensors
 from .can import CanBus, CanFrame, CanReadResult
 from .capabilities import Capabilities
 from .ci import BuildReporter, NoopBuildReporter, make_build_reporter
-from .client import LOG_LEVELS, REBOOT_MODES, BenchPod
+from .client import LOG_LEVELS, REBOOT_MODES, SIG_LOCK_KINDS, BenchPod
 from .sensors import (
     SENSOR_LIBRARY_VERSION,
     DefinitionError,
@@ -176,7 +176,7 @@ from .lease import DeviceLease
 from .lowlevel import LowLevel
 from .power import PowerProfile, PowerProfileSession
 from .replay import DacHandle, Fault, ReplayHandle, Segment
-from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, MacAddresses, Trigger
+from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, MacAddresses, SigKey, SigLock, Trigger
 from .transport.tls import delete_pin as forget_lan_tls, trust_lan_tls
 from .server_api import ServerApi, ServerApiError, ServerPermissionDeniedError
 from .state import (
@@ -220,6 +220,7 @@ __all__ = [
     "LOG_LEVELS",
     # reboot
     "REBOOT_MODES",
+    "SIG_LOCK_KINDS",
     # wiring profile
     "Wiring",
     "header_map",
@@ -309,6 +310,8 @@ __all__ = [
     "Capabilities",
     "Capture",
     "LanTls",
+    "SigKey",
+    "SigLock",
     "MacAddresses",
     "TlsDowngradeError",
     "TlsPinMismatchError",

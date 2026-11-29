@@ -2309,6 +2309,41 @@ async def lan_tls(
     return await _call(op)
 
 
+@mcp.tool(annotations=_ann("Signature locks", destructive=True))
+async def sig_lock(
+    require_pq: Annotated[bool, Field(description=(
+        "True: from now on the pod accepts only format 2 (post-quantum, .sig2) firmware manifests. "
+        "CANNOT BE UNDONE: only a USB DFU install clears it. Needs confirm='require-pq'. The pod "
+        "refuses it unless its running firmware was installed from a format 2 manifest."))] = False,
+    force: Annotated[bool, Field(description=(
+        "With require_pq: set it even when the running firmware was not installed from a format 2 "
+        "manifest, which can leave the pod unable to update. The reply has a warning."))] = False,
+    revoke: Annotated[Optional[str], Field(description=(
+        "A signing key id (16 hex digits) to revoke, from the keys this tool lists. CANNOT BE "
+        "UNDONE: only a USB DFU install clears it. Needs kind and confirm='revoke-key'."))] = None,
+    kind: Annotated[Optional[Literal["ed25519", "lms", "lms-release"]], Field(description=(
+        "With revoke: the kind of key."))] = None,
+    confirm: Annotated[Optional[str], Field(description=(
+        "The word that confirms a lock: 'require-pq' for require_pq, 'revoke-key' for revoke. Only "
+        "give it after the user said yes."))] = None,
+) -> m.SigLockResult:
+    """Read the pod's signature policy and signing keys (no arguments), or lock it. require_pq and
+    revoke CANNOT BE UNDONE: only a USB DFU install of the release file clears them. Ask the user
+    before using either, say what it does, and pass the confirm word only after they agreed. Never
+    use them on your own. Over LAN the computer must be paired; the cloud needs an organization
+    owner or admin. Refusals read 'sig_lock: <why>'. Needs pod firmware with sig_lock."""
+    def op() -> m.SigLockResult:
+        pod = SESSION.require()
+        lock = pod.sig_lock(require_pq=require_pq, revoke=revoke, kind=kind, confirm=confirm,
+                            force=force)
+        return m.SigLockResult(
+            sig_policy=lock.sig_policy, pq_required=lock.pq_required,
+            keys=[m.SigKeyInfo(kind=k.kind, key_id=k.key_id, revoked=k.revoked) for k in lock.keys],
+            revoked_release_keys=list(lock.revoked_release_keys), warning=lock.warning)
+
+    return await _call(op)
+
+
 @mcp.tool(annotations=_ann("Pull resistor status", read_only=True))
 async def pull_status() -> m.PullStatusResult:
     """Every LA channel's pull resistor: state (up, down or off), the directions it supports

@@ -191,6 +191,7 @@
     "set_module_id": "(self, serial: 'str', rev: 'str', module_type: 'str' = 'analog', *, replace: 'bool' = False) -> 'ModuleInfo'",
     "set_pull": "(self, la: 'Union[Pin, int]', pull: 'Optional[PullDirection]') -> 'PullState'",
     "set_reset": "(self, asserted: 'bool') -> 'ResetState'",
+    "sig_lock": "(self, *, require_pq: 'bool' = False, revoke: 'Optional[str]' = None, kind: 'Optional[str]' = None, confirm: 'Optional[str]' = None, force: 'bool' = False) -> \"'SigLock'\"",
     "signal": "(self, name: 'str') -> 'GpioPin'",
     "spi_flash": "(self, image: \"Union[bytes, str, 'os.PathLike[str]']\", addr: 'int' = 0, *, erase: 'bool' = True, verify: 'bool' = True, hold_reset: 'bool' = False, sck: 'Union[Pin, int, str, None]' = None, mosi: 'Union[Pin, int, str, None]' = None, miso: 'Union[Pin, int, str, None]' = None, cs: 'Union[Pin, int, str, None]' = None, hz: 'int' = 6000000, mode: 'int' = 0, progress: 'Optional[_spi.Progress]' = None) -> '_spi.SpiFlashResult'",
     "status": "(self) -> 'Dict[str, Any]'",
@@ -1148,6 +1149,7 @@
     "from_reply": "(cls, reply: 'Any') -> \"'ResetState'\""
   },
   "SENSOR_LIBRARY_VERSION": "0.1.0",
+  "SIG_LOCK_KINDS": "('ed25519', 'lms', 'lms-release')",
   "SUPPLIES": "('5v', 'external', '3v3', '1v8')",
   "Segment": {
     "__fields__": [
@@ -1236,6 +1238,23 @@
   },
   "ServerPermissionDeniedError": {
     "__init__": "(self, message: 'str', *, status: 'Optional[int]' = 403) -> 'None'"
+  },
+  "SigKey": {
+    "__fields__": [
+      "kind",
+      "key_id",
+      "revoked"
+    ]
+  },
+  "SigLock": {
+    "__fields__": [
+      "sig_policy",
+      "keys",
+      "revoked_release_keys",
+      "warning"
+    ],
+    "from_reply": "(cls, data: 'Any') -> \"'SigLock'\"",
+    "pq_required": "property"
   },
   "Signal": {
     "__fields__": [
@@ -1859,6 +1878,7 @@
     "ReplyTooLargeError",
     "ResetState",
     "SENSOR_LIBRARY_VERSION",
+    "SIG_LOCK_KINDS",
     "SUPPLIES",
     "Segment",
     "SendResult",
@@ -1868,6 +1888,8 @@
     "ServerApi",
     "ServerApiError",
     "ServerPermissionDeniedError",
+    "SigKey",
+    "SigLock",
     "Signal",
     "SpiFlashInfo",
     "SpiFlashResult",
