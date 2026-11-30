@@ -1,5 +1,9 @@
 # Changelog — `embeddedci-openhtf`
 
+## 3.0.2
+
+- The flash measurement log includes the pod's pin-programmer warning (a data line without a pull-up). Needs embeddedci 4.0.10 (`embeddedci>=4.0.10,<5`), the first with `FlashResult.warning`.
+
 ## 3.0.1
 
 - `power_phase`, `boot_banner_phase` and `measure_power_phase` take `supply=` (`"5v"` by default,
