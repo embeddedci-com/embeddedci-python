@@ -44,6 +44,7 @@ import socket
 import ssl
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
@@ -226,6 +227,24 @@ class _SocketRawLink:
             pass
 
 
+#: Every live transport, for the fork handler below.
+_TRANSPORTS: "weakref.WeakSet[TcpTransport]" = weakref.WeakSet()
+_fork_hook_registered = False
+
+
+def _after_fork_in_child() -> None:
+    for transport in list(_TRANSPORTS):
+        transport._reset_after_fork()
+
+
+def _register_fork_hook() -> None:
+    """Once per process: a forked child gets fresh locks and no kept connection on every transport."""
+    global _fork_hook_registered
+    if not _fork_hook_registered and hasattr(os, "register_at_fork"):
+        _fork_hook_registered = True
+        os.register_at_fork(after_in_child=_after_fork_in_child)
+
+
 class _TlsRefused(ConnectionClosedError):
     """The pod refused the TLS handshake on every attempt (all its TLS slots are in use)."""
 
@@ -320,6 +339,23 @@ class TcpTransport(Transport):
         self.command_dials = 0
         #: Connections dialed for a command that arrived while a capture held the kept connection.
         self.overlap_dials = 0
+        _TRANSPORTS.add(self)
+        _register_fork_hook()
+
+    def _reset_after_fork(self) -> None:
+        """In a forked child: the locks may have been held by threads that do not exist here, and
+        the kept socket belongs to the parent's TLS session. Make new locks and forget the socket
+        without closing or shutting it down (that would end the parent's connection); the next
+        command dials its own."""
+        self._cmd_send_lock = threading.Lock()
+        self._cmd_io_lock = threading.Lock()
+        self._cmd_turn = threading.Condition()
+        self._cmd_sock = None
+        self._cmd_buf = bytearray()
+        self._cmd_gen += 1
+        self._cmd_next_ticket = self._cmd_next_read = self._cmd_inflight = 0
+        self._capture_busy = False
+        self._staged_pending = False
 
     # -- connection helpers -------------------------------------------------
 

@@ -225,3 +225,42 @@ def test_a_dead_descriptor_in_the_reader_is_a_lost_connection(pod):
     t._break_cmd_sock(t._cmd_gen)      # closed; the transport has dropped it
     with pytest.raises(ConnectionClosedError):
         t._kept_recv(sock, 1.0)
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "fork"), reason="needs os.fork (POSIX)")
+def test_a_forked_child_gets_fresh_locks_and_its_own_connection(pod):
+    import os
+    import warnings
+
+    p, t = pod()
+    assert t.command({"cmd": "ping"}) == "ping"           # the kept connection, number 1
+    held, release = threading.Event(), threading.Event()
+
+    def hold_the_lock():
+        with t._cmd_send_lock, t._cmd_io_lock:             # held by a thread the child will not have
+            held.set()
+            release.wait(10)
+
+    th = threading.Thread(target=hold_the_lock)
+    th.start()
+    held.wait(2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)   # fork with threads
+        pid = os.fork()
+    if pid == 0:                                            # child
+        code = 1
+        try:
+            done = []
+            runner = threading.Thread(target=lambda: done.append(t.command({"cmd": "child"})))
+            runner.start()
+            runner.join(3)
+            code = 0 if done == ["child"] and t.command_dials == 2 else 2
+        finally:
+            os._exit(code)
+    release.set()
+    th.join()
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0, "the child hung on an inherited lock or reused the socket"
+    assert t.command({"cmd": "ping"}) == "ping"             # the parent's connection is intact
+    assert p.on_conn("child") == [2]
+    assert p.on_conn("ping") == [1, 1]
