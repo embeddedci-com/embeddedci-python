@@ -673,21 +673,30 @@ class TcpTransport(Transport):
         is only touched under the I/O lock, without blocking; the wait happens outside it, so a
         thread can send its request meanwhile."""
         deadline = time.monotonic() + timeout
-        while True:
-            with self._cmd_io_lock:
-                sock.settimeout(0.0)
-                try:
-                    return sock.recv(4096)
-                except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
-                    pending = isinstance(sock, ssl.SSLSocket) and sock.pending() > 0
-                finally:
-                    sock.settimeout(timeout)
-            if pending:
-                continue
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise socket.timeout("timed out")
-            select.select([sock], [], [], left)
+        try:
+            while True:
+                with self._cmd_io_lock:
+                    sock.settimeout(0.0)
+                    try:
+                        return sock.recv(4096)
+                    except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
+                        pending = isinstance(sock, ssl.SSLSocket) and sock.pending() > 0
+                    finally:
+                        sock.settimeout(timeout)
+                if pending:
+                    continue
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise socket.timeout("timed out")
+                select.select([sock], [], [], left)
+        except (ValueError, OSError) as exc:
+            # Another thread dropped the connection (_break_cmd_sock closed the socket under us):
+            # the descriptor is dead (ValueError from select, EBADF from recv). That is a lost
+            # connection, not a failure of its own.
+            dead = isinstance(exc, ValueError) or getattr(exc, "errno", None) == errno.EBADF
+            if dead and self._cmd_sock is not sock:
+                raise ConnectionClosedError("the connection was dropped while waiting for the reply") from exc
+            raise
 
     def _recv_line_counted(self, sock: socket.socket, buf: bytearray,
                            recv: Optional[Callable[[], bytes]] = None) -> bytes:
@@ -713,6 +722,9 @@ class TcpTransport(Transport):
             self._cmd_turn.notify_all()
             sock, self._cmd_sock = self._cmd_sock, None
             self._cmd_buf.clear()
+        # Close alone does not wake a reader blocked in select() on Linux (it would sit there until
+        # its timeout, then fail on a dead descriptor): shutdown makes the socket readable (EOF).
+        _shutdown_quietly(sock, socket.SHUT_RDWR)
         with self._cmd_io_lock:
             _close_quietly(sock)
 

@@ -190,3 +190,38 @@ def test_a_refused_overlap_dial_waits_for_the_kept_connection(pod):
 def test_a_long_acquisition_goes_on_its_own_connection(pod, req, kept):
     p, t = pod()
     assert t._capture_on_kept(req, t.timeout) is kept
+
+
+def test_dropping_the_connection_wakes_a_reader_as_a_lost_connection(pod):
+    p, t = pod(timeout=5)
+    t.command({"cmd": "ping"})
+    out = {}
+
+    def reader():
+        try:
+            out["reply"] = t.command({"cmd": "slow"})
+        except BaseException as exc:   # noqa: BLE001
+            out["exc"] = exc
+
+    th = threading.Thread(target=reader)
+    th.start()
+    time.sleep(0.1)                    # the reader waits for its reply (0.4 s away)
+    t._break_cmd_sock(t._cmd_gen)
+    th.join(3)
+    assert not th.is_alive()
+    # Woken as a lost connection with no reply byte, so the reused-connection retry sent the
+    # command again on a new connection (a plain error would have been raised instead).
+    assert "exc" not in out, repr(out.get("exc"))
+    assert out["reply"] == "slow"
+    assert p.on_conn("slow") == [1, 2]
+
+
+def test_a_dead_descriptor_in_the_reader_is_a_lost_connection(pod):
+    from embeddedci.benchpod.errors import ConnectionClosedError
+
+    p, t = pod()
+    t.command({"cmd": "ping"})
+    sock = t._cmd_sock
+    t._break_cmd_sock(t._cmd_gen)      # closed; the transport has dropped it
+    with pytest.raises(ConnectionClosedError):
+        t._kept_recv(sock, 1.0)
