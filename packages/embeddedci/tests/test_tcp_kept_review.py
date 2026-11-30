@@ -63,6 +63,9 @@ class _Pod:
                     c.sendall(b'{"status":"ok","data":{"ready":%d}}\n' % req["total"])
                     body = f.read(req["total"])
                     c.sendall(b'{"status":"ok","data":{"total":%d}}\n' % len(body))
+                elif cmd == "slow":
+                    time.sleep(0.4)
+                    c.sendall(b'{"status":"ok","data":"slow"}\n')
                 else:
                     c.sendall(b'{"status":"ok","data":"%s"}\n' % cmd.encode())
         except OSError:
@@ -118,3 +121,37 @@ def test_the_overlap_path_is_back_once_the_staged_image_is_used(pod):
     t.command({"cmd": "prog_flash"})
     _during_capture(t, "ping")
     assert t.overlap_dials == 1
+
+
+def test_an_interrupt_while_waiting_for_a_turn_does_not_wedge_the_connection(pod):
+    p, t = pod()
+    t.command({"cmd": "ping"})
+
+    class Interruptible(threading.Condition):
+        def wait(self, timeout=None):
+            if threading.current_thread().name == "victim":
+                raise KeyboardInterrupt()
+            return super().wait(timeout)
+
+    t._cmd_turn = Interruptible()
+    results = {}
+
+    def run(name, cmd):
+        try:
+            results[name] = t.command({"cmd": cmd})
+        except BaseException as exc:   # noqa: BLE001 - KeyboardInterrupt too
+            results[name] = exc
+
+    first = threading.Thread(target=run, args=("first", "slow"))
+    first.start()
+    time.sleep(0.1)                    # the slow command is on the wire, its reply pending
+    victim = threading.Thread(target=run, args=("victim", "ping"), name="victim")
+    victim.start()
+    victim.join(2)
+    assert isinstance(results["victim"], KeyboardInterrupt)
+    first.join(5)
+    nxt = threading.Thread(target=run, args=("next", "ping"))
+    nxt.start()
+    nxt.join(3)
+    assert not nxt.is_alive(), "a later command hangs on the interrupted ticket"
+    assert results["next"] == "ping"

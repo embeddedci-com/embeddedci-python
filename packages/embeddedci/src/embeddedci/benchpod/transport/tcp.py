@@ -615,11 +615,21 @@ class TcpTransport(Transport):
                 self._cmd_inflight += 1
                 self._cmd_last = req.get("cmd")
                 self._staged_pending = False
-            with self._cmd_turn:
-                while self._cmd_gen == gen and self._cmd_next_read != ticket:
-                    self._cmd_turn.wait()
-                if self._cmd_gen != gen:
-                    raise ConnectionClosedError(f"{req.get('cmd')}: the connection was lost before its reply")
+            try:
+                with self._cmd_turn:
+                    while self._cmd_gen == gen and self._cmd_next_read != ticket:
+                        self._cmd_turn.wait()
+                    if self._cmd_gen != gen:
+                        raise ConnectionClosedError(
+                            f"{req.get('cmd')}: the connection was lost before its reply")
+            except ConnectionClosedError:
+                raise
+            except BaseException:
+                # An interrupt (KeyboardInterrupt) while waiting for our turn leaves our ticket
+                # unread: every later command, and the capture/stage drain, would wait for it
+                # forever. Drop the connection so they dial again.
+                self._break_cmd_sock(gen)
+                raise
             # Our turn: only this thread reads now; replies after ours stay in the buffer.
             try:
                 with _io_errors(f"{req.get('cmd')}", timeout):
