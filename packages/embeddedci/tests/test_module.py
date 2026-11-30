@@ -56,6 +56,11 @@ def test_blank_module() -> None:
     assert m.dac_pinout_ok is None                     # the fake does not report it
 
 
+def test_ana_5v5_is_read() -> None:
+    assert ModuleInfo.from_reply({"present": True, "ana_5v5": "low"}).ana_5v5 == "low"
+    assert ModuleInfo.from_reply({"present": True}).ana_5v5 is None   # firmware 4.0.9 and older
+
+
 def test_dac_pinout_ok_is_read() -> None:
     assert ModuleInfo.from_reply({"present": True, "dac_pinout_ok": False}).dac_pinout_ok is False
     assert ModuleInfo.from_reply({"present": True, "dac_pinout_ok": True}).dac_pinout_ok is True

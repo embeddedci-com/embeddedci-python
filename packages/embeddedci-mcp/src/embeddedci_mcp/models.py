@@ -366,11 +366,22 @@ class SupplyResult(BaseModel):
     current: Optional[float] = Field(None, description="Amps.")
 
 
+class InputAlertResult(BaseModel):
+    limit_voltage: float = Field(description="Volts: the alert fires when the USB-C input drops below this.")
+    active: bool = Field(description="The input is below the limit now.")
+    events: int = Field(description="Dips below the limit since the pod booted (an overload of the input shows up as a dip too).")
+    before_boot: bool = Field(description="The input was low before this boot: the last restart was likely a brown-out.")
+    min_voltage: Optional[float] = Field(None, description="Volts: the lowest input read during the dips.")
+    last_seconds_ago: Optional[int] = Field(None, description="Seconds since the last dip started.")
+
+
 class PodPowerResult(BaseModel):
     monitor_ok: bool
     bus_voltage: float
     current: float = Field(description="Amps the pod itself draws from 5 V (the DUT's 5v supply bypasses it).")
     total_current: Optional[float] = Field(None, description="Amps: pod + DUT 5v supply, what the USB input delivers.")
+    input_alert: Optional[InputAlertResult] = Field(
+        None, description="Digital v4: the USB-C input undervoltage alert. Absent on other pods.")
 
 
 class MonitorPowerResult(BaseModel):

@@ -1,5 +1,11 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- **`power_status` `pod.input_alert`** (digital v4, firmware after 4.0.9): the USB-C input
+  undervoltage alert (`limit_voltage`, `active`, `events`, `before_boot`, `min_voltage`,
+  `last_seconds_ago`). `before_boot` says the last restart was likely a brown-out.
+
 ## 4.0.9
 
 Update the SDK, the MCP server and the CLI together with firmware 4.0.9. Needs embeddedci 4.0.9.

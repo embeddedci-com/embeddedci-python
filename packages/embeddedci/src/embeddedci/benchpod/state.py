@@ -209,6 +209,39 @@ RailPower = SupplyPower
 
 
 @dataclass(frozen=True)
+class InputAlert:
+    """The input undervoltage alert of a digital v4 pod (``PowerStatus.input_alert``).
+
+    The pod's own monitor watches the USB-C input behind the input eFuse and raises the alert when it
+    drops below ``limit_voltage``. An overload of the input shows up the same way: the eFuse limits
+    the current and the voltage drops. Use it to tell a sagging USB supply from a plain restart.
+    """
+
+    #: The threshold in volts (4.5).
+    limit_voltage: float
+    #: The input is below the threshold now.
+    active: bool
+    #: Dips since the pod booted (one per dip, however long).
+    events: int
+    #: The input was low before this boot and the pod restarted without losing its power entirely
+    #: (after a full power loss, ``Status.reset`` is ``"power-on"`` instead).
+    before_boot: bool
+    #: The lowest input voltage read during the dips, in volts; ``None`` when none was read.
+    min_voltage: Optional[float] = None
+    #: Seconds since the last dip started; ``None`` without one.
+    last_seconds_ago: Optional[int] = None
+
+    @classmethod
+    def from_reply(cls, reply: Any) -> "InputAlert":
+        d = _d(reply)
+        mn = _opt_int(d, "min_mv")
+        return cls(limit_voltage=(_opt_int(d, "limit_mv") or 0) / 1000.0, active=d.get("active") is True,
+                   events=_opt_int(d, "events") or 0, before_boot=d.get("before_boot") is True,
+                   min_voltage=None if mn is None else mn / 1000.0,
+                   last_seconds_ago=_opt_int(d, "last_s_ago"))
+
+
+@dataclass(frozen=True)
 class PowerStatus:
     """The INA power monitors on the target-power supplies (``BenchPod.power_status``)."""
 
@@ -223,6 +256,8 @@ class PowerStatus:
     #: The attached external INA monitors by name (:meth:`BenchPod.expansion`), live: ``ok`` is False
     #: when a chip did not answer. Empty when none is attached.
     monitors: Dict[str, SupplyPower] = field(default_factory=dict)
+    #: The input undervoltage alert (digital v4, firmware after 4.0.9); ``None`` on other pods.
+    input_alert: Optional[InputAlert] = None
     raw: Dict[str, Any] = _raw()
 
     @property
@@ -269,8 +304,10 @@ class PowerStatus:
                "external": one(new.get("external", d.get("external")))}
         pod = one(d.get("pod")) if isinstance(d.get("pod"), Mapping) else None
         total_ua = _opt_int(_d(d.get("pod")), "total_ua")
+        ia = _d(d.get("pod")).get("input_alert")
         return cls(supplies=out, pod=pod,
-                   total_current=None if total_ua is None else total_ua / 1e6, raw=d)
+                   total_current=None if total_ua is None else total_ua / 1e6,
+                   input_alert=InputAlert.from_reply(ia) if isinstance(ia, Mapping) else None, raw=d)
 
 
 @dataclass(frozen=True)
@@ -714,6 +751,10 @@ class ModuleInfo:
     #: (:class:`~embeddedci.benchpod.errors.DacPinoutMismatchError`, ``BP0080``); a digital v4 or
     #: later board needs analog module v4 or later. ``None`` when the pod does not report it.
     dac_pinout_ok: Optional[bool] = None
+    #: The module's +5.5 V analog rail, from its regulator's power-good: ``"good"``, ``"low"`` (out
+    #: of regulation), ``"off"`` (module power off) or ``"unknown"`` (a module before revision 4.0 has
+    #: no power-good). ``None`` when the pod does not report it (firmware 4.0.9 and older).
+    ana_5v5: Optional[str] = None
     raw: Dict[str, Any] = _raw()
 
     @classmethod
@@ -725,7 +766,7 @@ class ModuleInfo:
                    eeprom=str(d.get("eeprom", "none")), type=s("type"), rev=s("rev"), serial=s("serial"),
                    cal_len=_opt_int(d, "cal_len") or 0, cal_ok=d.get("cal_ok") is True,
                    dac_pinout_ok=d["dac_pinout_ok"] if isinstance(d.get("dac_pinout_ok"), bool) else None,
-                   raw=d)
+                   ana_5v5=s("ana_5v5"), raw=d)
 
 
 @dataclass(frozen=True)

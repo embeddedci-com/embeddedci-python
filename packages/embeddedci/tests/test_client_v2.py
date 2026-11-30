@@ -12,6 +12,7 @@ from embeddedci.benchpod.errors import UnsupportedFeatureError
 from embeddedci.benchpod.capabilities import Capabilities
 from embeddedci.benchpod.state import (
     AdcReading,
+    InputAlert,
     AnalogPathState,
     Calibration,
     DacLine,
@@ -172,6 +173,25 @@ def test_power_status_pod_draw():
     assert ps.pod is not None and ps.pod.ok
     assert ps.pod.current == pytest.approx(0.312) and ps.pod.bus_voltage == pytest.approx(4.95)
     assert ps.total_current == pytest.approx(0.4354)
+    assert ps.input_alert is None          # not a digital v4 pod
+
+
+def test_power_status_input_alert():
+    bp, _ = _bp({
+        "power_status": {"internal": {"ok": True, "bus_mv": 5012, "current_ua": 123400},
+                         "external": {"ok": False, "bus_mv": 0, "current_ua": 0},
+                         "pod": {"ok": True, "bus_mv": 4950, "current_ua": 312000,
+                                 "input_alert": {"limit_mv": 4500, "active": False, "events": 2,
+                                                 "before_boot": True, "min_mv": 4310,
+                                                 "last_s_ago": 42}}},
+    })
+    ia = bp.power_status().input_alert
+    assert ia is not None and ia.events == 2 and ia.before_boot and not ia.active
+    assert ia.limit_voltage == pytest.approx(4.5) and ia.min_voltage == pytest.approx(4.31)
+    assert ia.last_seconds_ago == 42
+    none_yet = InputAlert.from_reply({"limit_mv": 4500, "active": False, "events": 0,
+                                      "before_boot": False, "min_mv": None, "last_s_ago": None})
+    assert none_yet.min_voltage is None and none_yet.last_seconds_ago is None and none_yet.events == 0
 
 
 def test_pod_current_capability():

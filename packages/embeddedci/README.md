@@ -1012,6 +1012,19 @@ external INA monitor). Any other string is a `ValueError` listing the four.
 `TargetStatus.supplies` is a dict by name (`"3v3"` and `"1v8"` only on v4, with just `enabled`);
 `supply(name)` reads one. `PowerStatus.supplies` has `"5v"` and `"external"`.
 
+**Input undervoltage (digital v4).** `PowerStatus.input_alert` is an `InputAlert` on a digital v4
+pod (firmware after 4.0.9), `None` elsewhere. The pod's own monitor raises it when the USB-C input
+drops below `limit_voltage` (4.5 V); an overload of the input shows up the same way. `active` is
+true while the input is low, `events` counts the dips since boot, `min_voltage` is the lowest input
+read during them and `last_seconds_ago` the time since the last one started. `before_boot` is true
+when the input was low before this boot: the last restart was likely a brown-out, not a reboot.
+
+```python
+ia = bp.power_status().input_alert
+if ia and (ia.events or ia.before_boot):
+    print(f"USB-C input dipped {ia.events}x since boot, lowest {ia.min_voltage} V")
+```
+
 **Old names, still accepted:** `"internal"` for `"5v"`, the ints 1 and 2 and the `Efuse` enum
 (`INTERNAL`, `EXTERNAL`), and the keyword `efuse=` (a `DeprecationWarning`; passing both `supply=`
 and `efuse=` is a `ValueError`). `TargetStatus.internal` / `.external` / `.efuse(n)`,
@@ -2329,7 +2342,9 @@ two rails (`power`, `bridge_power`), the EEPROM state (`eeprom`: `"ok"`, `"blank
 calibration blob's `cal_len` and `cal_ok`. `dac_pinout_ok` is `False` when the digital board and
 the module use different flat-cable DAC pinouts (a digital v4 or later board needs analog module
 3.5 or later): the DAC is then off and every command that drives it raises
-`DacPinoutMismatchError` (`BP0080`). `set_module_id(serial, rev, module_type="analog")` writes
+`DacPinoutMismatchError` (`BP0080`). `ana_5v5` is the module's +5.5 V analog rail from its
+regulator's power-good: `"good"`, `"low"`, `"off"` (module power off) or `"unknown"` (a module
+before revision 4.0 has none); `None` from firmware 4.0.9 and older. `set_module_id(serial, rev, module_type="analog")` writes
 the identity and keeps the calibration. A serial names one module for life: a module that already
 has another serial is refused unless `replace=True`. The revision (`"3.3"` for analog-v3r3) decides
 features such as the ADC low range (3.4 and later) after the pod's next restart. Other boards answer
@@ -3161,7 +3176,7 @@ few built from other shapes); `to_dict()` goes the other way where a type is sen
 | `VrefOut` | `LaVoltage.vref_out` | `source`, `setting`, `measured` (V), `state`, `up`, `ok` |
 | `TargetStatus` | `target_status` | `supplies` (`"5v"`, `"external"`, and on v4 `"3v3"`, `"1v8"`: each a `SupplyState`), `supported`, `supply(name)` |
 | `SupplyState` | `TargetStatus.supplies` | `enabled`, `fault`, `valid` |
-| `PowerStatus` | `power_status` | `supplies` (`"5v"`, `"external"`: each a `SupplyPower`), `pod`, `total_current`, `monitors` (by name), `supply(name)` |
+| `PowerStatus` | `power_status` | `supplies` (`"5v"`, `"external"`: each a `SupplyPower`), `pod`, `total_current`, `monitors` (by name), `input_alert`, `supply(name)` |
 | `SupplyPower` | `PowerStatus.supplies` | `ok`, `bus_voltage`, `current` |
 | `PowerProfile` | `measure_power`, `PowerProfileSession.result` | see [Power profiles](#power-profiles) |
 | `PowerProfileSession` | `power_profile` (a context manager) | `start()`, `stop()`, `status()`, `result` |
