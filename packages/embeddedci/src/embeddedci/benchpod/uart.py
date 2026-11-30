@@ -144,6 +144,8 @@ class UartSession:
         self._closed = False        # link reached EOF / was closed
         self._error: Optional[BaseException] = None  # why the link ended, if not cleanly
         self._stop = False
+        #: Set by close() while it waits for the pod's EOF: the reader keeps reading and discards.
+        self._draining = False
         self.overflowed = False     # more than max_buffer characters arrived; the oldest were dropped
         self._cond = threading.Condition(threading.Lock())
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
@@ -159,6 +161,8 @@ class UartSession:
                 data, error = b"", exc
             if not data and error is None and not self._stop:
                 error = getattr(self._link, "error", None)
+            if data and self._draining:
+                continue  # close() is waiting for the pod's EOF: output no longer matters
             with self._cond:
                 self._append_locked(self._decoder.decode(data, final=not data))
                 if not data:
@@ -310,18 +314,24 @@ class UartSession:
     # -- lifecycle ----------------------------------------------------------
     def close(self) -> None:
         """Stop the reader and leave the proxy (returns the pod to a safe state)."""
-        self._stop = True
         # Over the network the pod frees the session's pins when it sees this connection close,
         # and a command on another connection (the kept command connection) can get there first:
         # a pin used right after the session ended was refused as still taken (BP0031). End our
-        # side, wait for the pod to close its side (the reader sees EOF), then close.
+        # side, then keep reading (and discarding) until the pod closes its side (EOF) or the
+        # wait is over: a chatty DUT keeps the reader busy, so stopping it at the next bytes
+        # would return before the pod let go.
         half = getattr(self._link, "shutdown_write", None)
-        if half is not None and self._reader.is_alive() and self._reader is not threading.current_thread():
+        waiting = half is not None and self._reader.is_alive() and self._reader is not threading.current_thread()
+        if waiting:
+            self._draining = True
             try:
                 half()
             except Exception:
-                pass
+                self._draining = False
+                waiting = False
+        if waiting:
             self._reader.join(timeout=_CLOSE_WAIT_S)
+        self._stop = True
         try:
             self._link.close()  # unblocks the reader's in-flight read()
         except Exception:

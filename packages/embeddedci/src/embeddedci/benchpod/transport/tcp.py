@@ -44,6 +44,7 @@ import socket
 import ssl
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
@@ -115,6 +116,19 @@ def _close_quietly(sock: socket.socket) -> None:
     try:
         sock.close()
     except OSError:
+        pass
+
+
+def _shutdown_quietly(sock: Any, how: int) -> None:
+    """``sock.shutdown(how)`` without losing the TLS state: ``SSLSocket.shutdown`` drops the SSL
+    object, so a later ``recv`` would return raw ciphertext. The plain socket call only sends the
+    FIN (or wakes a blocked reader) and leaves it alone. Errors are ignored."""
+    try:
+        if isinstance(sock, socket.socket):
+            socket.socket.shutdown(sock, how)
+        else:
+            sock.shutdown(how)
+    except (OSError, ValueError, AttributeError):
         pass
 
 
@@ -202,21 +216,37 @@ class _SocketRawLink:
     def shutdown_write(self) -> None:
         """Send our end of the stream (TCP FIN) and keep reading: the pod answers by closing its
         side once it has ended the session, so a reader that sees EOF knows the pod let go."""
-        try:
-            self._sock.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
+        _shutdown_quietly(self._sock, socket.SHUT_WR)
 
     def close(self) -> None:
         self._closed = True
-        try:
-            self._sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
+        _shutdown_quietly(self._sock, socket.SHUT_RDWR)
         try:
             self._sock.close()
         except OSError:
             pass
+
+
+#: Every live transport, for the fork handler below.
+_TRANSPORTS: "weakref.WeakSet[TcpTransport]" = weakref.WeakSet()
+_fork_hook_registered = False
+
+
+def _after_fork_in_child() -> None:
+    for transport in list(_TRANSPORTS):
+        transport._reset_after_fork()
+
+
+def _register_fork_hook() -> None:
+    """Once per process: a forked child gets fresh locks and no kept connection on every transport."""
+    global _fork_hook_registered
+    if not _fork_hook_registered and hasattr(os, "register_at_fork"):
+        _fork_hook_registered = True
+        os.register_at_fork(after_in_child=_after_fork_in_child)
+
+
+class _TlsRefused(ConnectionClosedError):
+    """The pod refused the TLS handshake on every attempt (all its TLS slots are in use)."""
 
 
 class _CaptureBusy(Exception):
@@ -227,13 +257,19 @@ class _SendSlot:
     """Context manager for a command's send lock: waits for it, but gives up (raising
     :class:`_CaptureBusy`) as soon as a capture holds the kept connection."""
 
-    def __init__(self, transport: "TcpTransport") -> None:
+    def __init__(self, transport: "TcpTransport", may_overlap: bool = True) -> None:
         self._t = transport
+        self._may_overlap = may_overlap
 
     def __enter__(self) -> None:
         t = self._t
+        if not self._may_overlap:
+            t._cmd_send_lock.acquire()
+            return
         while not t._cmd_send_lock.acquire(timeout=0.01):
-            if t._capture_busy:
+            # While a staged image waits for the command that uses it, that command must go on
+            # the kept connection (the pod lent the PSRAM bus to it): wait, do not overlap.
+            if t._capture_busy and not t._staged_pending:
                 raise _CaptureBusy()
 
     def __exit__(self, *exc: object) -> None:
@@ -294,10 +330,32 @@ class TcpTransport(Transport):
         #: True while a capture holds the kept connection (set under the send lock): commands from
         #: other threads then take a connection of their own instead of waiting (``overlap_dials``).
         self._capture_busy = False
+        #: True from a successful ``stage_psram`` until the next command on the kept connection:
+        #: the pod lent the PSRAM bus to the kept connection, so the command that uses the image
+        #: must go there too. A pod asked for the bus from another connection answers BP0047.
+        #: Commands wait for the kept connection meanwhile, even during a capture.
+        self._staged_pending = False
         #: Connections dialed for commands, kept or not (for tests and diagnostics).
         self.command_dials = 0
         #: Connections dialed for a command that arrived while a capture held the kept connection.
         self.overlap_dials = 0
+        _TRANSPORTS.add(self)
+        _register_fork_hook()
+
+    def _reset_after_fork(self) -> None:
+        """In a forked child: the locks may have been held by threads that do not exist here, and
+        the kept socket belongs to the parent's TLS session. Make new locks and forget the socket
+        without closing or shutting it down (that would end the parent's connection); the next
+        command dials its own."""
+        self._cmd_send_lock = threading.Lock()
+        self._cmd_io_lock = threading.Lock()
+        self._cmd_turn = threading.Condition()
+        self._cmd_sock = None
+        self._cmd_buf = bytearray()
+        self._cmd_gen += 1
+        self._cmd_next_ticket = self._cmd_next_read = self._cmd_inflight = 0
+        self._capture_busy = False
+        self._staged_pending = False
 
     # -- connection helpers -------------------------------------------------
 
@@ -345,7 +403,7 @@ class TcpTransport(Transport):
                 if wait is not None:
                     time.sleep(random.uniform(wait / 2, wait))
                     continue
-                raise ConnectionClosedError(
+                raise _TlsRefused(
                     f"the pod at {tls_to[0]}:{tls_to[1]} refused the TLS connection: it already has "
                     f"3 TLS clients busy, or is low on memory (status lan_tls.refused counts them)") from exc
             except ValueError as exc:
@@ -556,20 +614,27 @@ class TcpTransport(Transport):
         try:
             return self._command_kept_pipelined(req, timeout, line)
         except _CaptureBusy:
+            pass
+        try:
             return self._command_overlap(req, timeout, line)
+        except _TlsRefused:
+            # The pod's TLS slots are all taken (the kept connection, a UART session, another
+            # overlap): wait for the kept connection instead of failing.
+            return self._command_kept_pipelined(req, timeout, line, may_overlap=False)
 
-    def _send_slot(self):
+    def _send_slot(self, may_overlap: bool = True):
         """The send lock, for a command. Raises :class:`_CaptureBusy` instead of waiting while a
-        capture holds the kept connection (nothing has been sent then)."""
-        return _SendSlot(self)
+        capture holds the kept connection (nothing has been sent then), unless ``may_overlap`` is
+        false."""
+        return _SendSlot(self, may_overlap)
 
     def _command_overlap(self, req: dict, timeout: float, line: bytes) -> Any:
         """``req`` on a one-off connection (dial, send, read one reply, close), for a command that
         arrives while a capture holds the kept connection: a test that drives a stimulus during a
         capture must not wait until the capture is over."""
         cmd = req.get("cmd")
-        self.overlap_dials += 1
         sock = self._dial(timeout)
+        self.overlap_dials += 1
         buf = bytearray()
         try:
             with _io_errors(f"{cmd}", timeout):
@@ -578,9 +643,10 @@ class TcpTransport(Transport):
         finally:
             _close_quietly(sock)
 
-    def _command_kept_pipelined(self, req: dict, timeout: float, line: bytes) -> Any:
+    def _command_kept_pipelined(self, req: dict, timeout: float, line: bytes,
+                                may_overlap: bool = True) -> Any:
         for attempt in (0, 1):
-            with self._send_slot():
+            with self._send_slot(may_overlap):
                 sock, gen, reused = self._kept_sock(timeout)
                 alone = self._cmd_inflight == 0
                 try:
@@ -600,11 +666,22 @@ class TcpTransport(Transport):
                 self._cmd_next_ticket += 1
                 self._cmd_inflight += 1
                 self._cmd_last = req.get("cmd")
-            with self._cmd_turn:
-                while self._cmd_gen == gen and self._cmd_next_read != ticket:
-                    self._cmd_turn.wait()
-                if self._cmd_gen != gen:
-                    raise ConnectionClosedError(f"{req.get('cmd')}: the connection was lost before its reply")
+                self._staged_pending = False
+            try:
+                with self._cmd_turn:
+                    while self._cmd_gen == gen and self._cmd_next_read != ticket:
+                        self._cmd_turn.wait()
+                    if self._cmd_gen != gen:
+                        raise ConnectionClosedError(
+                            f"{req.get('cmd')}: the connection was lost before its reply")
+            except ConnectionClosedError:
+                raise
+            except BaseException:
+                # An interrupt (KeyboardInterrupt) while waiting for our turn leaves our ticket
+                # unread: every later command, and the capture/stage drain, would wait for it
+                # forever. Drop the connection so they dial again.
+                self._break_cmd_sock(gen)
+                raise
             # Our turn: only this thread reads now; replies after ours stay in the buffer.
             try:
                 with _io_errors(f"{req.get('cmd')}", timeout):
@@ -632,21 +709,30 @@ class TcpTransport(Transport):
         is only touched under the I/O lock, without blocking; the wait happens outside it, so a
         thread can send its request meanwhile."""
         deadline = time.monotonic() + timeout
-        while True:
-            with self._cmd_io_lock:
-                sock.settimeout(0.0)
-                try:
-                    return sock.recv(4096)
-                except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
-                    pending = isinstance(sock, ssl.SSLSocket) and sock.pending() > 0
-                finally:
-                    sock.settimeout(timeout)
-            if pending:
-                continue
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise socket.timeout("timed out")
-            select.select([sock], [], [], left)
+        try:
+            while True:
+                with self._cmd_io_lock:
+                    sock.settimeout(0.0)
+                    try:
+                        return sock.recv(4096)
+                    except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
+                        pending = isinstance(sock, ssl.SSLSocket) and sock.pending() > 0
+                    finally:
+                        sock.settimeout(timeout)
+                if pending:
+                    continue
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise socket.timeout("timed out")
+                select.select([sock], [], [], left)
+        except (ValueError, OSError) as exc:
+            # Another thread dropped the connection (_break_cmd_sock closed the socket under us):
+            # the descriptor is dead (ValueError from select, EBADF from recv). That is a lost
+            # connection, not a failure of its own.
+            dead = isinstance(exc, ValueError) or getattr(exc, "errno", None) == errno.EBADF
+            if dead and self._cmd_sock is not sock:
+                raise ConnectionClosedError("the connection was dropped while waiting for the reply") from exc
+            raise
 
     def _recv_line_counted(self, sock: socket.socket, buf: bytearray,
                            recv: Optional[Callable[[], bytes]] = None) -> bytes:
@@ -668,9 +754,13 @@ class TcpTransport(Transport):
                 return
             self._cmd_gen += 1
             self._cmd_inflight = 0
+            self._staged_pending = False    # the bus hold went with the connection
             self._cmd_turn.notify_all()
             sock, self._cmd_sock = self._cmd_sock, None
             self._cmd_buf.clear()
+        # Close alone does not wake a reader blocked in select() on Linux (it would sit there until
+        # its timeout, then fail on a dead descriptor): shutdown makes the socket readable (EOF).
+        _shutdown_quietly(sock, socket.SHUT_RDWR)
         with self._cmd_io_lock:
             _close_quietly(sock)
 
@@ -681,14 +771,30 @@ class TcpTransport(Transport):
         command waits for it, unless it takes a one-off connection (``_command_overlap``). That is fine
         for a plain capture, which the pod answers in well under a second, and not for one that waits
         on purpose: a capture with a trigger (up to ``trigger_timeout``), a ``power_profile``
-        (blocking duration, start, stop), or anything whose request timeout is more than a few
+        (blocking duration, start, stop), a request whose expected acquisition time (samples / rate)
+        plus its timeout extra is more than a few
         seconds over the base (:func:`~.base.request_timeout`). Those keep a connection of their
         own, as before. The cloud tunnel keeps no connection at all."""
         if not self._keeps_connection:
             return False
         if req.get("trigger") or req.get("cmd") == "power_profile":
             return False
-        return timeout - self.timeout <= _KEPT_CAPTURE_MAX_EXTRA_S
+        extra = timeout - self.timeout + self._acquisition_s(req)
+        return extra <= _KEPT_CAPTURE_MAX_EXTRA_S
+
+    @staticmethod
+    def _acquisition_s(req: dict) -> float:
+        """The seconds the pod takes to acquire the samples ``req`` asks for, from the sample
+        count and rate when both are given (an ADC, LA or correlated capture); 0 when unknown."""
+        def secs(samples: Any, rate: Any) -> float:
+            ok = (isinstance(samples, (int, float)) and not isinstance(samples, bool) and samples > 0
+                  and isinstance(rate, (int, float)) and not isinstance(rate, bool) and rate > 0)
+            return float(samples) / float(rate) if ok else 0.0
+
+        if req.get("cmd") == "capture_dual":
+            return max(secs(req.get("adc_samples"), req.get("adc_sample_rate_hz")),
+                       secs(req.get("la_samples"), req.get("la_sample_rate_hz")))
+        return secs(req.get("samples"), req.get("sample_rate_hz"))
 
     def _kept_exchange(self, cmd: Any, timeout: float, line: bytes,
                        consume: Callable[[Callable[[], bytes]], Any]) -> Any:
@@ -958,6 +1064,7 @@ class TcpTransport(Transport):
             reply = parse_reply(line)
             self._raise_for_status(reply, cmd="load_bin")
             total = reply.data.get("total") if isinstance(reply.data, dict) else None
+            self._staged_pending = True
             return int(total) if total is not None else len(data)
 
     def _stage_psram_own_connection(self, data: bytes) -> int:

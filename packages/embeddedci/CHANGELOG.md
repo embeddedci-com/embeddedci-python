@@ -11,6 +11,21 @@
   (commands, uploads, captures, the UART proxy, DAP, OTA) is split into slices of 4096 bytes, so no
   record is larger; OpenSSL would send up to 16 KB in one. Today's pods accept both; this prepares
   firmware with 4 KB receive buffers.
+- **UART close waits for the pod's EOF with a chatty DUT.** `UartSession.close()` keeps reading and
+  discarding until the pod closes its side (or the 1 s bound), so a pin used right after the session
+  is no longer refused as still taken (BP0031). The half-close keeps a TLS socket's SSL state.
+- **A staged PSRAM image's consumer stays on the kept connection.** While `stage_psram` data waits
+  for the command that uses it, commands wait for the kept connection instead of taking an overlap
+  connection during another thread's capture (the pod refused those as busy, BP0047).
+- **An interrupt while a command waits for its reply turn** (Ctrl-C) drops the kept connection
+  instead of hanging every later command.
+- **A refused overlap connection waits instead of failing:** when the pod has no TLS slot left for
+  the one-off connection of a command sent during a capture, the command waits for the kept
+  connection. Captures whose expected acquisition time (samples / sample rate) is long keep a
+  connection of their own, like triggered ones.
+- **Dropping the kept connection wakes a reader blocked on it** with a lost-connection error (and the
+  usual one retry) instead of a descriptor error.
+- **Fork safe:** a forked child gets fresh locks and its own connection to the pod.
 
 ## 4.0.9
 
