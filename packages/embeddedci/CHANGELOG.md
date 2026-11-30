@@ -50,8 +50,8 @@ Update the SDK, the MCP server and the CLI together with firmware 4.0.9.
   lost before any byte of the reply is dialed again once. Commands from several threads share the
   connection: each is sent at once and waits for its own reply (pipelined; the pod answers in order).
   `close()` closes it. Connections use TCP keep-alive, and a failed connect is retried with growing,
-  jittered waits. Captures, uploads, the
-  UART proxy and DAP keep their own connections.
+  jittered waits. Captures and the PSRAM upload use the same connection (one exchange at a time, other
+  threads' commands wait); the replay upload, the UART proxy and DAP keep their own connections.
 
 - **LAN TLS 1.3 sessions resume.** Firmware with TLS 1.3 sends its session ticket after the
   handshake, so the session the SDK kept right after connecting could not resume, and every command

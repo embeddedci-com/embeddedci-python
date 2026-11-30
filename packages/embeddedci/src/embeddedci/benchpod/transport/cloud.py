@@ -322,6 +322,9 @@ class _WsTunnelSocket:
 class CloudTransport(TcpTransport):
     """Drive a named device through the embeddedci cloud (full protocol over a WS tunnel)."""
 
+    #: No kept command connection: captures and uploads open a tunnel each.
+    _keeps_connection = False
+
     def __init__(
         self,
         device_name: str,

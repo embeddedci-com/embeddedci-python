@@ -12,8 +12,11 @@ task on the pod runs every command anyway, so more connections would add handsha
 TLS sessions without running anything sooner). An SSL object must not be read and written from two
 threads at once (OpenSSL keeps one "want read/write" state per connection, so a send racing a read
 turned a plain "no data yet" into EAGAIN and dropped the connection): every TLS call on the kept
-connection runs under one lock, and the reader waits in ``select`` outside it. Captures, uploads, the UART proxy and DAP keep their
-own connections. Nagle is off. ``dap_start`` is special: after its ack the same socket
+connection runs under one lock, and the reader waits in ``select`` outside it. Captures (``samples``,
+``stream_chunks``) and the PSRAM upload (``stage_psram``) run on the same connection: each waits for
+the pipelined replies, holds the send lock for the whole exchange (other threads' commands wait), and
+drops the connection if it fails mid-stream; a firmware error reply leaves it usable. The waveform
+upload with a replay (``load_replay``), the UART proxy and DAP keep their own connections. Nagle is off. ``dap_start`` is special: after its ack the same socket
 switches to a raw length-framed CMSIS-DAP stream, so the ack must be read one byte at a time so no
 DAP bytes are swallowed.
 
@@ -220,6 +223,9 @@ class TcpTransport(Transport):
     #: Why connection ``usb`` went to the pod's Ethernet or Wi-Fi address instead (firmware 3.9.0+
     #: with its USB network off or down); ``""`` otherwise.
     usb_lan_fallback: str = ""
+
+    #: Whether captures run on the kept command connection (False for the cloud tunnel, which keeps none).
+    _keeps_connection: bool = True
 
     #: Whether the last connection used TLS (port 8443).
     last_tls: bool = False
@@ -608,6 +614,48 @@ class TcpTransport(Transport):
         with self._cmd_io_lock:
             _close_quietly(sock)
 
+    def _kept_exchange(self, cmd: Any, timeout: float, line: bytes,
+                       consume: Callable[[Callable[[], bytes]], Any]) -> Any:
+        """One request and its reply lines on the kept connection, exclusively: every pipelined
+        reply is read first, the send lock is held until ``consume`` is done (other threads'
+        commands wait), and the connection is dropped when anything goes wrong mid-exchange.
+
+        ``consume(next_line)`` reads the reply with ``next_line()`` and returns what it found. It
+        must not raise a firmware error (an error reply is a complete reply: the connection stays
+        in step); return it and raise after this call. A reused connection lost before any reply
+        byte is dialed again once and the request sent again."""
+        with self._cmd_send_lock:
+            with self._cmd_turn:
+                while self._cmd_inflight > 0:
+                    self._cmd_turn.wait()
+            for attempt in (0, 1):
+                sock, gen, reused = self._kept_sock(timeout)
+                buf = self._cmd_buf
+                self._cmd_last = cmd
+                lines = 0
+
+                def next_line() -> bytes:
+                    nonlocal lines
+                    raw = self._recv_line_counted(sock, buf, lambda: self._kept_recv(sock, timeout))
+                    lines += 1
+                    return raw
+
+                try:
+                    with _io_errors(f"{cmd}", timeout):
+                        with self._cmd_io_lock:
+                            sock.settimeout(timeout)
+                            sock.sendall(line)
+                        return consume(next_line)
+                except ConnectionClosedError as exc:
+                    self._break_cmd_sock(gen)
+                    if attempt == 0 and reused and lines == 0 and getattr(exc, "_bp_reply_bytes", 0) == 0:
+                        continue
+                    raise
+                except BaseException:
+                    self._break_cmd_sock(gen)    # a timeout or a bad reply leaves it out of step
+                    raise
+        raise AssertionError("unreachable")
+
     def samples(self, req: dict) -> List[int]:
         """Send a command whose reply is a chunked sample array, flattened from its decimal
         ``data`` lists (asks for ``"enc":"dec"`` unless ``req`` names an encoding; captures come
@@ -615,6 +663,28 @@ class TcpTransport(Transport):
         req = {**req}
         req.setdefault("enc", "dec")
         timeout = request_timeout(req, self.timeout)
+        if not self._keeps_connection:
+            return self._samples_own_connection(req, timeout)
+        cmd = req.get("cmd")
+
+        def consume(next_line: Callable[[], bytes]) -> Any:
+            out: List[int] = []
+            while True:
+                reply = parse_reply(next_line())
+                if reply.status not in ("ok", "chunk"):
+                    return out, reply
+                if isinstance(reply.data, list):
+                    out.extend(reply.data)
+                if not reply.more:
+                    return out, None
+
+        out, failed = self._kept_exchange(cmd, timeout, self._encode(req), consume)
+        if failed is not None:
+            self._raise_for_status(failed, cmd=cmd)
+        return out
+
+    def _samples_own_connection(self, req: dict, timeout: float) -> List[int]:
+        """:meth:`samples` on a connection of its own (the cloud tunnel)."""
         sock = self._dial(timeout, kind="capture")
         buf = bytearray()
         out: List[int] = []
@@ -646,6 +716,56 @@ class TcpTransport(Transport):
         ``la_upto``) of a ``capture_dual`` — can see them. Raises on an error chunk.
         """
         timeout = request_timeout(req, self.timeout)
+        cmd = req.get("cmd")
+        if not self._keeps_connection:
+            yield from self._stream_chunks_own_connection(req, timeout)
+            return
+
+        # The whole reply is read under the send lock before the first chunk is yielded: a caller
+        # that runs a command between two chunks would otherwise wait for the lock it holds. When
+        # the connection fails midway, the chunks that arrived are yielded first, then it raises.
+        chunks: List[Dict[str, Any]] = []
+
+        def consume(next_line: Callable[[], bytes]) -> Any:
+            while True:
+                obj = self._chunk_object(next_line())
+                if obj is None:
+                    continue
+                if obj.get("status") == "error":
+                    return obj
+                chunks.append(obj)
+                if not bool(obj.get("more", False)):
+                    return None
+
+        try:
+            failed = self._kept_exchange(cmd, timeout, self._encode(req), consume)
+        except BaseException:
+            yield from chunks
+            raise
+        yield from chunks
+        if failed is not None:
+            raise self._chunk_error(failed, cmd)
+
+    @staticmethod
+    def _chunk_object(line: bytes) -> Optional[Dict[str, Any]]:
+        """The JSON object of one capture chunk line; None for a blank line or a stray fragment
+        (skipped, mirroring the server)."""
+        text = line.decode("utf-8", "replace").strip()
+        if not text:
+            return None
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        return obj if isinstance(obj, dict) else None
+
+    def _chunk_error(self, obj: Dict[str, Any], cmd: Any) -> BaseException:
+        return self._lease_error(firmware_error(
+            obj.get("message") or "capture failed", cmd=cmd, code=str(obj.get("code") or ""),
+            values=obj.get("args") if isinstance(obj.get("args"), dict) else None))
+
+    def _stream_chunks_own_connection(self, req: dict, timeout: float) -> Iterator[Dict[str, Any]]:
+        """:meth:`stream_chunks` on a connection of its own (the cloud tunnel), chunk by chunk."""
         sock = self._dial(timeout, kind="capture")
         buf = bytearray()
         cmd = req.get("cmd")
@@ -655,19 +775,11 @@ class TcpTransport(Transport):
             while True:
                 with _io_errors(f"{cmd}", timeout):
                     line = self._recv_line(sock, buf)
-                text = line.decode("utf-8", "replace").strip()
-                if not text:
-                    continue
-                try:
-                    obj = json.loads(text)
-                except json.JSONDecodeError:
-                    continue  # skip stray non-JSON fragments, mirroring the server
-                if not isinstance(obj, dict):
+                obj = self._chunk_object(line)
+                if obj is None:
                     continue
                 if obj.get("status") == "error":
-                    raise self._lease_error(firmware_error(obj.get("message") or "capture failed", cmd=cmd,
-                                         code=str(obj.get("code") or ""),
-                                         values=obj.get("args") if isinstance(obj.get("args"), dict) else None))
+                    raise self._chunk_error(obj, cmd)
                 yield obj
                 if not bool(obj.get("more", False)):
                     return
