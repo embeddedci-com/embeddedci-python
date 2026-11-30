@@ -118,6 +118,19 @@ def _close_quietly(sock: socket.socket) -> None:
         pass
 
 
+def _shutdown_quietly(sock: Any, how: int) -> None:
+    """``sock.shutdown(how)`` without losing the TLS state: ``SSLSocket.shutdown`` drops the SSL
+    object, so a later ``recv`` would return raw ciphertext. The plain socket call only sends the
+    FIN (or wakes a blocked reader) and leaves it alone. Errors are ignored."""
+    try:
+        if isinstance(sock, socket.socket):
+            socket.socket.shutdown(sock, how)
+        else:
+            sock.shutdown(how)
+    except (OSError, ValueError):
+        pass
+
+
 def _peer_closed(sock: socket.socket) -> bool:
     """Whether a kept connection is no longer usable: the pod closed or reset it, or sent bytes
     nobody asked for. Never blocks. A TLS record that carries no data (a TLS 1.3 session ticket)
@@ -202,17 +215,11 @@ class _SocketRawLink:
     def shutdown_write(self) -> None:
         """Send our end of the stream (TCP FIN) and keep reading: the pod answers by closing its
         side once it has ended the session, so a reader that sees EOF knows the pod let go."""
-        try:
-            self._sock.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
+        _shutdown_quietly(self._sock, socket.SHUT_WR)
 
     def close(self) -> None:
         self._closed = True
-        try:
-            self._sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
+        _shutdown_quietly(self._sock, socket.SHUT_RDWR)
         try:
             self._sock.close()
         except OSError:
