@@ -7,6 +7,7 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
 
 import pytest
 
@@ -51,8 +52,9 @@ def _make_cert(tmp_path, name):
 class _TlsPod:
     """A TLS JSON server answering every line with an ok reply; its certificate can change."""
 
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, reply_delay=0.0):
         self.tmp = tmp_path
+        self.reply_delay = reply_delay
         self.n = 0
         self.reused = []  # (version, session_reused) of each connection the server accepted
         self.rotate()
@@ -86,6 +88,8 @@ class _TlsPod:
             self.reused.append((t.version(), t.session_reused))
             f = t.makefile("rb")
             for _ in f:
+                if self.reply_delay:
+                    time.sleep(self.reply_delay)
                 t.sendall(b'{"status":"ok","data":"pong"}\n')
         except (OSError, ssl.SSLError):
             pass
@@ -198,6 +202,34 @@ def test_commands_share_one_tls_connection(tmp_path, pin_dir):
         for _ in range(5):
             assert t.command({"cmd": "ping"}) == "pong"
         assert len(pod.reused) == 1 and t.command_dials == 1
+    finally:
+        pod.close()
+        T.forget_sessions()
+
+
+def test_threads_share_the_tls_connection_without_breaking_it(tmp_path, pin_dir):
+    # Several threads pipelining on the kept TLS connection: one thread sends while another waits
+    # for its reply. Reading and writing one SSL object from two threads at once used to turn "no
+    # data yet" into EAGAIN and drop the connection mid-run (seen on the bench with 2 threads).
+    T.forget_sessions()
+    pod = _TlsPod(tmp_path, reply_delay=0.001)
+    try:
+        t = TcpTransport(f"127.0.0.1:{pod.port}", tls="on", timeout=5, dial_timeout=2)
+        errors = []
+
+        def work():
+            try:
+                for _ in range(100):
+                    assert t.command({"cmd": "ping"}) == "pong"
+            except Exception as exc:  # noqa: BLE001 - collected for the assert below
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        assert errors == [] and t.command_dials == 1
     finally:
         pod.close()
         T.forget_sessions()

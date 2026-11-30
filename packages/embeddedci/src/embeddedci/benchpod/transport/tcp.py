@@ -9,7 +9,10 @@ is noticed and dialed again; a reused connection that is lost before any byte of
 again once and the command sent once more. Commands from several threads share it: each sends as
 soon as it can and waits for its own reply (the pod answers a connection's requests in order, and one
 task on the pod runs every command anyway, so more connections would add handshakes and take its few
-TLS sessions without running anything sooner). Captures, uploads, the UART proxy and DAP keep their
+TLS sessions without running anything sooner). An SSL object must not be read and written from two
+threads at once (OpenSSL keeps one "want read/write" state per connection, so a send racing a read
+turned a plain "no data yet" into EAGAIN and dropped the connection): every TLS call on the kept
+connection runs under one lock, and the reader waits in ``select`` outside it. Captures, uploads, the UART proxy and DAP keep their
 own connections. Nagle is off. ``dap_start`` is special: after its ack the same socket
 switches to a raw length-framed CMSIS-DAP stream, so the ack must be read one byte at a time so no
 DAP bytes are swallowed.
@@ -34,7 +37,7 @@ import ssl
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from ..errors import (
     BenchPodError,
@@ -237,6 +240,8 @@ class TcpTransport(Transport):
         self._cmd_sock: Optional[socket.socket] = None
         self._cmd_buf = bytearray()
         self._cmd_send_lock = threading.Lock()
+        #: Held for every call into the kept connection's socket (see the module docstring).
+        self._cmd_io_lock = threading.Lock()
         self._cmd_turn = threading.Condition()
         self._cmd_gen = 0
         self._cmd_next_ticket = 0
@@ -362,15 +367,17 @@ class TcpTransport(Transport):
         raise last
 
     @staticmethod
-    def _recv_line(sock: socket.socket, buf: bytearray) -> bytes:
-        """Read one newline-terminated line, buffering any overshoot in ``buf``."""
+    def _recv_line(sock: socket.socket, buf: bytearray,
+                   recv: Optional[Callable[[], bytes]] = None) -> bytes:
+        """Read one newline-terminated line, buffering any overshoot in ``buf``. ``recv`` reads
+        the next chunk instead of ``sock.recv(4096)``."""
         while True:
             nl = buf.find(b"\n")
             if nl >= 0:
                 line = bytes(buf[:nl])
                 del buf[: nl + 1]
                 return line
-            chunk = sock.recv(4096)
+            chunk = recv() if recv is not None else sock.recv(4096)
             if not chunk:
                 if buf:
                     line = bytes(buf)
@@ -483,8 +490,11 @@ class TcpTransport(Transport):
                         _log.warning("unread reply bytes after %r on the kept connection: dialing again",
                                      self._cmd_last)
                         self._break_cmd_sock(self._cmd_gen)
-                    elif _peer_closed(self._cmd_sock):
-                        self._break_cmd_sock(self._cmd_gen)
+                    else:
+                        with self._cmd_io_lock:
+                            gone = _peer_closed(self._cmd_sock)
+                        if gone:
+                            self._break_cmd_sock(self._cmd_gen)
                 reused = self._cmd_sock is not None
                 if not reused:
                     self._cmd_sock = self._dial(timeout)
@@ -495,7 +505,9 @@ class TcpTransport(Transport):
                 alone = self._cmd_inflight == 0
                 try:
                     with _io_errors(f"{req.get('cmd')}", timeout):
-                        sock.sendall(line)
+                        with self._cmd_io_lock:
+                            sock.settimeout(timeout)
+                            sock.sendall(line)
                 except ConnectionClosedError:
                     self._break_cmd_sock(gen)
                     if attempt == 0 and reused and alone:
@@ -515,9 +527,9 @@ class TcpTransport(Transport):
                     raise ConnectionClosedError(f"{req.get('cmd')}: the connection was lost before its reply")
             # Our turn: only this thread reads now; replies after ours stay in the buffer.
             try:
-                sock.settimeout(timeout)
                 with _io_errors(f"{req.get('cmd')}", timeout):
-                    raw = self._recv_line_counted(sock, self._cmd_buf)
+                    raw = self._recv_line_counted(sock, self._cmd_buf,
+                                                  lambda: self._kept_recv(sock, timeout))
                 reply = parse_reply(raw)
             except ConnectionClosedError as exc:
                 self._break_cmd_sock(gen)
@@ -535,11 +547,33 @@ class TcpTransport(Transport):
             return reply
         raise AssertionError("unreachable")
 
-    def _recv_line_counted(self, sock: socket.socket, buf: bytearray) -> bytes:
+    def _kept_recv(self, sock: socket.socket, timeout: float) -> bytes:
+        """Up to 4096 bytes from the kept connection, waiting up to ``timeout`` seconds. The socket
+        is only touched under the I/O lock, without blocking; the wait happens outside it, so a
+        thread can send its request meanwhile."""
+        deadline = time.monotonic() + timeout
+        while True:
+            with self._cmd_io_lock:
+                sock.settimeout(0.0)
+                try:
+                    return sock.recv(4096)
+                except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError, InterruptedError):
+                    pending = isinstance(sock, ssl.SSLSocket) and sock.pending() > 0
+                finally:
+                    sock.settimeout(timeout)
+            if pending:
+                continue
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise socket.timeout("timed out")
+            select.select([sock], [], [], left)
+
+    def _recv_line_counted(self, sock: socket.socket, buf: bytearray,
+                           recv: Optional[Callable[[], bytes]] = None) -> bytes:
         """:meth:`_recv_line`, but a lost connection says how many reply bytes had arrived."""
         start = len(buf)
         try:
-            return self._recv_line(sock, buf)
+            return self._recv_line(sock, buf, recv)
         except (ConnectionClosedError, *_LINK_LOST) as exc:
             err = exc if isinstance(exc, ConnectionClosedError) else ConnectionClosedError(
                 f"the connection was lost ({exc})")
@@ -557,7 +591,8 @@ class TcpTransport(Transport):
             self._cmd_turn.notify_all()
             sock, self._cmd_sock = self._cmd_sock, None
             self._cmd_buf.clear()
-        _close_quietly(sock)
+        with self._cmd_io_lock:
+            _close_quietly(sock)
 
     def samples(self, req: dict) -> List[int]:
         """Send a command whose reply is a chunked sample array, flattened from its decimal
