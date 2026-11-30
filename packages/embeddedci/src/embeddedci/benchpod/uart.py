@@ -311,6 +311,17 @@ class UartSession:
     def close(self) -> None:
         """Stop the reader and leave the proxy (returns the pod to a safe state)."""
         self._stop = True
+        # Over the network the pod frees the session's pins when it sees this connection close,
+        # and a command on another connection (the kept command connection) can get there first:
+        # a pin used right after the session ended was refused as still taken (BP0031). End our
+        # side, wait for the pod to close its side (the reader sees EOF), then close.
+        half = getattr(self._link, "shutdown_write", None)
+        if half is not None and self._reader.is_alive() and self._reader is not threading.current_thread():
+            try:
+                half()
+            except Exception:
+                pass
+            self._reader.join(timeout=_CLOSE_WAIT_S)
         try:
             self._link.close()  # unblocks the reader's in-flight read()
         except Exception:
@@ -323,6 +334,10 @@ class UartSession:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+#: How long :meth:`UartSession.close` waits for the pod to end the session (it closes its side).
+_CLOSE_WAIT_S = 1.0
 
 
 def _make_predicate(until: Optional[Until]) -> Optional[Callable[[str], bool]]:

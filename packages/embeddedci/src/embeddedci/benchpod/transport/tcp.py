@@ -188,6 +188,14 @@ class _SocketRawLink:
         self._sock.sendall(data)
         return len(data)
 
+    def shutdown_write(self) -> None:
+        """Send our end of the stream (TCP FIN) and keep reading: the pod answers by closing its
+        side once it has ended the session, so a reader that sees EOF knows the pod let go."""
+        try:
+            self._sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
     def close(self) -> None:
         self._closed = True
         try:
