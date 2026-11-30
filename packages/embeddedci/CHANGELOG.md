@@ -7,6 +7,10 @@
   a trigger, power profiles and any request with a long timeout keep a connection of their own, so
   they never hold up other threads' commands, and a command sent from another thread during a plain
   capture takes a connection of its own instead of waiting. The replay upload, the UART proxy and DAP are unchanged.
+- **TLS records to the pod hold at most 4096 bytes of plaintext.** Every write on a pod TLS socket
+  (commands, uploads, captures, the UART proxy, DAP, OTA) is split into slices of 4096 bytes, so no
+  record is larger; OpenSSL would send up to 16 KB in one. Today's pods accept both; this prepares
+  firmware with 4 KB receive buffers.
 
 ## 4.0.9
 
