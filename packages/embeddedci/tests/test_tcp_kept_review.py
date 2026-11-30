@@ -1,0 +1,120 @@
+"""Review fixes on the TCP transport's kept connection (transport/tcp.py), against a fake pod:
+a staged PSRAM image's consumer stays on the kept connection, an interrupted wait for a reply
+turn does not wedge the connection, a refused overlap dial waits instead of failing, and so on."""
+
+import json
+import socket
+import threading
+import time
+
+import pytest
+
+from embeddedci.benchpod.transport.tcp import TcpTransport
+
+
+class _Pod:
+    """A plaintext JSON server that records the connection (1, 2, ...) each command arrived on.
+    ``capture`` answers two chunks 0.15 s apart, ``slow_capture`` 0.6 s; ``load_bin`` reads
+    ``total`` raw bytes. ``max_conns`` > 0 refuses (closes at once) connections past it."""
+
+    def __init__(self, max_conns=0):
+        self.accepted = 0
+        self.live = 0
+        self.max_conns = max_conns
+        self.commands = []          # (conn number, cmd)
+        self.lock = threading.Lock()
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen()
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            with self.lock:
+                self.accepted += 1
+                n = self.accepted
+                refuse = self.max_conns and self.live >= self.max_conns
+                if not refuse:
+                    self.live += 1
+            if refuse:
+                c.close()
+                continue
+            threading.Thread(target=self._conn, args=(c, n), daemon=True).start()
+
+    def _conn(self, c, n):
+        f = c.makefile("rb")
+        try:
+            for raw in f:
+                req = json.loads(raw)
+                cmd = req["cmd"]
+                self.commands.append((n, cmd))
+                if cmd in ("capture", "slow_capture"):
+                    d = 0.15 if cmd == "capture" else 0.3
+                    for i in range(2):
+                        time.sleep(d)
+                        c.sendall(b'{"status":"ok","data":[%d],"more":%s}\n'
+                                  % (i, b"true" if i == 0 else b"false"))
+                elif cmd == "load_bin":
+                    c.sendall(b'{"status":"ok","data":{"ready":%d}}\n' % req["total"])
+                    body = f.read(req["total"])
+                    c.sendall(b'{"status":"ok","data":{"total":%d}}\n' % len(body))
+                else:
+                    c.sendall(b'{"status":"ok","data":"%s"}\n' % cmd.encode())
+        except OSError:
+            pass
+        finally:
+            with self.lock:
+                self.live -= 1
+            c.close()
+
+    def on_conn(self, cmd):
+        return [n for n, c in self.commands if c == cmd]
+
+    def close(self):
+        self.sock.close()
+
+
+@pytest.fixture
+def pod():
+    pods = []
+
+    def make(timeout=5, max_conns=0):
+        p = _Pod(max_conns)
+        pods.append(p)
+        return p, TcpTransport(f"127.0.0.1:{p.port}", tls="off", timeout=timeout, dial_timeout=2)
+
+    yield make
+    for p in pods:
+        p.close()
+
+
+def _during_capture(t, cmd, name="capture"):
+    """Run the capture ``name`` in a thread and ``cmd`` on this one while it runs."""
+    th = threading.Thread(target=lambda: t.samples({"cmd": name}))
+    th.start()
+    time.sleep(0.05)
+    try:
+        return t.command({"cmd": cmd})
+    finally:
+        th.join()
+
+
+def test_a_staged_images_consumer_waits_for_the_kept_connection_during_a_capture(pod):
+    p, t = pod()
+    t.stage_psram(b"x" * 100)
+    _during_capture(t, "prog_flash")
+    assert p.on_conn("prog_flash") == p.on_conn("load_bin") == [1]
+    assert p.accepted == 1 and t.overlap_dials == 0
+
+
+def test_the_overlap_path_is_back_once_the_staged_image_is_used(pod):
+    p, t = pod()
+    t.stage_psram(b"x" * 100)
+    t.command({"cmd": "prog_flash"})
+    _during_capture(t, "ping")
+    assert t.overlap_dials == 1

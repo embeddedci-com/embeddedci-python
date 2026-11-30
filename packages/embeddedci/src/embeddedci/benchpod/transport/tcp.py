@@ -240,7 +240,9 @@ class _SendSlot:
     def __enter__(self) -> None:
         t = self._t
         while not t._cmd_send_lock.acquire(timeout=0.01):
-            if t._capture_busy:
+            # While a staged image waits for the command that uses it, that command must go on
+            # the kept connection (the pod lent the PSRAM bus to it): wait, do not overlap.
+            if t._capture_busy and not t._staged_pending:
                 raise _CaptureBusy()
 
     def __exit__(self, *exc: object) -> None:
@@ -301,6 +303,11 @@ class TcpTransport(Transport):
         #: True while a capture holds the kept connection (set under the send lock): commands from
         #: other threads then take a connection of their own instead of waiting (``overlap_dials``).
         self._capture_busy = False
+        #: True from a successful ``stage_psram`` until the next command on the kept connection:
+        #: the pod lent the PSRAM bus to the kept connection, so the command that uses the image
+        #: must go there too. A pod asked for the bus from another connection answers BP0047.
+        #: Commands wait for the kept connection meanwhile, even during a capture.
+        self._staged_pending = False
         #: Connections dialed for commands, kept or not (for tests and diagnostics).
         self.command_dials = 0
         #: Connections dialed for a command that arrived while a capture held the kept connection.
@@ -607,6 +614,7 @@ class TcpTransport(Transport):
                 self._cmd_next_ticket += 1
                 self._cmd_inflight += 1
                 self._cmd_last = req.get("cmd")
+                self._staged_pending = False
             with self._cmd_turn:
                 while self._cmd_gen == gen and self._cmd_next_read != ticket:
                     self._cmd_turn.wait()
@@ -675,6 +683,7 @@ class TcpTransport(Transport):
                 return
             self._cmd_gen += 1
             self._cmd_inflight = 0
+            self._staged_pending = False    # the bus hold went with the connection
             self._cmd_turn.notify_all()
             sock, self._cmd_sock = self._cmd_sock, None
             self._cmd_buf.clear()
@@ -965,6 +974,7 @@ class TcpTransport(Transport):
             reply = parse_reply(line)
             self._raise_for_status(reply, cmd="load_bin")
             total = reply.data.get("total") if isinstance(reply.data, dict) else None
+            self._staged_pending = True
             return int(total) if total is not None else len(data)
 
     def _stage_psram_own_connection(self, data: bytes) -> int:
