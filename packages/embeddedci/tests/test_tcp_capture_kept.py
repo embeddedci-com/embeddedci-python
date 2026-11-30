@@ -1,5 +1,6 @@
 """Captures on the TCP transport's kept command connection (transport/tcp.py): a command, a
-capture and another command share one connection; a capture holds the connection exclusively; a
+capture and another command share one connection; a capture holds the connection exclusively and a
+command from another thread meanwhile takes a connection of its own; a
 firmware error reply leaves it usable; a connection lost mid-capture is dropped and dialed again."""
 
 import json
@@ -99,7 +100,7 @@ def test_a_command_a_capture_and_a_command_use_one_connection(pod):
     assert p.commands == ["ping", "capture", "capture", "ping"]
 
 
-def test_a_capture_holds_the_connection_against_other_threads(pod):
+def test_nothing_interleaves_with_a_capture_on_the_kept_connection(pod):
     p, t = pod()
     t.command({"cmd": "ping"})
     got = {}
@@ -117,9 +118,8 @@ def test_a_capture_holds_the_connection_against_other_threads(pod):
     th.join()
     assert got["capture"] == [0, 10, 1, 11, 2, 12]
     assert got["ping"] == 3
-    assert p.interleaved == 0
-    assert p.accepted == 1 and t.command_dials == 1
-    assert p.commands == ["ping", "capture", "ping"]
+    assert p.interleaved == 0                       # the other thread's command took its own connection
+    assert p.accepted == 2 and t.command_dials == 1 and t.overlap_dials == 1
 
 
 def test_a_firmware_error_reply_keeps_the_connection(pod):
@@ -211,3 +211,36 @@ def test_a_status_poll_is_not_blocked_by_a_triggered_capture(pod):
     t.command({"cmd": "ping"})
     assert time.monotonic() - t0 < 0.15                 # the capture takes 0.3 s
     th.join()
+
+
+def test_a_command_during_a_capture_does_not_wait_for_it(pod):
+    p, t = pod()
+    t.command({"cmd": "ping"})
+    got = {}
+    th = threading.Thread(target=lambda: got.update(capture=t.samples({"cmd": "capture"})))
+    th.start()
+    time.sleep(0.1)                        # the capture (0.3 s) is under way
+    t0 = time.monotonic()
+    got["ping"] = t.command({"cmd": "ping"})
+    took = time.monotonic() - t0
+    done_before_capture_ended = th.is_alive()
+    th.join()
+    assert done_before_capture_ended and took < 0.15
+    assert got["capture"] == [0, 10, 1, 11, 2, 12]       # the capture is unaffected
+    assert p.accepted == 2 and t.overlap_dials == 1 and t.command_dials == 1
+    # back on the kept connection
+    assert t.command({"cmd": "ping"}) > 0
+    assert t.command({"cmd": "ping"}) > 0
+    assert p.accepted == 2 and t.overlap_dials == 1 and t.command_dials == 1
+
+
+def test_a_firmware_error_on_the_overlap_connection_is_raised(pod):
+    p, t = pod()
+    t.command({"cmd": "ping"})
+    th = threading.Thread(target=lambda: t.samples({"cmd": "capture"}))
+    th.start()
+    time.sleep(0.1)
+    with pytest.raises(FirmwareError, match="no trigger"):
+        t.command({"cmd": "capture_err"})
+    th.join()
+    assert t.overlap_dials == 1 and t.command_dials == 1

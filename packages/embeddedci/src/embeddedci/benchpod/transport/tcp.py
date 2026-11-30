@@ -17,8 +17,10 @@ connection runs under one lock, and the reader waits in ``select`` outside it. P
 the same connection; captures that wait on purpose (a trigger, ``power_profile``, a long request
 timeout) keep a connection of their own, so they never block other threads' commands
 (``_capture_on_kept``). Each exchange on it waits for
-the pipelined replies, holds the send lock for the whole exchange (other threads' commands wait), and
-drops the connection if it fails mid-stream; a firmware error reply leaves it usable. The waveform
+the pipelined replies and holds the send lock for the whole exchange. A command from another thread
+meanwhile does not wait for it (a test drives a stimulus while it captures): it takes a one-off
+connection of its own (``overlap_dials`` counts them) and later commands are back on the kept one.
+A failed exchange drops the connection if it fails mid-stream; a firmware error reply leaves it usable. The waveform
 upload with a replay (``load_replay``), the UART proxy and DAP keep their own connections. Nagle is off. ``dap_start`` is special: after its ack the same socket
 switches to a raw length-framed CMSIS-DAP stream, so the ack must be read one byte at a time so no
 DAP bytes are swallowed.
@@ -217,6 +219,27 @@ class _SocketRawLink:
             pass
 
 
+class _CaptureBusy(Exception):
+    """A command found the kept connection held by a capture."""
+
+
+class _SendSlot:
+    """Context manager for a command's send lock: waits for it, but gives up (raising
+    :class:`_CaptureBusy`) as soon as a capture holds the kept connection."""
+
+    def __init__(self, transport: "TcpTransport") -> None:
+        self._t = transport
+
+    def __enter__(self) -> None:
+        t = self._t
+        while not t._cmd_send_lock.acquire(timeout=0.01):
+            if t._capture_busy:
+                raise _CaptureBusy()
+
+    def __exit__(self, *exc: object) -> None:
+        self._t._cmd_send_lock.release()
+
+
 class TcpTransport(Transport):
     """Talks to the pod over JSON/TCP."""
 
@@ -268,8 +291,13 @@ class TcpTransport(Transport):
         self._cmd_next_read = 0
         self._cmd_inflight = 0
         self._cmd_last: Any = None
+        #: True while a capture holds the kept connection (set under the send lock): commands from
+        #: other threads then take a connection of their own instead of waiting (``overlap_dials``).
+        self._capture_busy = False
         #: Connections dialed for commands, kept or not (for tests and diagnostics).
         self.command_dials = 0
+        #: Connections dialed for a command that arrived while a capture held the kept connection.
+        self.overlap_dials = 0
 
     # -- connection helpers -------------------------------------------------
 
@@ -525,8 +553,34 @@ class TcpTransport(Transport):
         closed is dialed again before a send when nothing is in flight; a reused connection lost
         before any reply byte, with no other request in flight, is dialed again once."""
         line = self._encode(req)
+        try:
+            return self._command_kept_pipelined(req, timeout, line)
+        except _CaptureBusy:
+            return self._command_overlap(req, timeout, line)
+
+    def _send_slot(self):
+        """The send lock, for a command. Raises :class:`_CaptureBusy` instead of waiting while a
+        capture holds the kept connection (nothing has been sent then)."""
+        return _SendSlot(self)
+
+    def _command_overlap(self, req: dict, timeout: float, line: bytes) -> Any:
+        """``req`` on a one-off connection (dial, send, read one reply, close), for a command that
+        arrives while a capture holds the kept connection: a test that drives a stimulus during a
+        capture must not wait until the capture is over."""
+        cmd = req.get("cmd")
+        self.overlap_dials += 1
+        sock = self._dial(timeout)
+        buf = bytearray()
+        try:
+            with _io_errors(f"{cmd}", timeout):
+                sock.sendall(line)
+                return parse_reply(self._recv_line(sock, buf))
+        finally:
+            _close_quietly(sock)
+
+    def _command_kept_pipelined(self, req: dict, timeout: float, line: bytes) -> Any:
         for attempt in (0, 1):
-            with self._cmd_send_lock:
+            with self._send_slot():
                 sock, gen, reused = self._kept_sock(timeout)
                 alone = self._cmd_inflight == 0
                 try:
@@ -624,8 +678,8 @@ class TcpTransport(Transport):
         """Whether the capture ``req`` runs on the kept command connection.
 
         An exchange there holds the send lock until the reply is complete, so every other thread's
-        command (a status poll from an MCP server or a test thread) waits for it. That is fine for
-        a plain capture, which the pod answers in well under a second, and not for one that waits
+        command waits for it, unless it takes a one-off connection (``_command_overlap``). That is fine
+        for a plain capture, which the pod answers in well under a second, and not for one that waits
         on purpose: a capture with a trigger (up to ``trigger_timeout``), a ``power_profile``
         (blocking duration, start, stop), or anything whose request timeout is more than a few
         seconds over the base (:func:`~.base.request_timeout`). Those keep a connection of their
@@ -650,32 +704,40 @@ class TcpTransport(Transport):
             with self._cmd_turn:
                 while self._cmd_inflight > 0:
                     self._cmd_turn.wait()
-            for attempt in (0, 1):
-                sock, gen, reused = self._kept_sock(timeout)
-                buf = self._cmd_buf
-                self._cmd_last = cmd
-                lines = 0
+            self._capture_busy = True
+            try:
+                return self._kept_exchange_locked(cmd, timeout, line, consume)
+            finally:
+                self._capture_busy = False
 
-                def next_line() -> bytes:
-                    nonlocal lines
-                    raw = self._recv_line_counted(sock, buf, lambda: self._kept_recv(sock, timeout))
-                    lines += 1
-                    return raw
+    def _kept_exchange_locked(self, cmd: Any, timeout: float, line: bytes,
+                              consume: Callable[[Callable[[], bytes]], Any]) -> Any:
+        for attempt in (0, 1):
+            sock, gen, reused = self._kept_sock(timeout)
+            buf = self._cmd_buf
+            self._cmd_last = cmd
+            lines = 0
 
-                try:
-                    with _io_errors(f"{cmd}", timeout):
-                        with self._cmd_io_lock:
-                            sock.settimeout(timeout)
-                            sock.sendall(line)
-                        return consume(next_line)
-                except ConnectionClosedError as exc:
-                    self._break_cmd_sock(gen)
-                    if attempt == 0 and reused and lines == 0 and getattr(exc, "_bp_reply_bytes", 0) == 0:
-                        continue
-                    raise
-                except BaseException:
-                    self._break_cmd_sock(gen)    # a timeout or a bad reply leaves it out of step
-                    raise
+            def next_line() -> bytes:
+                nonlocal lines
+                raw = self._recv_line_counted(sock, buf, lambda: self._kept_recv(sock, timeout))
+                lines += 1
+                return raw
+
+            try:
+                with _io_errors(f"{cmd}", timeout):
+                    with self._cmd_io_lock:
+                        sock.settimeout(timeout)
+                        sock.sendall(line)
+                    return consume(next_line)
+            except ConnectionClosedError as exc:
+                self._break_cmd_sock(gen)
+                if attempt == 0 and reused and lines == 0 and getattr(exc, "_bp_reply_bytes", 0) == 0:
+                    continue
+                raise
+            except BaseException:
+                self._break_cmd_sock(gen)    # a timeout or a bad reply leaves it out of step
+                raise
         raise AssertionError("unreachable")
 
     def samples(self, req: dict) -> List[int]:
