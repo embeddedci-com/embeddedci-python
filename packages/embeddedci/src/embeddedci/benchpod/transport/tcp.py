@@ -128,7 +128,7 @@ def _shutdown_quietly(sock: Any, how: int) -> None:
             socket.socket.shutdown(sock, how)
         else:
             sock.shutdown(how)
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         pass
 
 
