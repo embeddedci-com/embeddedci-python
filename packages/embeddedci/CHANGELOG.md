@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`PowerStatus.input_alert`** (digital v4, firmware after 4.0.9): the USB-C input undervoltage
+  alert, an `InputAlert` with `limit_voltage`, `active`, `events`, `before_boot`, `min_voltage` and
+  `last_seconds_ago`. `before_boot` tells a brown-out restart from a plain reboot. `None` on other pods.
+- **`ModuleInfo.ana_5v5`**: the analog module's +5.5 V rail from its power-good (`"good"`, `"low"`,
+  `"off"`, `"unknown"` on modules before revision 4.0); `None` from older firmware.
 - **Plain captures run on the kept command connection** instead of dialing one each (a TLS connection
   costs the pod 26.7 KB of heap and the client about 150 ms before the capture starts). Captures with
   a trigger, power profiles and any request with a long timeout keep a connection of their own, so

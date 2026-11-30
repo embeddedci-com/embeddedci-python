@@ -931,8 +931,13 @@ async def power_status() -> m.PowerStatusResult:
 
         pod = None
         if ps.pod is not None:
+            ia = ps.input_alert
             pod = m.PodPowerResult(monitor_ok=ps.pod.ok, bus_voltage=ps.pod.bus_voltage,
-                                   current=ps.pod.current, total_current=ps.total_current)
+                                   current=ps.pod.current, total_current=ps.total_current,
+                                   input_alert=None if ia is None else m.InputAlertResult(
+                                       limit_voltage=ia.limit_voltage, active=ia.active, events=ia.events,
+                                       before_boot=ia.before_boot, min_voltage=ia.min_voltage,
+                                       last_seconds_ago=ia.last_seconds_ago))
         mons = {name: m.MonitorPowerResult(monitor_ok=r.ok, bus_voltage=r.bus_voltage, current=r.current)
                 for name, r in ps.monitors.items()}
         supplies = {name: supply(name) for name in ts.supplies}

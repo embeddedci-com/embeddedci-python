@@ -770,6 +770,17 @@
     ],
     "loop_input": "property"
   },
+  "InputAlert": {
+    "__fields__": [
+      "limit_voltage",
+      "active",
+      "events",
+      "before_boot",
+      "min_voltage",
+      "last_seconds_ago"
+    ],
+    "from_reply": "(cls, reply: 'Any') -> \"'InputAlert'\""
+  },
   "LOG_LEVELS": "('error', 'warn', 'info', 'debug')",
   "LaCapture": {
     "__fields__": [
@@ -937,6 +948,7 @@
       "cal_len",
       "cal_ok",
       "dac_pinout_ok",
+      "ana_5v5",
       "raw"
     ],
     "from_reply": "(cls, reply: 'Any') -> \"'ModuleInfo'\""
@@ -1104,6 +1116,7 @@
       "pod",
       "total_current",
       "monitors",
+      "input_alert",
       "raw"
     ],
     "external": "property",
@@ -1834,6 +1847,7 @@
     "I2CTransaction",
     "INTERNAL",
     "IVPoint",
+    "InputAlert",
     "LOG_LEVELS",
     "LaCapture",
     "LaPinState",

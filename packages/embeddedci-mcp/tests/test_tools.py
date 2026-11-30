@@ -326,6 +326,16 @@ def test_power_status_pod_draw(connected):
     assert pod["monitor_ok"] is True and pod["bus_voltage"] == pytest.approx(4.95)
     assert pod["current"] == pytest.approx(0.312)
     assert pod["total_current"] == pytest.approx(0.354)
+    assert pod["input_alert"] is None
+
+
+def test_power_status_input_alert(connected):
+    connected.pod_power = {"ok": True, "bus_mv": 4950, "current_ua": 312000,
+                           "input_alert": {"limit_mv": 4500, "active": True, "events": 1,
+                                           "before_boot": False, "min_mv": 4380, "last_s_ago": 0}}
+    ia = call("power_status")["pod"]["input_alert"]
+    assert ia["active"] is True and ia["events"] == 1 and ia["before_boot"] is False
+    assert ia["limit_voltage"] == pytest.approx(4.5) and ia["min_voltage"] == pytest.approx(4.38)
 
 
 def test_reset_target(connected):
