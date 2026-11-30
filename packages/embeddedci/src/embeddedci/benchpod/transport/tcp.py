@@ -12,8 +12,11 @@ task on the pod runs every command anyway, so more connections would add handsha
 TLS sessions without running anything sooner). An SSL object must not be read and written from two
 threads at once (OpenSSL keeps one "want read/write" state per connection, so a send racing a read
 turned a plain "no data yet" into EAGAIN and dropped the connection): every TLS call on the kept
-connection runs under one lock, and the reader waits in ``select`` outside it. Captures (``samples``,
-``stream_chunks``) and the PSRAM upload (``stage_psram``) run on the same connection: each waits for
+connection runs under one lock, and the reader waits in ``select`` outside it. Plain captures (``samples``,
+``stream_chunks``, no trigger, answered within seconds) and the PSRAM upload (``stage_psram``) run on
+the same connection; captures that wait on purpose (a trigger, ``power_profile``, a long request
+timeout) keep a connection of their own, so they never block other threads' commands
+(``_capture_on_kept``). Each exchange on it waits for
 the pipelined replies, holds the send lock for the whole exchange (other threads' commands wait), and
 drops the connection if it fails mid-stream; a firmware error reply leaves it usable. The waveform
 upload with a replay (``load_replay``), the UART proxy and DAP keep their own connections. Nagle is off. ``dap_start`` is special: after its ack the same socket
@@ -64,6 +67,9 @@ _DIAL_RETRY_MAX = 1.0
 _KEEPALIVE_IDLE_S, _KEEPALIVE_INTERVAL_S, _KEEPALIVE_COUNT = 20, 5, 3
 #: Floor for an upload's timeout (``load_bin``): the pod acknowledges a large upload slowly.
 _UPLOAD_TIMEOUT = 60.0
+#: A capture goes on the kept connection only when the pod answers within about this many seconds
+#: more than the base timeout (see :meth:`TcpTransport._capture_on_kept`).
+_KEPT_CAPTURE_MAX_EXTRA_S = 5.0
 _LINK_LOST = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
 
 
@@ -614,6 +620,22 @@ class TcpTransport(Transport):
         with self._cmd_io_lock:
             _close_quietly(sock)
 
+    def _capture_on_kept(self, req: dict, timeout: float) -> bool:
+        """Whether the capture ``req`` runs on the kept command connection.
+
+        An exchange there holds the send lock until the reply is complete, so every other thread's
+        command (a status poll from an MCP server or a test thread) waits for it. That is fine for
+        a plain capture, which the pod answers in well under a second, and not for one that waits
+        on purpose: a capture with a trigger (up to ``trigger_timeout``), a ``power_profile``
+        (blocking duration, start, stop), or anything whose request timeout is more than a few
+        seconds over the base (:func:`~.base.request_timeout`). Those keep a connection of their
+        own, as before. The cloud tunnel keeps no connection at all."""
+        if not self._keeps_connection:
+            return False
+        if req.get("trigger") or req.get("cmd") == "power_profile":
+            return False
+        return timeout - self.timeout <= _KEPT_CAPTURE_MAX_EXTRA_S
+
     def _kept_exchange(self, cmd: Any, timeout: float, line: bytes,
                        consume: Callable[[Callable[[], bytes]], Any]) -> Any:
         """One request and its reply lines on the kept connection, exclusively: every pipelined
@@ -663,7 +685,7 @@ class TcpTransport(Transport):
         req = {**req}
         req.setdefault("enc", "dec")
         timeout = request_timeout(req, self.timeout)
-        if not self._keeps_connection:
+        if not self._capture_on_kept(req, timeout):
             return self._samples_own_connection(req, timeout)
         cmd = req.get("cmd")
 
@@ -717,7 +739,7 @@ class TcpTransport(Transport):
         """
         timeout = request_timeout(req, self.timeout)
         cmd = req.get("cmd")
-        if not self._keeps_connection:
+        if not self._capture_on_kept(req, timeout):
             yield from self._stream_chunks_own_connection(req, timeout)
             return
 

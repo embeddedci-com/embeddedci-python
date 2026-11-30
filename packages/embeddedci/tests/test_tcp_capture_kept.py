@@ -177,3 +177,37 @@ def test_a_reused_connection_lost_before_the_capture_reply_is_retried_once(pod):
     t._cmd_sock.shutdown(socket.SHUT_RDWR)      # our end gone: noticed before the send
     assert t.samples({"cmd": "capture"}) == [0, 10, 1, 11, 2, 12]
     assert p.accepted == 2
+
+
+def test_a_triggered_capture_dials_its_own_connection(pod):
+    p, t = pod()
+    t.command({"cmd": "ping"})
+    req = {"cmd": "capture", "trigger": {"la": 1, "edge": "rising"}, "trigger_timeout_ms": 1000}
+    assert t.samples(req) == [0, 10, 1, 11, 2, 12]
+    assert len(list(t.stream_chunks(req))) == 3
+    assert p.accepted == 3 and t.command_dials == 1     # one per capture, the kept one untouched
+    assert t.command({"cmd": "ping"}) == 4
+    assert p.accepted == 3
+
+
+def test_a_power_profile_and_a_long_timeout_dial_their_own_connection(pod):
+    p, t = pod()
+    assert not t._capture_on_kept({"cmd": "power_profile", "action": "stop"}, 5)
+    assert not t._capture_on_kept({"cmd": "power_profile", "duration_ms": 2000}, 7)
+    assert not t._capture_on_kept({"cmd": "capture", "trigger_timeout_ms": 60000}, 65)
+    assert t._capture_on_kept({"cmd": "capture"}, 5)
+    assert t._capture_on_kept({"cmd": "capture_dual"}, 5)
+    assert t._capture_on_kept({"cmd": "capture", "trigger_timeout_ms": 3000}, 8)
+
+
+def test_a_status_poll_is_not_blocked_by_a_triggered_capture(pod):
+    p, t = pod()
+    t.command({"cmd": "ping"})
+    req = {"cmd": "capture", "trigger": {"la": 1, "edge": "rising"}, "trigger_timeout_ms": 1000}
+    th = threading.Thread(target=lambda: t.samples(req))
+    th.start()
+    time.sleep(0.1)
+    t0 = time.monotonic()
+    t.command({"cmd": "ping"})
+    assert time.monotonic() - t0 < 0.15                 # the capture takes 0.3 s
+    th.join()
