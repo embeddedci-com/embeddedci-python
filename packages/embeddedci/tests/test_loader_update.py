@@ -24,7 +24,7 @@ class Pod:
 
     def status(self) -> Dict[str, Any]:
         return {"board": "stm32h563", "adc_bits": 16, "version": "4.0.9", "la_voltage": 3.3,
-                "features_rev": 26, "gateware": 68, "fpga_image": "deep", "hw": []}
+                "features_rev": 27, "gateware": 68, "fpga_image": "deep", "hw": []}
 
     def ping(self) -> str:
         return "pong"
