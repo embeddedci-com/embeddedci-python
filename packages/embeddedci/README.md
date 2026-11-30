@@ -1244,6 +1244,12 @@ bp.flash(target="efm8", file="build/app.hex", device="EFM8BB10F8G", erase="page"
   (the pod refuses to drive it, `BP0034`: mark it `bidir` with `la_dir` or fix the wiring; the SDK never overrides directions), `ProgDeviceError` (chip not in the
   table, not the `device` named, image does not fit, voltage). `check=False` returns the
   `FlashResult` instead.
+* **Pull-up on the data line.** A pin-programmer data line (UPDI, PIC, C2, TPI, PDI, Spy-Bi-Wire
+  clk and data) floats when released unless the channel pulls it up. On v3 boards only LA1-LA6 can
+  pull up (LA7-LA8 pull down only, LA9-LA14 have no resistor); pick a channel with a pull-up
+  (`la_pins` shows them) or add a 10k pull-up on the target. When the pod sees this it sends
+  `warning` and `warning_code`: they are on `FlashResult`, `ProgFlashError` and `ProgFlashResult`
+  (`""` from older firmware), and the SDK raises a `BenchPodWarning` once per job.
 * Works over the LAN, USB and the cloud. Needs pod firmware with the `prog_flash` feature
   (`bp.supports("prog_flash")`; `UnsupportedFeatureError` otherwise) and the `xip_prog` blob,
   installed with the other blobs (`benchpod install-blobs`): the pod refuses with a
@@ -3083,8 +3089,9 @@ Match a pod refusal on its code or class, not its text: see [Error codes](#error
 | `FirmwareError` | the pod replied with an error: a coded refusal (see [Error codes](#error-codes)), rendered from the catalog, or a refusal without a code, with the pod's text | `code`, `values`, `docs_url`, `firmware_message` (the pod's text, `""` for a coded refusal), `cmd` |
 | `FlashError` | OpenOCD failed, is missing, or lacks the TCP backend | |
 | `TargetUnreachableError` (a `FlashError`) | the probe worked but no target answered on SWD | |
-| `ProgFlashError` (a `FlashError`) | a flash over programming pins (UPDI, PIC, C2, TPI, PDI) failed | `result`, `phase`, `mem`, `addr`, `at_addr` |
+| `ProgFlashError` (a `FlashError`) | a flash over programming pins (UPDI, PIC, C2, TPI, PDI) failed | `result`, `phase`, `mem`, `addr`, `at_addr`, `warning`, `warning_code` |
 | `ProgNoAnswerError`, `ProgLockedError`, `ProgVerifyError`, `ProgDeviceError` (`ProgFlashError`s) | the chip did not answer (also a `TargetUnreachableError`), is locked, read back wrong, or is not in the table / not the `device` named / cannot be programmed at this voltage | as `ProgFlashError` |
+| `BenchPodWarning` (a `UserWarning`) | the pod warned about a command that still ran, for example a pin-programmer data line on an LA channel without a pull-up (v3 boards: only LA1-LA6 can pull up; add a 10k on the target otherwise). Raised once per job with `warnings.warn`, so pytest lists it | the text, with the pod's `BPnnnn` code in parentheses; the same text is `FlashResult.warning` / `warning_code` |
 | `DeviceBusyError` | a device lease was not granted within `lease_wait` | |
 | `CloudAuthError` | no session token: API key rejected, OIDC unavailable, exchange failed | |
 | `ServerApiError` | an embeddedci server API call failed | `status` (HTTP) |

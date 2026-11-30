@@ -75,6 +75,11 @@ class FlashResult:
     #: The uploaded build that was flashed (``job_id``, ``name``, ``repo``, ``ref``, ``sha``, …) when
     #: the image came from embeddedci.com (``flash(build=...)``); None for a local file.
     artifact: Optional[Dict[str, Any]] = None
+    #: A warning the pod sent with a pin-programmer flash (``prog_flash``), such as a data line on an
+    #: LA channel without a pull-up, and its ``BPnnnn`` code; "" when there was none (or the
+    #: firmware is older and sends none).
+    warning: str = ""
+    warning_code: str = ""
 
 
 def find_openocd(explicit: Optional[str] = None) -> str:

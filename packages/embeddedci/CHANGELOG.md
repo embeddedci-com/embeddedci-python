@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Pin-programmer warning** (firmware after 4.0.9): when a `prog_flash` job (`flash(target="avr-updi"
+  ...)`, `pic`, `efm8`, `attiny-tpi`, `xmega`, `msp430`) runs a data line on an LA channel that cannot pull
+  up (v3 boards: only LA1-LA6 can; LA9-LA14 have no resistor), the pod sends `warning` and `warning_code`.
+  `FlashResult` and `ProgFlashResult` get `warning` and `warning_code` (empty without one, and from older
+  firmware), `ProgFlashError` has them too, `detect(invasive=True)` adds the text to its notes, and the SDK
+  raises a `BenchPodWarning` (a `UserWarning`, so pytest lists it) once per job. A "no answer" or
+  "protocol error" result carries the hint after the pod's text.
+
 - **`PowerStatus.input_alert`** (digital v4, firmware after 4.0.9): the USB-C input undervoltage
   alert, an `InputAlert` with `limit_voltage`, `active`, `events`, `before_boot`, `min_voltage` and
   `last_seconds_ago`. `before_boot` tells a brown-out restart from a plain reboot. `None` on other pods.

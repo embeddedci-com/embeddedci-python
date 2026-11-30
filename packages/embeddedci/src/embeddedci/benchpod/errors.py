@@ -12,6 +12,12 @@ class BenchPodError(Exception):
     """Base class for every error this package raises."""
 
 
+class BenchPodWarning(UserWarning):
+    """The pod reported something that did not stop the command but that you should fix, for
+    example a ``prog_flash`` data line on an LA channel without a pull-up resistor. Raised through
+    :func:`warnings.warn`, so pytest lists it; filter it with ``warnings.simplefilter``."""
+
+
 class ConnectionConfigError(BenchPodError):
     """No usable connection was configured, or the spec could not be parsed."""
 
