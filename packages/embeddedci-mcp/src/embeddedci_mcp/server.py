@@ -931,7 +931,7 @@ async def power_status() -> m.PowerStatusResult:
 
         pod = None
         if ps.pod is not None:
-            ia = ps.input_alert
+            ia = getattr(ps, "input_alert", None)   # embeddedci after 4.0.9
             pod = m.PodPowerResult(monitor_ok=ps.pod.ok, bus_voltage=ps.pod.bus_voltage,
                                    current=ps.pod.current, total_current=ps.total_current,
                                    input_alert=None if ia is None else m.InputAlertResult(

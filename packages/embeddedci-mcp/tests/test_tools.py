@@ -7,7 +7,7 @@ import inspect
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
-from embeddedci.benchpod import BenchPod
+from embeddedci.benchpod import BenchPod, PowerStatus
 from embeddedci.benchpod.flash import FlashResult
 
 from embeddedci_mcp.guide import INSTRUCTIONS
@@ -329,6 +329,8 @@ def test_power_status_pod_draw(connected):
     assert pod["input_alert"] is None
 
 
+@pytest.mark.skipif("input_alert" not in getattr(PowerStatus, "__dataclass_fields__", {}),
+                    reason="the installed embeddedci has no PowerStatus.input_alert")
 def test_power_status_input_alert(connected):
     connected.pod_power = {"ok": True, "bus_mv": 4950, "current_ua": 312000,
                            "input_alert": {"limit_mv": 4500, "active": True, "events": 1,
