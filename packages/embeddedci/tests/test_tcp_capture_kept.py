@@ -167,7 +167,11 @@ def test_a_capture_waits_for_pipelined_replies(pod):
     for th in threads:
         th.join()
     assert len(results) == 4
-    assert p.accepted == 1 and t.command_dials == 1
+    # A ping sent before the capture took the kept connection is pipelined on it; one that comes
+    # while the capture holds it takes a one-off connection (overlap_dials). Which one each thread
+    # hits is up to the scheduler, so count both instead of expecting no overlap at all.
+    assert t.command_dials == 1
+    assert p.accepted == 1 + t.overlap_dials
 
 
 def test_a_reused_connection_lost_before_the_capture_reply_is_retried_once(pod):
