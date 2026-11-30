@@ -217,6 +217,12 @@ _contexts: Dict[Tuple[Optional[str], bool], ssl.SSLContext] = {}
 _sessions: Dict[Tuple[str, int, Optional[str]], ssl.SSLSession] = {}
 
 
+#: Most plaintext bytes the SDK puts in one TLS record to the pod. OpenSSL makes one record per
+#: ``SSL_write`` of up to 16 KB; the pod's receive buffers are smaller (a later firmware takes 4 KB
+#: records), so every write on a pod TLS socket is split into slices of at most this size.
+MAX_RECORD_PLAINTEXT = 4096
+
+
 class _PodSSLSocket(ssl.SSLSocket):
     """An SSLSocket that keeps its session for the next connection once the session can resume.
 
@@ -224,6 +230,22 @@ class _PodSSLSocket(ssl.SSLSocket):
     cannot resume; the ticket is read with the first reply. Set ``_bp_skey`` to keep it then."""
 
     _bp_skey: Optional[Tuple[str, int, Optional[str]]] = None
+
+    def send(self, data, flags: int = 0) -> int:  # type: ignore[override]
+        """At most :data:`MAX_RECORD_PLAINTEXT` bytes per call, so one TLS record. ``sendall``
+        (which loops over ``send``) and every caller that handles a short count get the split;
+        the caller's locking and timeouts apply to each slice as before."""
+        view = memoryview(data)
+        if view.nbytes > MAX_RECORD_PLAINTEXT:
+            view = view.cast("B")[:MAX_RECORD_PLAINTEXT]
+            data = view
+        return super().send(data, flags)
+
+    def write(self, data) -> int:  # type: ignore[override]
+        view = memoryview(data)
+        if view.nbytes > MAX_RECORD_PLAINTEXT:
+            data = view.cast("B")[:MAX_RECORD_PLAINTEXT]
+        return super().write(data)
 
     def _bp_keep(self) -> None:
         key = self._bp_skey
