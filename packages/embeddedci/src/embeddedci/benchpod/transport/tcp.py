@@ -12,8 +12,16 @@ task on the pod runs every command anyway, so more connections would add handsha
 TLS sessions without running anything sooner). An SSL object must not be read and written from two
 threads at once (OpenSSL keeps one "want read/write" state per connection, so a send racing a read
 turned a plain "no data yet" into EAGAIN and dropped the connection): every TLS call on the kept
-connection runs under one lock, and the reader waits in ``select`` outside it. Captures, uploads, the UART proxy and DAP keep their
-own connections. Nagle is off. ``dap_start`` is special: after its ack the same socket
+connection runs under one lock, and the reader waits in ``select`` outside it. Plain captures (``samples``,
+``stream_chunks``, no trigger, answered within seconds) and the PSRAM upload (``stage_psram``) run on
+the same connection; captures that wait on purpose (a trigger, ``power_profile``, a long request
+timeout) keep a connection of their own, so they never block other threads' commands
+(``_capture_on_kept``). Each exchange on it waits for
+the pipelined replies and holds the send lock for the whole exchange. A command from another thread
+meanwhile does not wait for it (a test drives a stimulus while it captures): it takes a one-off
+connection of its own (``overlap_dials`` counts them) and later commands are back on the kept one.
+A failed exchange drops the connection if it fails mid-stream; a firmware error reply leaves it usable. The waveform
+upload with a replay (``load_replay``), the UART proxy and DAP keep their own connections. Nagle is off. ``dap_start`` is special: after its ack the same socket
 switches to a raw length-framed CMSIS-DAP stream, so the ack must be read one byte at a time so no
 DAP bytes are swallowed.
 
@@ -61,6 +69,9 @@ _DIAL_RETRY_MAX = 1.0
 _KEEPALIVE_IDLE_S, _KEEPALIVE_INTERVAL_S, _KEEPALIVE_COUNT = 20, 5, 3
 #: Floor for an upload's timeout (``load_bin``): the pod acknowledges a large upload slowly.
 _UPLOAD_TIMEOUT = 60.0
+#: A capture goes on the kept connection only when the pod answers within about this many seconds
+#: more than the base timeout (see :meth:`TcpTransport._capture_on_kept`).
+_KEPT_CAPTURE_MAX_EXTRA_S = 5.0
 _LINK_LOST = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
 
 
@@ -208,6 +219,27 @@ class _SocketRawLink:
             pass
 
 
+class _CaptureBusy(Exception):
+    """A command found the kept connection held by a capture."""
+
+
+class _SendSlot:
+    """Context manager for a command's send lock: waits for it, but gives up (raising
+    :class:`_CaptureBusy`) as soon as a capture holds the kept connection."""
+
+    def __init__(self, transport: "TcpTransport") -> None:
+        self._t = transport
+
+    def __enter__(self) -> None:
+        t = self._t
+        while not t._cmd_send_lock.acquire(timeout=0.01):
+            if t._capture_busy:
+                raise _CaptureBusy()
+
+    def __exit__(self, *exc: object) -> None:
+        self._t._cmd_send_lock.release()
+
+
 class TcpTransport(Transport):
     """Talks to the pod over JSON/TCP."""
 
@@ -220,6 +252,9 @@ class TcpTransport(Transport):
     #: Why connection ``usb`` went to the pod's Ethernet or Wi-Fi address instead (firmware 3.9.0+
     #: with its USB network off or down); ``""`` otherwise.
     usb_lan_fallback: str = ""
+
+    #: Whether captures run on the kept command connection (False for the cloud tunnel, which keeps none).
+    _keeps_connection: bool = True
 
     #: Whether the last connection used TLS (port 8443).
     last_tls: bool = False
@@ -256,8 +291,13 @@ class TcpTransport(Transport):
         self._cmd_next_read = 0
         self._cmd_inflight = 0
         self._cmd_last: Any = None
+        #: True while a capture holds the kept connection (set under the send lock): commands from
+        #: other threads then take a connection of their own instead of waiting (``overlap_dials``).
+        self._capture_busy = False
         #: Connections dialed for commands, kept or not (for tests and diagnostics).
         self.command_dials = 0
+        #: Connections dialed for a command that arrived while a capture held the kept connection.
+        self.overlap_dials = 0
 
     # -- connection helpers -------------------------------------------------
 
@@ -513,8 +553,34 @@ class TcpTransport(Transport):
         closed is dialed again before a send when nothing is in flight; a reused connection lost
         before any reply byte, with no other request in flight, is dialed again once."""
         line = self._encode(req)
+        try:
+            return self._command_kept_pipelined(req, timeout, line)
+        except _CaptureBusy:
+            return self._command_overlap(req, timeout, line)
+
+    def _send_slot(self):
+        """The send lock, for a command. Raises :class:`_CaptureBusy` instead of waiting while a
+        capture holds the kept connection (nothing has been sent then)."""
+        return _SendSlot(self)
+
+    def _command_overlap(self, req: dict, timeout: float, line: bytes) -> Any:
+        """``req`` on a one-off connection (dial, send, read one reply, close), for a command that
+        arrives while a capture holds the kept connection: a test that drives a stimulus during a
+        capture must not wait until the capture is over."""
+        cmd = req.get("cmd")
+        self.overlap_dials += 1
+        sock = self._dial(timeout)
+        buf = bytearray()
+        try:
+            with _io_errors(f"{cmd}", timeout):
+                sock.sendall(line)
+                return parse_reply(self._recv_line(sock, buf))
+        finally:
+            _close_quietly(sock)
+
+    def _command_kept_pipelined(self, req: dict, timeout: float, line: bytes) -> Any:
         for attempt in (0, 1):
-            with self._cmd_send_lock:
+            with self._send_slot():
                 sock, gen, reused = self._kept_sock(timeout)
                 alone = self._cmd_inflight == 0
                 try:
@@ -608,6 +674,72 @@ class TcpTransport(Transport):
         with self._cmd_io_lock:
             _close_quietly(sock)
 
+    def _capture_on_kept(self, req: dict, timeout: float) -> bool:
+        """Whether the capture ``req`` runs on the kept command connection.
+
+        An exchange there holds the send lock until the reply is complete, so every other thread's
+        command waits for it, unless it takes a one-off connection (``_command_overlap``). That is fine
+        for a plain capture, which the pod answers in well under a second, and not for one that waits
+        on purpose: a capture with a trigger (up to ``trigger_timeout``), a ``power_profile``
+        (blocking duration, start, stop), or anything whose request timeout is more than a few
+        seconds over the base (:func:`~.base.request_timeout`). Those keep a connection of their
+        own, as before. The cloud tunnel keeps no connection at all."""
+        if not self._keeps_connection:
+            return False
+        if req.get("trigger") or req.get("cmd") == "power_profile":
+            return False
+        return timeout - self.timeout <= _KEPT_CAPTURE_MAX_EXTRA_S
+
+    def _kept_exchange(self, cmd: Any, timeout: float, line: bytes,
+                       consume: Callable[[Callable[[], bytes]], Any]) -> Any:
+        """One request and its reply lines on the kept connection, exclusively: every pipelined
+        reply is read first, the send lock is held until ``consume`` is done (other threads'
+        commands wait), and the connection is dropped when anything goes wrong mid-exchange.
+
+        ``consume(next_line)`` reads the reply with ``next_line()`` and returns what it found. It
+        must not raise a firmware error (an error reply is a complete reply: the connection stays
+        in step); return it and raise after this call. A reused connection lost before any reply
+        byte is dialed again once and the request sent again."""
+        with self._cmd_send_lock:
+            with self._cmd_turn:
+                while self._cmd_inflight > 0:
+                    self._cmd_turn.wait()
+            self._capture_busy = True
+            try:
+                return self._kept_exchange_locked(cmd, timeout, line, consume)
+            finally:
+                self._capture_busy = False
+
+    def _kept_exchange_locked(self, cmd: Any, timeout: float, line: bytes,
+                              consume: Callable[[Callable[[], bytes]], Any]) -> Any:
+        for attempt in (0, 1):
+            sock, gen, reused = self._kept_sock(timeout)
+            buf = self._cmd_buf
+            self._cmd_last = cmd
+            lines = 0
+
+            def next_line() -> bytes:
+                nonlocal lines
+                raw = self._recv_line_counted(sock, buf, lambda: self._kept_recv(sock, timeout))
+                lines += 1
+                return raw
+
+            try:
+                with _io_errors(f"{cmd}", timeout):
+                    with self._cmd_io_lock:
+                        sock.settimeout(timeout)
+                        sock.sendall(line)
+                    return consume(next_line)
+            except ConnectionClosedError as exc:
+                self._break_cmd_sock(gen)
+                if attempt == 0 and reused and lines == 0 and getattr(exc, "_bp_reply_bytes", 0) == 0:
+                    continue
+                raise
+            except BaseException:
+                self._break_cmd_sock(gen)    # a timeout or a bad reply leaves it out of step
+                raise
+        raise AssertionError("unreachable")
+
     def samples(self, req: dict) -> List[int]:
         """Send a command whose reply is a chunked sample array, flattened from its decimal
         ``data`` lists (asks for ``"enc":"dec"`` unless ``req`` names an encoding; captures come
@@ -615,6 +747,28 @@ class TcpTransport(Transport):
         req = {**req}
         req.setdefault("enc", "dec")
         timeout = request_timeout(req, self.timeout)
+        if not self._capture_on_kept(req, timeout):
+            return self._samples_own_connection(req, timeout)
+        cmd = req.get("cmd")
+
+        def consume(next_line: Callable[[], bytes]) -> Any:
+            out: List[int] = []
+            while True:
+                reply = parse_reply(next_line())
+                if reply.status not in ("ok", "chunk"):
+                    return out, reply
+                if isinstance(reply.data, list):
+                    out.extend(reply.data)
+                if not reply.more:
+                    return out, None
+
+        out, failed = self._kept_exchange(cmd, timeout, self._encode(req), consume)
+        if failed is not None:
+            self._raise_for_status(failed, cmd=cmd)
+        return out
+
+    def _samples_own_connection(self, req: dict, timeout: float) -> List[int]:
+        """:meth:`samples` on a connection of its own (the cloud tunnel)."""
         sock = self._dial(timeout, kind="capture")
         buf = bytearray()
         out: List[int] = []
@@ -646,6 +800,56 @@ class TcpTransport(Transport):
         ``la_upto``) of a ``capture_dual`` — can see them. Raises on an error chunk.
         """
         timeout = request_timeout(req, self.timeout)
+        cmd = req.get("cmd")
+        if not self._capture_on_kept(req, timeout):
+            yield from self._stream_chunks_own_connection(req, timeout)
+            return
+
+        # The whole reply is read under the send lock before the first chunk is yielded: a caller
+        # that runs a command between two chunks would otherwise wait for the lock it holds. When
+        # the connection fails midway, the chunks that arrived are yielded first, then it raises.
+        chunks: List[Dict[str, Any]] = []
+
+        def consume(next_line: Callable[[], bytes]) -> Any:
+            while True:
+                obj = self._chunk_object(next_line())
+                if obj is None:
+                    continue
+                if obj.get("status") == "error":
+                    return obj
+                chunks.append(obj)
+                if not bool(obj.get("more", False)):
+                    return None
+
+        try:
+            failed = self._kept_exchange(cmd, timeout, self._encode(req), consume)
+        except BaseException:
+            yield from chunks
+            raise
+        yield from chunks
+        if failed is not None:
+            raise self._chunk_error(failed, cmd)
+
+    @staticmethod
+    def _chunk_object(line: bytes) -> Optional[Dict[str, Any]]:
+        """The JSON object of one capture chunk line; None for a blank line or a stray fragment
+        (skipped, mirroring the server)."""
+        text = line.decode("utf-8", "replace").strip()
+        if not text:
+            return None
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        return obj if isinstance(obj, dict) else None
+
+    def _chunk_error(self, obj: Dict[str, Any], cmd: Any) -> BaseException:
+        return self._lease_error(firmware_error(
+            obj.get("message") or "capture failed", cmd=cmd, code=str(obj.get("code") or ""),
+            values=obj.get("args") if isinstance(obj.get("args"), dict) else None))
+
+    def _stream_chunks_own_connection(self, req: dict, timeout: float) -> Iterator[Dict[str, Any]]:
+        """:meth:`stream_chunks` on a connection of its own (the cloud tunnel), chunk by chunk."""
         sock = self._dial(timeout, kind="capture")
         buf = bytearray()
         cmd = req.get("cmd")
@@ -655,19 +859,11 @@ class TcpTransport(Transport):
             while True:
                 with _io_errors(f"{cmd}", timeout):
                     line = self._recv_line(sock, buf)
-                text = line.decode("utf-8", "replace").strip()
-                if not text:
-                    continue
-                try:
-                    obj = json.loads(text)
-                except json.JSONDecodeError:
-                    continue  # skip stray non-JSON fragments, mirroring the server
-                if not isinstance(obj, dict):
+                obj = self._chunk_object(line)
+                if obj is None:
                     continue
                 if obj.get("status") == "error":
-                    raise self._lease_error(firmware_error(obj.get("message") or "capture failed", cmd=cmd,
-                                         code=str(obj.get("code") or ""),
-                                         values=obj.get("args") if isinstance(obj.get("args"), dict) else None))
+                    raise self._chunk_error(obj, cmd)
                 yield obj
                 if not bool(obj.get("more", False)):
                     return

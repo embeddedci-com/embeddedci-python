@@ -1,5 +1,13 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- **Plain captures run on the kept command connection** instead of dialing one each (a TLS connection
+  costs the pod 26.7 KB of heap and the client about 150 ms before the capture starts). Captures with
+  a trigger, power profiles and any request with a long timeout keep a connection of their own, so
+  they never hold up other threads' commands, and a command sent from another thread during a plain
+  capture takes a connection of its own instead of waiting. The replay upload, the UART proxy and DAP are unchanged.
+
 ## 4.0.9
 
 Update the SDK, the MCP server and the CLI together with firmware 4.0.9.
