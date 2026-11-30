@@ -226,6 +226,10 @@ class _SocketRawLink:
             pass
 
 
+class _TlsRefused(ConnectionClosedError):
+    """The pod refused the TLS handshake on every attempt (all its TLS slots are in use)."""
+
+
 class _CaptureBusy(Exception):
     """A command found the kept connection held by a capture."""
 
@@ -234,11 +238,15 @@ class _SendSlot:
     """Context manager for a command's send lock: waits for it, but gives up (raising
     :class:`_CaptureBusy`) as soon as a capture holds the kept connection."""
 
-    def __init__(self, transport: "TcpTransport") -> None:
+    def __init__(self, transport: "TcpTransport", may_overlap: bool = True) -> None:
         self._t = transport
+        self._may_overlap = may_overlap
 
     def __enter__(self) -> None:
         t = self._t
+        if not self._may_overlap:
+            t._cmd_send_lock.acquire()
+            return
         while not t._cmd_send_lock.acquire(timeout=0.01):
             # While a staged image waits for the command that uses it, that command must go on
             # the kept connection (the pod lent the PSRAM bus to it): wait, do not overlap.
@@ -359,7 +367,7 @@ class TcpTransport(Transport):
                 if wait is not None:
                     time.sleep(random.uniform(wait / 2, wait))
                     continue
-                raise ConnectionClosedError(
+                raise _TlsRefused(
                     f"the pod at {tls_to[0]}:{tls_to[1]} refused the TLS connection: it already has "
                     f"3 TLS clients busy, or is low on memory (status lan_tls.refused counts them)") from exc
             except ValueError as exc:
@@ -570,20 +578,27 @@ class TcpTransport(Transport):
         try:
             return self._command_kept_pipelined(req, timeout, line)
         except _CaptureBusy:
+            pass
+        try:
             return self._command_overlap(req, timeout, line)
+        except _TlsRefused:
+            # The pod's TLS slots are all taken (the kept connection, a UART session, another
+            # overlap): wait for the kept connection instead of failing.
+            return self._command_kept_pipelined(req, timeout, line, may_overlap=False)
 
-    def _send_slot(self):
+    def _send_slot(self, may_overlap: bool = True):
         """The send lock, for a command. Raises :class:`_CaptureBusy` instead of waiting while a
-        capture holds the kept connection (nothing has been sent then)."""
-        return _SendSlot(self)
+        capture holds the kept connection (nothing has been sent then), unless ``may_overlap`` is
+        false."""
+        return _SendSlot(self, may_overlap)
 
     def _command_overlap(self, req: dict, timeout: float, line: bytes) -> Any:
         """``req`` on a one-off connection (dial, send, read one reply, close), for a command that
         arrives while a capture holds the kept connection: a test that drives a stimulus during a
         capture must not wait until the capture is over."""
         cmd = req.get("cmd")
-        self.overlap_dials += 1
         sock = self._dial(timeout)
+        self.overlap_dials += 1
         buf = bytearray()
         try:
             with _io_errors(f"{cmd}", timeout):
@@ -592,9 +607,10 @@ class TcpTransport(Transport):
         finally:
             _close_quietly(sock)
 
-    def _command_kept_pipelined(self, req: dict, timeout: float, line: bytes) -> Any:
+    def _command_kept_pipelined(self, req: dict, timeout: float, line: bytes,
+                                may_overlap: bool = True) -> Any:
         for attempt in (0, 1):
-            with self._send_slot():
+            with self._send_slot(may_overlap):
                 sock, gen, reused = self._kept_sock(timeout)
                 alone = self._cmd_inflight == 0
                 try:
@@ -707,14 +723,30 @@ class TcpTransport(Transport):
         command waits for it, unless it takes a one-off connection (``_command_overlap``). That is fine
         for a plain capture, which the pod answers in well under a second, and not for one that waits
         on purpose: a capture with a trigger (up to ``trigger_timeout``), a ``power_profile``
-        (blocking duration, start, stop), or anything whose request timeout is more than a few
+        (blocking duration, start, stop), a request whose expected acquisition time (samples / rate)
+        plus its timeout extra is more than a few
         seconds over the base (:func:`~.base.request_timeout`). Those keep a connection of their
         own, as before. The cloud tunnel keeps no connection at all."""
         if not self._keeps_connection:
             return False
         if req.get("trigger") or req.get("cmd") == "power_profile":
             return False
-        return timeout - self.timeout <= _KEPT_CAPTURE_MAX_EXTRA_S
+        extra = timeout - self.timeout + self._acquisition_s(req)
+        return extra <= _KEPT_CAPTURE_MAX_EXTRA_S
+
+    @staticmethod
+    def _acquisition_s(req: dict) -> float:
+        """The seconds the pod takes to acquire the samples ``req`` asks for, from the sample
+        count and rate when both are given (an ADC, LA or correlated capture); 0 when unknown."""
+        def secs(samples: Any, rate: Any) -> float:
+            ok = (isinstance(samples, (int, float)) and not isinstance(samples, bool) and samples > 0
+                  and isinstance(rate, (int, float)) and not isinstance(rate, bool) and rate > 0)
+            return float(samples) / float(rate) if ok else 0.0
+
+        if req.get("cmd") == "capture_dual":
+            return max(secs(req.get("adc_samples"), req.get("adc_sample_rate_hz")),
+                       secs(req.get("la_samples"), req.get("la_sample_rate_hz")))
+        return secs(req.get("samples"), req.get("sample_rate_hz"))
 
     def _kept_exchange(self, cmd: Any, timeout: float, line: bytes,
                        consume: Callable[[Callable[[], bytes]], Any]) -> Any:

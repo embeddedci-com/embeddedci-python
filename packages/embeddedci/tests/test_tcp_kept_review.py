@@ -155,3 +155,38 @@ def test_an_interrupt_while_waiting_for_a_turn_does_not_wedge_the_connection(pod
     nxt.join(3)
     assert not nxt.is_alive(), "a later command hangs on the interrupted ticket"
     assert results["next"] == "ping"
+
+
+def test_a_refused_overlap_dial_waits_for_the_kept_connection(pod):
+    from embeddedci.benchpod.transport.tcp import _TlsRefused
+
+    p, t = pod()
+    t.command({"cmd": "ping"})
+    real = t._dial
+
+    def refuse(*a, **k):
+        raise _TlsRefused("refused the TLS connection")
+
+    t._dial = refuse
+    try:
+        got = _during_capture(t, "ping2")
+    finally:
+        t._dial = real
+    assert got == "ping2"
+    assert p.on_conn("ping2") == [1]          # waited, then used the kept connection
+    assert t.overlap_dials == 0 and p.accepted == 1
+
+
+@pytest.mark.parametrize("req, kept", [
+    ({"cmd": "capture", "samples": 1000, "sample_rate_hz": 100_000}, True),          # 10 ms
+    ({"cmd": "capture", "samples": 1_000_000, "sample_rate_hz": 100_000}, False),    # 10 s
+    ({"cmd": "la_capture", "samples": 1_000_000, "sample_rate_hz": 100_000}, False),
+    ({"cmd": "la_capture", "samples": 1_000_000}, True),                             # rate unknown
+    ({"cmd": "capture_dual", "adc_samples": 100, "adc_sample_rate_hz": 1e5,
+      "la_samples": 2_000_000, "la_sample_rate_hz": 1e5}, False),
+    ({"cmd": "capture_dual", "adc_samples": 100, "adc_sample_rate_hz": 1e5,
+      "la_samples": 100, "la_sample_rate_hz": 1e5}, True),
+])
+def test_a_long_acquisition_goes_on_its_own_connection(pod, req, kept):
+    p, t = pod()
+    assert t._capture_on_kept(req, t.timeout) is kept
