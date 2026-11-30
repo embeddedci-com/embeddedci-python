@@ -435,6 +435,11 @@ class CloudTransport(TcpTransport):
         sock.settimeout(self.timeout if timeout is None else timeout)
         return sock
 
+    def stage_psram(self, data: bytes) -> int:  # type: ignore[override]
+        """Upload on a tunnel of its own: commands go over the command channel, not a kept
+        connection (see :meth:`TcpTransport.stage_psram`)."""
+        return self._stage_psram_own_connection(data)
+
     def command(self, req: dict) -> Any:  # type: ignore[override]
         """Run one non-streaming command over the cloud *command channel*
         (``POST /api/cloud/devices/command``) instead of dialing a byte tunnel.

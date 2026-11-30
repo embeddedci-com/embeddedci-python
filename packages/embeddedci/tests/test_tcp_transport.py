@@ -284,3 +284,47 @@ def test_request_timeout_adds_the_pods_own_wait():
     assert request_timeout({"cmd": "sensor_la", "trigger": "start", "timeout_ms": 2000}, 30) == 32
     assert request_timeout({"cmd": "sensor_status", "timeout_ms": 2000}, 30) == 30
     assert request_timeout({"cmd": "generate", "duration_ms": 10_000_000}, 30) == 30
+
+
+def test_a_staged_image_and_the_command_that_uses_it_share_one_connection():
+    # The pod lends the PSRAM bus after an upload to the connection that made it: prog_flash,
+    # esp_flash, usb_flash and spi_stream sent on another connection right after were refused as
+    # busy (BP0047) until the pod noticed the upload's connection close.
+    import json
+
+    conns = []
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)
+
+    def serve():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            conns.append([])
+            threading.Thread(target=one, args=(c, conns[-1]), daemon=True).start()
+
+    def one(c, log):
+        f = c.makefile("rb")
+        with c:
+            for line in f:
+                req = json.loads(line)
+                log.append(req["cmd"])
+                if req["cmd"] == "load_bin":
+                    c.sendall(b'{"status":"ok","data":{"ready":%d}}\n' % req["total"])
+                    f.read(req["total"])
+                    c.sendall(b'{"status":"ok","data":{"total":%d}}\n' % req["total"])
+                else:
+                    c.sendall(b'{"status":"ok","data":{"started":true}}\n')
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        t = TcpTransport("127.0.0.1:%d" % srv.getsockname()[1], timeout=2)
+        t.command({"cmd": "ping"})
+        assert t.stage_psram(b"\x01" * 5000) == 5000
+        t.command({"cmd": "prog_flash", "op": "start"})
+        assert conns == [["ping", "load_bin", "prog_flash"]] and t.command_dials == 1
+    finally:
+        srv.close()
