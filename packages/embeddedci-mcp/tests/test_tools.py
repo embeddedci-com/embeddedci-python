@@ -452,6 +452,23 @@ def test_pin_programmer_defaults_and_failures(connected, monkeypatch):
     assert seen["erase"] == "chip" and seen["dry_run"] is False and seen["device"] == ""
     assert result["ok"] is False and result["target_unreachable"] is True
     assert "Check the wiring" in result["stderr_tail"]
+    assert result["warning"] == "" and result["warning_code"] == ""   # older firmware: no fields
+
+
+@pytest.mark.skipif("dry_run" not in inspect.signature(BenchPod.flash).parameters,
+                    reason="needs embeddedci with the pin-programmer flash targets")
+def test_pin_programmer_warning_reaches_the_agent(connected, monkeypatch):
+    text = "LA14 has no pull-up resistor on this board: add a 10k pull-up on the target."
+
+    def fake_flash(**kwargs):
+        res = FlashResult(ok=True, returncode=0, stdout="ok", stderr="")
+        res.warning, res.warning_code = text, "BP0099"   # set as the SDK's FlashResult does
+        return res
+
+    monkeypatch.setattr(SESSION.require(), "flash", fake_flash)
+    result = call("flash", target="avr-updi", file="app.hex", data=14)
+    assert result["ok"] is True
+    assert result["warning"] == text and result["warning_code"] == "BP0099"
 
 
 @pytest.mark.skipif("dry_run" not in inspect.signature(BenchPod.flash).parameters,

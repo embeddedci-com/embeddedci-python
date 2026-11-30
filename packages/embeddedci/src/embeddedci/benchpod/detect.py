@@ -640,16 +640,19 @@ class _Run:
             return self.skip(proto, "needs pod firmware with the sbw protocol (4.0.6 or newer; update the pod)")
         self.env.prepare("prog")
         fam = _prog.families()[proto]
+        warned = _prog.ProgWarnings()
         pins, text = got.pins, got.text
         try:
             if proto == "pic":
                 chip_id, dev = _prog.identify(self.env.command, proto, pins, pin_text=text,
                                               named=self.env.supports("prog_named"),
-                                              sleep=self.env.sleep, clock=self.env.clock)
+                                              sleep=self.env.sleep, clock=self.env.clock,
+                                              warned=warned)
                 matches = [dev]
             else:
                 chip_id = _prog.read_info(self.env.command, proto, pins, pin_text=text,
-                                          sleep=self.env.sleep, clock=self.env.clock)
+                                          sleep=self.env.sleep, clock=self.env.clock,
+                                          warned=warned)
                 matches = [d for d in fam.devices if d.matches_id(chip_id)]
         except _prog.ProgDeviceError as exc:
             # a chip answered that the table does not have (or the answer is not one chip)
@@ -661,6 +664,10 @@ class _Run:
             return self.skip(proto, _reason(exc))
         except DirectionConflictError as exc:
             return self.skip(proto, _reason(_prog.direction_error(exc, text)))
+        finally:
+            if warned.text:
+                self.result.notes.append(f"{proto}: {warned.text}"
+                                         + (f" ({warned.code})" if warned.code else ""))
         raw = {"id": chip_id, "family": fam.title}
         if proto == "sbw" and len(str(chip_id).lower().replace("0x", "").strip()) == 2:
             # only the JTAG ID answered: the chip is JTAG-locked, its device ID cannot be read

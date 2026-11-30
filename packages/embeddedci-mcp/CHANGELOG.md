@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`flash` warns about a pin-programmer data line without a pull-up** (firmware after 4.0.9): the
+  result has `warning` and `warning_code` (empty from older firmware), and the tool description tells
+  the agent to move the data pin to a channel with a pull-up or add a 10k on the target. Needs embeddedci
+  with `FlashResult.warning`.
+
 - **`power_status` `pod.input_alert`** (digital v4, firmware after 4.0.9): the USB-C input
   undervoltage alert (`limit_voltage`, `active`, `events`, `before_boot`, `min_voltage`,
   `last_seconds_ago`). `before_boot` says the last restart was likely a brown-out.

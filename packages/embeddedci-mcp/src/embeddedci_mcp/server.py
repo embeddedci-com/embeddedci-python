@@ -1299,7 +1299,10 @@ async def flash(
     the chip's ID (check the wiring first). `dry_run` is for these targets only: an SWD, JTAG or
     ESP32 flash refuses it (use `detect` to see what answers on those pins). ATtiny4/5/9/10/20/40 need 5 V, which the pod's 1.8 and
     3.3 V I/O cannot give: the call fails before anything is written. A failure is ok=false with
-    stderr_tail saying what to check (wiring, power, locked chip: erase 'chip' unlocks it). Needs
+    stderr_tail saying what to check (wiring, power, locked chip: erase 'chip' unlocks it). When the
+    pod warns that the data line is on an LA channel without a pull-up (v3 boards: only LA1-LA6 can
+    pull up), `warning` and `warning_code` carry it: tell the user, and move the data pin to a
+    channel with a pull-up (la_pins shows them) or add a 10k pull-up on the target. Needs
     firmware with the `prog_flash` feature and the xip_prog blob (`benchpod install-blobs`).
     """
     from_build = {k: v for k, v in (("build", build), ("repo", repo), ("ref", ref),
@@ -1325,7 +1328,9 @@ async def flash(
             return m.FlashResult(ok=r.ok, returncode=r.returncode,
                                  target_unreachable=r.target_unreachable, stalled=False,
                                  stdout_tail=clip(r.stdout, 4000)[-4000:],
-                                 stderr_tail=clip(r.stderr, 4000)[-4000:])
+                                 stderr_tail=clip(r.stderr, 4000)[-4000:],
+                                 warning=getattr(r, "warning", "") or "",
+                                 warning_code=getattr(r, "warning_code", "") or "")
         if dry_run:
             raise ValueError("dry_run only applies to the pin-programmer targets (avr-updi, pic, "
                              "efm8, attiny-tpi, xmega): an SWD, JTAG or ESP32 flash has no dry run. "

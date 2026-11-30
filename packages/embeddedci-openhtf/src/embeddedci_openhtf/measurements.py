@@ -62,6 +62,10 @@ def record_flash(test: htf.TestApi, result: FlashResult, *,
     log = (result.stdout or "")
     if getattr(result, "stderr", ""):
         log = f"{log}\n----- stderr -----\n{result.stderr}"
+    if getattr(result, "warning", ""):
+        # a pin-programmer warning from the pod (e.g. a data line without a pull-up)
+        code = getattr(result, "warning_code", "")
+        log = f"{log}\n----- warning -----\n{result.warning}" + (f" ({code})" if code else "")
     test.attach(attachment, log.encode("utf-8", "replace"), mimetype="text/plain")
     test.measurements[name] = bool(result.ok)
     return bool(result.ok)

@@ -2266,6 +2266,9 @@ class BenchPod:
         chip, nothing is written. The ATtiny4/5/9/10/20/40 program at 5 V only, which the pod's I/O
         cannot give (:class:`~embeddedci.benchpod.prog.ProgDeviceError`). A failure raises
         :class:`~embeddedci.benchpod.prog.ProgFlashError` (or a subclass) with what to check.
+        When the pod warns that the data line has no pull-up on its LA channel (v3 boards: only
+        LA1-LA6 can pull up), the result's ``warning`` and ``warning_code`` carry it, the error's
+        too, and a :class:`~embeddedci.benchpod.errors.BenchPodWarning` is raised once per job.
         Needs firmware with the ``prog_flash`` feature and the ``xip_prog`` blob (``benchpod
         install-blobs``).
 
@@ -2292,7 +2295,8 @@ class BenchPod:
                 if check:
                     raise
                 return FlashResult(ok=False, returncode=1, stdout="", stderr=str(exc),
-                                   target_unreachable=isinstance(exc, _prog.ProgNoAnswerError))
+                                   target_unreachable=isinstance(exc, _prog.ProgNoAnswerError),
+                                   warning=exc.warning, warning_code=exc.warning_code)
         if _esp.is_esp_target(target or self.wiring.swd_target):
             if from_build:
                 raise ValueError("an ESP32 target is flashed from a file (a .bin or flasher_args.json), "
@@ -2592,6 +2596,7 @@ class BenchPod:
         if power is not None:
             self._switch_supply(power, True)
             time.sleep(_flash.TARGET_POWER_SETTLE)
+        warned = _prog.ProgWarnings()
         try:
             volts = self.get_la_voltage().voltage
         except BenchPodError:
@@ -2600,16 +2605,20 @@ class BenchPod:
         try:
             named = self.supports("prog_named")   # firmware 4.0.6+: named chip fields, else packed flags
             chip_id, dev = _prog.identify(self.command, proto, pins, name=device, named=named,
-                                          pin_text=pin_text, volts=vtext)
+                                          pin_text=pin_text, volts=vtext, warned=warned)
         except DirectionConflictError as exc:
             raise _prog.direction_error(exc, pin_text) from exc
+        except _prog.ProgFlashError as exc:
+            exc.warning, exc.warning_code = warned.text, warned.code
+            raise
         lines = [f"{dev.name} ({fam.title}), ID {chip_id}"]
         _prog.check_voltage(dev, volts, erase=erase if file else "none")
         if file:
             _prog.check_erase(dev, erase)
         if dry_run:
             lines.append("dry run: nothing was written")
-            return FlashResult(ok=True, returncode=0, stdout="\n".join(lines), stderr="")
+            return FlashResult(ok=True, returncode=0, stdout="\n".join(lines), stderr="",
+                               warning=warned.text, warning_code=warned.code)
         regions, notes = _prog.split_regions(segments, dev, ignore=fam.ignore)
         if erase == "chip" and not any(r.mem == "flash" for r in regions):
             erase = "page"  # an image without flash must not wipe the chip's program
@@ -2617,16 +2626,19 @@ class BenchPod:
         try:
             r = _prog.run(self.command, stage, proto, dev, regions, pins=pins, erase=erase,
                           run_after=run_after, pin_text=pin_text, volts=vtext, chip_id=chip_id,
-                          named=named)
+                          named=named, warned=warned)
         except DirectionConflictError as exc:
             raise _prog.direction_error(exc, pin_text) from exc
+        except _prog.ProgFlashError as exc:
+            exc.warning, exc.warning_code = warned.text, warned.code
+            raise
         lines += [f"{g.mem} at 0x{g.addr:x}: {g.length} bytes written and verified in "
                   f"{g.seconds:.1f} s" for g in r.regions]
         lines += notes
         lines.append(f"{len(r.regions)} region(s) in {r.seconds:.1f} s"
                      + ("; the chip runs its program" if run_after else "; the chip is held in reset"))
         return FlashResult(ok=r.ok, returncode=0 if r.ok else 1, stdout="\n".join(lines),
-                           stderr=r.error)
+                           stderr=r.error, warning=r.warning, warning_code=r.warning_code)
 
     def _flash_pins(self, swclk: Any, swdio: Any, tck: Any, tms: Any, tdi: Any, tdo: Any,
                     trst: Any, target: str) -> Dict[str, Any]:

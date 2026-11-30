@@ -222,6 +222,7 @@
     "wiring_profiles": "(self) -> 'Dict[str, Any]'"
   },
   "BenchPodError": {},
+  "BenchPodWarning": {},
   "BuildReporter": {
     "__init__": "(self, *, api_base: 'str', session_token: 'str', metadata: 'Dict[str, str]', target: 'str' = '', name: 'str' = '') -> 'None'",
     "active": "property",
@@ -656,7 +657,9 @@
       "stderr",
       "target_unreachable",
       "stalled",
-      "artifact"
+      "artifact",
+      "warning",
+      "warning_code"
     ]
   },
   "FpgaImage": {
@@ -1127,7 +1130,7 @@
   },
   "ProgDeviceError": {},
   "ProgFlashError": {
-    "__init__": "(self, message: 'str', *, result: 'str' = '', phase: 'str' = '', mem: 'str' = '', addr: 'Optional[int]' = None, at_addr: 'Optional[int]' = None) -> 'None'"
+    "__init__": "(self, message: 'str', *, result: 'str' = '', phase: 'str' = '', mem: 'str' = '', addr: 'Optional[int]' = None, at_addr: 'Optional[int]' = None, warning: 'str' = '', warning_code: 'str' = '') -> 'None'"
   },
   "ProgLockedError": {},
   "ProgNoAnswerError": {},
@@ -1782,6 +1785,7 @@
     "BatteryModel",
     "BenchPod",
     "BenchPodError",
+    "BenchPodWarning",
     "BuildReporter",
     "CalibrateSource",
     "Calibration",

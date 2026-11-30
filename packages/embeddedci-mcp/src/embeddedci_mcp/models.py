@@ -460,6 +460,10 @@ class FlashResult(BaseModel):
     stdout_tail: str
     stderr_tail: str
     artifact: Optional[FlashedBuild] = None
+    #: A warning from the pod for a pin-programmer flash (for example the data line has no pull-up
+    #: on its LA channel) and its BP code; "" when there is none.
+    warning: str = ""
+    warning_code: str = ""
 
 
 class SpiFlashInfoResult(BaseModel):

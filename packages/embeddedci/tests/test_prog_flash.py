@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 import pytest
 
 from embeddedci.benchpod import BenchPod, prog
-from embeddedci.benchpod.errors import (FlashError, PodBusyError, TargetUnreachableError,
+from embeddedci.benchpod.errors import (BenchPodWarning, FlashError, PodBusyError, TargetUnreachableError,
                                         UnsupportedFeatureError)
 from embeddedci.benchpod.transport.base import Transport
 from embeddedci.benchpod.wiring import Wiring
@@ -20,7 +20,10 @@ class FakePod:
     finish with ``result`` (``info`` reports ``chip_id``)."""
 
     def __init__(self, chip_id: str = "1e9421", result: str = "ok", polls: int = 2,
-                 info_result: str = "ok", at_addr: Optional[int] = None) -> None:
+                 info_result: str = "ok", at_addr: Optional[int] = None,
+                 warning: str = "", warning_code: str = "") -> None:
+        self.warning = warning
+        self.warning_code = warning_code
         self.chip_id = chip_id
         self.result = result
         self.info_result = info_result
@@ -48,7 +51,7 @@ class FakePod:
         if op in ("start", "info"):
             self._job = dict(req)
             self._left = self.polls
-            return {"started": True, "op": op, "proto": req["proto"]}
+            return {"started": True, "op": op, "proto": req["proto"], **self._warn()}
         if op == "abort":
             self._left = 0
             return {"running": False, "result": "aborted"}
@@ -61,9 +64,13 @@ class FakePod:
               "phase": "write" if running else "done", "done": 0 if running else total,
               "total": total, "id": self.chip_id, "ms": 10, "protos": ["updi", "pic", "c2", "tpi", "pdi"],
               "result": None if running else res}
+        st.update(self._warn())
         if not running and self.at_addr is not None and res.startswith("verify"):
             st["at_addr"] = self.at_addr
         return st
+
+    def _warn(self) -> Dict[str, Any]:
+        return {"warning": self.warning, "warning_code": self.warning_code} if self.warning else {}
 
     def starts(self) -> List[Dict[str, Any]]:
         return [c for c in self.cmds if c.get("cmd") == "prog_flash" and c["op"] == "start"]
@@ -918,3 +925,63 @@ def test_sbw_locked_chip_answers_jtag_id_only(tmp_path):
 def test_sbw_write_timeout_allows_a_slow_link():
     # 15 KB at about 70 s per 16 KB must not time out at the generic 200 B/s allowance
     assert 60.0 + 15360 * prog._SECONDS_PER_BYTE["sbw"] > 300
+
+
+# -- the pod's pull-up warning (warning / warning_code) ------------------------------------------
+
+PULLUP = ("LA14 has no pull-up resistor on this board: the data line floats when released. Use a "
+          "channel with a pull-up (la_pins shows them) or add a 10k pull-up on the target.")
+
+
+def _hex(tmp_path):
+    f = tmp_path / "a.hex"
+    f.write_text(ihex((0, bytes(range(64)))))
+    return str(f)
+
+
+def test_flash_carries_the_pod_warning_and_warns_once(tmp_path):
+    pod = FakePod(warning=PULLUP, warning_code="BP0099")
+    bp = make_pod(pod)
+    with pytest.warns(BenchPodWarning) as rec:
+        r = bp.flash(target="avr-updi", file=_hex(tmp_path), data=14)
+    assert r.ok and r.warning == PULLUP and r.warning_code == "BP0099"
+    # info (the ID read) and the write both warned, one Python warning for the job
+    assert [str(w.message) for w in rec] == [f"{PULLUP} (BP0099)"]
+
+
+def test_dry_run_result_has_the_warning():
+    pod = FakePod(warning=PULLUP, warning_code="BP0099")
+    with pytest.warns(BenchPodWarning):
+        r = make_pod(pod).flash(target="avr-updi", dry_run=True, data=14)
+    assert r.ok and r.warning == PULLUP and r.warning_code == "BP0099"
+
+
+def test_no_warning_fields_from_older_firmware(tmp_path, recwarn):
+    r = make_pod(FakePod()).flash(target="avr-updi", file=_hex(tmp_path), data=14)
+    assert r.ok and r.warning == "" and r.warning_code == ""
+    assert not [w for w in recwarn if issubclass(w.category, BenchPodWarning)]
+
+
+def test_failed_flash_keeps_the_warning_on_the_error_and_the_result(tmp_path):
+    res = "no answer from the chip. " + PULLUP
+    pod = FakePod(result=res, warning=PULLUP, warning_code="BP0099")
+    with pytest.warns(BenchPodWarning):
+        with pytest.raises(prog.ProgNoAnswerError) as ei:
+            make_pod(pod).flash(target="avr-updi", file=_hex(tmp_path), data=14)
+    assert ei.value.warning == PULLUP and ei.value.warning_code == "BP0099"
+    assert ei.value.result == res
+    with pytest.warns(BenchPodWarning):
+        r = make_pod(pod).flash(target="avr-updi", file=_hex(tmp_path), data=14, check=False)
+    assert not r.ok and r.target_unreachable and r.warning_code == "BP0099"
+
+
+def test_warning_without_a_code_and_a_new_text_warns_again(tmp_path):
+    w = prog.ProgWarnings()
+    with pytest.warns(BenchPodWarning) as rec:
+        w.see({"warning": "one"})
+        w.see({"warning": "one"})
+        w.see({"warning": "two", "warning_code": "BP0001"})
+        w.see({"running": False})  # a status without the field keeps the last warning
+    assert [str(r.message) for r in rec] == ["one", "two (BP0001)"]
+    assert (w.text, w.code) == ("two", "BP0001")
+    prog.ProgWarnings().see(None)

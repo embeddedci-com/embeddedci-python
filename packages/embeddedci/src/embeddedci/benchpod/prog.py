@@ -22,12 +22,13 @@ import json
 import os
 import struct
 import time
+import warnings
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from .errors import FlashError, TargetUnreachableError
+from .errors import BenchPodWarning, FlashError, TargetUnreachableError
 
 #: ``flash(target=...)`` names and the ``prog_flash`` protocol each one runs. The protocol names
 #: themselves are accepted too (``updi``, ``pic``, ``c2``, ``tpi``, ``pdi``, ``sbw``).
@@ -75,11 +76,15 @@ class ProgFlashError(FlashError):
     """A pin-programmer flash did not succeed. :attr:`result` is the pod's outcome (or what the
     SDK found), :attr:`phase` where it stopped (``enter``, ``erase``, ``write``, ``leave``),
     :attr:`mem`/:attr:`addr` the region and :attr:`at_addr` the first address that read back
-    wrong. The message says what to check."""
+    wrong. :attr:`warning` and :attr:`warning_code` are the pod's warning for the job ("" when it
+    sent none). The message says what to check."""
 
     def __init__(self, message: str, *, result: str = "", phase: str = "", mem: str = "",
-                 addr: Optional[int] = None, at_addr: Optional[int] = None) -> None:
+                 addr: Optional[int] = None, at_addr: Optional[int] = None,
+                 warning: str = "", warning_code: str = "") -> None:
         super().__init__(message)
+        self.warning = warning
+        self.warning_code = warning_code
         self.result = result
         self.phase = phase
         self.mem = mem
@@ -601,6 +606,34 @@ def result_error(res: str, *, st: Mapping[str, Any], region: Optional[Region], p
     return cls(msg, **kw)  # type: ignore[arg-type]
 
 
+# -- the pod's warning --------------------------------------------------------------------------
+
+class ProgWarnings:
+    """The warning the pod attaches to a ``prog_flash`` job (``warning`` and ``warning_code`` in the
+    reply to ``start``/``info`` and in every ``status``), for example a data line on an LA channel
+    without a pull-up. :meth:`see` every reply; the latest warning stays in :attr:`text` and
+    :attr:`code`, and each distinct one is raised once as a :class:`BenchPodWarning`. Older firmware
+    sends none, which leaves both empty."""
+
+    def __init__(self) -> None:
+        self.text = ""
+        self.code = ""
+        self._raised: set = set()
+
+    def see(self, reply: Any) -> Any:
+        """Note the warning of ``reply`` (any value; only a dict with ``warning`` counts) and return it."""
+        if isinstance(reply, Mapping):
+            text = str(reply.get("warning") or "")
+            if text:
+                self.text, self.code = text, str(reply.get("warning_code") or "")
+                key = (self.code, text)
+                if key not in self._raised:
+                    self._raised.add(key)
+                    warnings.warn(f"{text} ({self.code})" if self.code else text,
+                                  BenchPodWarning, stacklevel=4)
+        return reply
+
+
 # -- the run ---------------------------------------------------------------------------------
 
 @dataclass
@@ -624,6 +657,9 @@ class ProgFlashResult:
     notes: List[str] = field(default_factory=list)
     seconds: float = 0.0
     error: str = ""
+    #: The pod's warning for the job and its code ("" when none), see :class:`ProgWarnings`.
+    warning: str = ""
+    warning_code: str = ""
 
 
 def start_request(proto: str, pins: Mapping[str, Any], *, region: Region, dev: ProgDevice,
@@ -643,19 +679,21 @@ def start_request(proto: str, pins: Mapping[str, Any], *, region: Region, dev: P
 def read_info(command: Callable[[Dict[str, Any]], Any], proto: str, pins: Mapping[str, Any], *,
               poll_interval: float = POLL_INTERVAL, sleep: Callable[[float], None] = time.sleep,
               clock: Callable[[], float] = time.monotonic, pin_text: str = "",
-              volts: str = "", fields: Optional[Mapping[str, Any]] = None) -> str:
+              volts: str = "", fields: Optional[Mapping[str, Any]] = None,
+              warned: Optional[ProgWarnings] = None) -> str:
     """Enter programming mode and read the chip's ID (nothing is written): the pod's ``info``.
     Returns the ID as hex. ``fields`` are the chip's request fields (:meth:`ProgDevice.fields`, or
     a PIC entry style): a PIC with the 8-bit command set (PIC16F18xxx, PIC18 Q) does not answer the
     6-bit entry the pod uses without them. Raises :class:`ProgNoAnswerError` and the other :class:`ProgFlashError`
-    subclasses on a failure."""
+    subclasses on a failure. ``warned`` collects the pod's warning (see :class:`ProgWarnings`)."""
+    warned = warned if warned is not None else ProgWarnings()
     req: Dict[str, Any] = {"cmd": "prog_flash", "op": "info", "proto": proto, **pins}
     req.update(fields or {})
-    command(req)
+    warned.see(command(req))
     deadline = clock() + INFO_TIMEOUT
     while True:
         sleep(poll_interval)
-        st = command({"cmd": "prog_flash", "op": "status"}) or {}
+        st = warned.see(command({"cmd": "prog_flash", "op": "status"})) or {}
         if not st.get("running"):
             break
         if clock() > deadline:
@@ -741,12 +779,15 @@ def run(
     volts: str = "",
     chip_id: str = "",
     named: bool = True,
+    warned: Optional[ProgWarnings] = None,
 ) -> ProgFlashResult:
     """Write ``regions`` one after the other: stage, ``prog_flash`` start, poll ``status`` until
     done. ``command`` sends one JSON command and returns its ``data``; ``stage`` is the transport's
     ``stage_psram``. ``erase`` ("chip", "page" or "none") is meant for the first region only when
     it is a chip erase (the later regions then erase nothing). Raises :class:`ProgFlashError`
-    (or a subclass) at the first failed region."""
+    (or a subclass) at the first failed region. ``warned`` collects the pod's warning (see
+    :class:`ProgWarnings`); the result carries it as ``warning`` and ``warning_code``."""
+    warned = warned if warned is not None else ProgWarnings()
     if stage is None:
         raise FlashError("flashing a chip over its programming pins needs a network, USB or cloud "
                          "connection (the image is uploaded into the pod's memory first), not the "
@@ -763,15 +804,15 @@ def run(
         if erase == "chip":
             mode = "none" if chip_erased else "chip"
         last = i == len(regions) - 1
-        command(start_request(proto, pins, region=reg, dev=dev, erase=mode,
-                              run_after=run_after and last, named=named))
+        warned.see(command(start_request(proto, pins, region=reg, dev=dev, erase=mode,
+                                         run_after=run_after and last, named=named)))
         chip_erased = chip_erased or mode == "chip"
         # Erase plus the pages at the slowest of the five (EEPROM bytes at 10 ms each), plus a margin.
         deadline = t0 + 60.0 + len(reg.data) * _SECONDS_PER_BYTE.get(proto, _DEFAULT_SECONDS_PER_BYTE)
         st: Mapping[str, Any] = {}
         while True:
             sleep(poll_interval)
-            st = command({"cmd": "prog_flash", "op": "status"}) or {}
+            st = warned.see(command({"cmd": "prog_flash", "op": "status"})) or {}
             if progress:
                 progress(int(st.get("done", 0) or 0), int(st.get("total", 0) or 0))
             if not st.get("running"):
@@ -795,4 +836,5 @@ def run(
             progress(int(st.get("total", 0) or 0), int(st.get("total", 0) or 0))
     out.ok = True
     out.seconds = clock() - t_all
+    out.warning, out.warning_code = warned.text, warned.code
     return out
