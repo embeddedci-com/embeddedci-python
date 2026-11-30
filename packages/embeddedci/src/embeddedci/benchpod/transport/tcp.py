@@ -387,11 +387,12 @@ class TcpTransport(Transport):
             buf.extend(chunk)
 
     @classmethod
-    def _recv_load_bin_done(cls, sock: socket.socket, buf: bytearray) -> bytes:
+    def _recv_load_bin_done(cls, sock: socket.socket, buf: bytearray,
+                            recv: Optional[Callable[[], bytes]] = None) -> bytes:
         """Read the ``load_bin`` completion line, skipping the ``{"ack":N}`` progress lines the
         pod interleaves on a cloud tunnel (firmware sends them only there, for flow control)."""
         while True:
-            line = cls._recv_line(sock, buf)
+            line = cls._recv_line(sock, buf, recv)
             try:
                 obj = json.loads(line)
             except ValueError:
@@ -473,6 +474,29 @@ class TcpTransport(Transport):
         self._raise_for_status(reply, cmd=req.get("cmd"))
         return reply.data
 
+    def _kept_sock(self, timeout: float):
+        """The kept command connection, dialed when there is none or the old one is no longer
+        usable. Returns ``(sock, generation, reused)``. Call with the send lock held."""
+        if self._cmd_sock is not None and self._cmd_inflight == 0:
+            # Bytes nobody asked for (a reply with more lines than one) would be read as the
+            # next command's reply: start again on a new connection instead.
+            if self._cmd_buf:
+                _log.warning("unread reply bytes after %r on the kept connection: dialing again",
+                             self._cmd_last)
+                self._break_cmd_sock(self._cmd_gen)
+            else:
+                with self._cmd_io_lock:
+                    gone = _peer_closed(self._cmd_sock)
+                if gone:
+                    self._break_cmd_sock(self._cmd_gen)
+        reused = self._cmd_sock is not None
+        if not reused:
+            self._cmd_sock = self._dial(timeout)
+            self.command_dials += 1
+            self._cmd_gen += 1
+            self._cmd_next_ticket = self._cmd_next_read = 0
+        return self._cmd_sock, self._cmd_gen, reused
+
     def _command_kept(self, req: dict, timeout: float) -> Any:
         """``req`` on the kept connection; returns the parsed reply.
 
@@ -483,25 +507,7 @@ class TcpTransport(Transport):
         line = self._encode(req)
         for attempt in (0, 1):
             with self._cmd_send_lock:
-                if self._cmd_sock is not None and self._cmd_inflight == 0:
-                    # Bytes nobody asked for (a reply with more lines than one) would be read as the
-                    # next command's reply: start again on a new connection instead.
-                    if self._cmd_buf:
-                        _log.warning("unread reply bytes after %r on the kept connection: dialing again",
-                                     self._cmd_last)
-                        self._break_cmd_sock(self._cmd_gen)
-                    else:
-                        with self._cmd_io_lock:
-                            gone = _peer_closed(self._cmd_sock)
-                        if gone:
-                            self._break_cmd_sock(self._cmd_gen)
-                reused = self._cmd_sock is not None
-                if not reused:
-                    self._cmd_sock = self._dial(timeout)
-                    self.command_dials += 1
-                    self._cmd_gen += 1
-                    self._cmd_next_ticket = self._cmd_next_read = 0
-                sock, gen = self._cmd_sock, self._cmd_gen
+                sock, gen, reused = self._kept_sock(timeout)
                 alone = self._cmd_inflight == 0
                 try:
                     with _io_errors(f"{req.get('cmd')}", timeout):
@@ -701,7 +707,58 @@ class TcpTransport(Transport):
 
     def stage_psram(self, data: bytes) -> int:
         """Upload raw bytes into the pod's PSRAM staging area (``load_bin`` with ``"psram":true``)
-        without arming anything: ``spi_stream`` sends them on. Returns the bytes the pod stored."""
+        without arming anything: ``spi_stream``, ``prog_flash``, ``esp_flash`` and ``usb_flash``
+        use them next. Returns the bytes the pod stored.
+
+        The upload runs on the kept command connection: the pod lends the PSRAM bus after an upload
+        to the connection that made it (``load_bin``'s hold), so the command that uses the image
+        must come on the same connection. On a connection of its own the hold lasted until the pod
+        noticed that connection close, and the next command, sent at once on the kept connection,
+        was refused as busy (BP0047). Other threads' commands wait meanwhile."""
+        timeout = max(self.timeout, _UPLOAD_TIMEOUT)
+        begin = self._encode({"cmd": "load_bin", "total": len(data), "psram": True})
+        with self._cmd_send_lock:
+            # The upload switches the connection to raw bytes: every pipelined reply first.
+            with self._cmd_turn:
+                while self._cmd_inflight > 0:
+                    self._cmd_turn.wait()
+            for attempt in (0, 1):
+                sock, gen, reused = self._kept_sock(timeout)
+                recv = lambda: self._kept_recv(sock, timeout)  # noqa: E731
+                buf = self._cmd_buf
+                self._cmd_last = "load_bin"
+                try:
+                    with _io_errors("load_bin", timeout):
+                        with self._cmd_io_lock:
+                            sock.settimeout(timeout)
+                            sock.sendall(begin)
+                        line = self._recv_line_counted(sock, buf, recv)
+                except ConnectionClosedError as exc:
+                    self._break_cmd_sock(gen)
+                    if attempt == 0 and reused and getattr(exc, "_bp_reply_bytes", 0) == 0:
+                        continue
+                    raise
+                except BaseException:
+                    self._break_cmd_sock(gen)
+                    raise
+                break
+            self._raise_for_status(parse_reply(line), cmd="load_bin")
+            try:
+                with _io_errors("load_bin", timeout):
+                    with self._cmd_io_lock:
+                        sock.sendall(bytes(data))
+                    line = self._recv_load_bin_done(sock, buf, recv)
+            except BaseException:
+                self._break_cmd_sock(gen)        # mid-upload: the connection is out of step
+                raise
+            reply = parse_reply(line)
+            self._raise_for_status(reply, cmd="load_bin")
+            total = reply.data.get("total") if isinstance(reply.data, dict) else None
+            return int(total) if total is not None else len(data)
+
+    def _stage_psram_own_connection(self, data: bytes) -> int:
+        """:meth:`stage_psram` on a connection of its own (the cloud tunnel, which keeps no
+        command connection)."""
         timeout = max(self.timeout, _UPLOAD_TIMEOUT)
         sock = self._dial(timeout)
         buf = bytearray()
