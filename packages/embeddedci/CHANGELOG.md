@@ -1,6 +1,8 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.0.11
+
+Update the SDK and the MCP server together. No firmware change.
 
 - `capture_adc` without a sample rate reports the ADC's maximum rate (400 kS/s) and the real duration
   instead of 0.0 for both.
