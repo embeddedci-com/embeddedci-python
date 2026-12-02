@@ -1,5 +1,13 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- `capture_adc` without a sample rate reports the ADC's maximum rate (400 kS/s) and the real duration
+  instead of 0.0 for both.
+- A plaintext connection to `host:8080` that is reset before the first reply now says the pod likely
+  serves its LAN API over TLS only: drop the `:8080` or use `:8443`.
+- No "no lease support" warning when the pod's status could not be read: the lease state is unknown.
+
 ## 4.0.10
 
 Update the SDK, the MCP server and the CLI together with firmware 4.0.10.

@@ -1,5 +1,12 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- Tools reject argument names they do not have, with an error that names the unknown argument and
+  lists the valid ones (before, a guessed name was ignored and the tool ran with its defaults).
+- `initialize` reports the embeddedci-mcp version, not the mcp library's.
+- `status` includes `target_power`: each rail on or off, with its fault flag.
+
 ## 4.0.10
 
 Update the SDK, the MCP server and the CLI together with firmware 4.0.10. Needs embeddedci 4.0.10.
