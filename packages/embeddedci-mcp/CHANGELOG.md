@@ -1,6 +1,8 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.0.11
+
+Update the SDK and the MCP server together. Needs embeddedci 4.0.10 or later.
 
 - Tools reject argument names they do not have, with an error that names the unknown argument and
   lists the valid ones (before, a guessed name was ignored and the tool ran with its defaults).
