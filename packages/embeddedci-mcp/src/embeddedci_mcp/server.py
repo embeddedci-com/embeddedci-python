@@ -78,6 +78,7 @@ from embeddedci.benchpod.errors import BenchPodError
 from embeddedci.benchpod.server_api import ServerApi
 
 from . import cli_login
+from ._version import __version__
 from . import models as m
 from .guide import INSTRUCTIONS, WIRING
 from .session import SESSION, SessionStateError
@@ -104,6 +105,8 @@ class _StrictFastMCP(FastMCP):
 
 
 mcp = _StrictFastMCP("embeddedci-benchpod", instructions=INSTRUCTIONS)
+# serverInfo.version in `initialize` defaults to the mcp library's version: report this package's.
+mcp._mcp_server.version = __version__
 
 T = TypeVar("T")
 

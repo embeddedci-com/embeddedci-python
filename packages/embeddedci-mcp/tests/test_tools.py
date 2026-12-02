@@ -1539,3 +1539,13 @@ def test_unknown_argument_on_a_tool_without_arguments():
 
 def test_known_arguments_still_pass(fake_open, fake_transport):
     assert call("connect", connection="192.168.1.50", la_voltage=3.3)["connected"] is True
+
+
+def test_server_reports_the_package_version_not_the_mcp_librarys():
+    from importlib.metadata import version
+    import embeddedci_mcp
+    from embeddedci_mcp.server import mcp as server
+
+    opts = server._mcp_server.create_initialization_options()
+    assert opts.server_version == embeddedci_mcp.__version__ == version("embeddedci-mcp")
+    assert opts.server_version != version("mcp")
