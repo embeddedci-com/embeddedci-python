@@ -176,8 +176,10 @@ the command, as every `FirmwareError` is).
 
 **5 V I/O (BenchPod v4).** On a pod with BenchPod v4 (`bp.supports("la_5v")`,
 `bp.capabilities.vref_out`), `bp.set_la_voltage(5.0)` (or `la_mv: 5000` in the profile) keeps the
-bank at 3.3 V and switches the I/O reference (VREF OUT, J1 pin 21), the supply the pull-ups pull to, to 5 V; outputs reach 5 V through their
-pull-up (`bp.set_pull(la, "up")`). What that means for the wiring is on the
+bank at 3.3 V and switches the I/O reference (VREF OUT, J1 pin 21), the supply the pull-ups pull to, to 5 V. Outputs reach 5 V through
+a pull-up, and the pod turns it on by itself for every line it drives (UART TX, SPI, GPIO outputs; firmware feature
+`la_pull_auto`): 10k, or 2.2k for the SPI clock and data above 1 MHz. A pull you set with `bp.set_pull(la, ...)`, `"off"` included,
+always wins. I2C and other open-drain lines still need their pull-up (`bp.enable_pullup`). What that means for the wiring is on the
 [5 V page](https://embeddedci.com/docs/benchpod-targets/5v-rs485#5v-io). `FirmwareError` `BP0028`: 5 V did not come up. Other pods raise
 `ValueError` before anything is sent. On v4, `LaVoltage.vref_out` reports VREF OUT (`None` elsewhere; `pin21` is the deprecated name):
 

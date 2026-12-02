@@ -1284,8 +1284,12 @@ class BenchPod:
         """Select the LA I/O-bank voltage: ``1.8`` or ``3.3`` volts (1.8 V needs a rev3 pod), or
         ``5.0`` on a pod with the digital board v4 (feature ``la_5v``).
 
-        At 5.0 the bank stays at 3.3 V, VREF OUT (J1 pin 21, the supply the pull-ups pull to) goes to 5 V, and outputs
-        reach 5 V through their pull-ups: https://embeddedci.com/docs/benchpod-targets/5v-rs485#5v-io
+        At 5.0 the bank stays at 3.3 V and VREF OUT (J1 pin 21, the supply the pull-ups pull to) goes to 5 V.
+        Outputs reach 5 V through pull-ups, and the pod turns them on by itself for the lines it drives
+        (UART TX, SPI, GPIO outputs: 10k, 2.2k for SPI above 1 MHz; firmware feature ``la_pull_auto``).
+        A pull you set with :meth:`set_pull`, ``"off"`` included, always wins. I2C and other open-drain
+        lines still need their pull-up on (``enable_pullup``):
+        https://embeddedci.com/docs/benchpod-targets/5v-rs485#5v-io
         Raises :class:`~embeddedci.benchpod.errors.FirmwareError` ``BP0028`` when 5 V did not come
         up. :attr:`LaVoltage.vref_out` reports it.
 
@@ -1451,7 +1455,9 @@ class BenchPod:
     def _apply_profile_pulls(self, w: Wiring) -> None:
         """Switch the pull resistors the profile lists on and the others off (``pulls`` None: leave
         them). Firmware before ``la_pull_1v8`` has them at 3.3 V only (at 1.8 V they are left
-        off), and the console (serial) transport can't set them."""
+        off), and the console (serial) transport can't set them. A pod with ``la_pull_auto`` (digital
+        v4 in 5 V mode: it pulls up the lines it drives by itself) gets the channels the profile does
+        not list back as ``"auto"`` instead of ``"off"``; a pull the profile lists stays an explicit setting."""
         if w.pulls is None or type(self._transport).__name__ == "SerialTransport":
             return
         volts = w.la_voltage if w.la_voltage is not None else self.get_la_voltage().voltage
@@ -1461,8 +1467,13 @@ class BenchPod:
                              "pulls stay off (update the firmware)", volts)
             return
         wanted = w.pull_directions()
+        auto = self._has_feature("la_pull_auto")
         for la in PULL_TABLE:
-            self.set_pull(la, wanted.get(la, "off"))
+            if la not in wanted and auto:
+                with _classified_errors():
+                    self.command({"cmd": "la_pull", "la": la, "pull": "auto"})
+            else:
+                self.set_pull(la, wanted.get(la, "off"))
         _log.info("power_on: pull resistors from the wiring profile: %s",
                   ", ".join(f"LA{la} {d}" for la, d in sorted(wanted.items())) or "none")
 
@@ -2818,6 +2829,13 @@ class BenchPod:
     # boards LA1-LA6 pull up, LA7/LA8 down and LA9-LA14 have none (constants.PULL_TABLE). The
     # pull-ups go to the LA bank rail, so they work at 1.8 V too on firmware with the la_pull_1v8
     # feature; older firmware refuses to engage one while the LA bank is at 1.8 V.
+
+    def _has_feature(self, feature: str) -> bool:
+        """``supports(feature)``, ``False`` when the pod can't say."""
+        try:
+            return self.supports(feature)
+        except BenchPodError:
+            return False
 
     def _pulls_at(self, volts: Optional[float]) -> bool:
         """Whether the pod engages pull resistors at LA voltage ``volts``: at 3.3 V always, at

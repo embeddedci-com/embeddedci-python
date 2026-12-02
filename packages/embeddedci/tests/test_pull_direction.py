@@ -159,3 +159,33 @@ def test_power_on_applies_the_map():
     bp._apply_profile_pulls(w)
     sent = {r["la"]: r["pull"] for r in pod.sent}
     assert sent == {1: "off", 2: "up", 3: "off", 4: "off", 5: "off", 6: "off", 7: "off", 8: "down"}
+
+
+class AutoPod(Pod):
+    """A digital v4 pod with the automatic pull-up (feature ``la_pull_auto``, features rev 28)."""
+
+    def __init__(self) -> None:
+        super().__init__(28)
+
+    def status(self) -> Dict[str, Any]:
+        st = super().status()
+        st["hw"] = ["nrst_pin", "vref_out"]
+        st["version"] = "4.0.12"
+        return st
+
+    def command(self, req: dict) -> Any:
+        if req.get("pull") == "auto":
+            self.sent.append(req)
+            return {"la": req["la"], "state": "off", "dirs": ["up", "down"], "pullups_available": True}
+        return super().command(req)
+
+
+def test_power_on_gives_unlisted_channels_back_to_the_pod():
+    pod = AutoPod()
+    bp = BenchPod(transport=pod, lease=False, wiring={"version": 2})
+    assert bp.supports("la_pull_auto")
+    w = Wiring.from_dict({"version": 2, "la_mv": 3300, "pulls": {"2": "up", "8": "down"}})
+    bp._apply_profile_pulls(w)
+    sent = {r["la"]: r["pull"] for r in pod.sent}
+    # the profile's pulls stay explicit; the rest goes back to the pod's own rule
+    assert sent == {1: "auto", 2: "up", 3: "auto", 4: "auto", 5: "auto", 6: "auto", 7: "auto", 8: "down"}

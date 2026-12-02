@@ -602,8 +602,10 @@ async def set_la_voltage(la_voltage: Annotated[Optional[Literal[1.8, 3.3, 5.0]],
     takes it from the profile on the first LA operation. Call it when the profile sets none (ask
     the user), or to override the profile for this session.
 
-    At 5.0 outputs reach 5 V only through their pull-ups: switch on the pull-up (set_pull up) on
-    outputs into 5 V CMOS-level inputs. Point the user to https://embeddedci.com/docs/benchpod-targets/5v-rs485#5v-io for the details. On BenchPod
+    At 5.0 outputs reach 5 V only through pull-ups, and the pod switches them on by itself for the
+    lines it drives (UART TX, SPI, GPIO outputs: 10k, 2.2k for SPI above 1 MHz); you do not need
+    set_pull for those, and a set_pull you make (off included) always wins. I2C, one-wire and
+    open-drain lines still need their pull-up on (set_pull up). Point the user to https://embeddedci.com/docs/benchpod-targets/5v-rs485#5v-io for the details. On BenchPod
     v4 the result has vref_out (the I/O reference, VREF OUT); when its state is high, tell the user a DUT signal is above the I/O
     voltage (select 5.0 or remove the signal).
 
@@ -2041,7 +2043,8 @@ async def set_pull(
         "pull up, LA7/LA8 down, LA9-LA14 have none, and the pod refuses the rest (BP0024, BP0023)."))],
 ) -> m.PullStatusResult:
     """Pull LA channels up or down, or switch their pull resistor off. For an I2C bus pull SDA and
-    SCL up. The pull-ups pull to the LA voltage (1.8 V or 3.3 V)."""
+    SCL up. The pull-ups pull to the LA voltage (1.8 V, 3.3 V or 5 V). A pull you set stays as you
+    set it, off included: in 5 V mode the pod otherwise pulls up the lines it drives by itself."""
     def op() -> m.PullStatusResult:
         pod = SESSION.require()
         return m.PullStatusResult(channels=[_pull(pod.set_pull(ch, pull)) for ch in la])
