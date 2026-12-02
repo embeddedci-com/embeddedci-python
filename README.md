@@ -29,7 +29,7 @@ package's changelog lists the breaking changes of every major release.
   `tests/api_surface.json` snapshots the public surface.
 - `embeddedci-mcp`: tool names, input schemas and annotations are snapshotted in
   `tests/tools_surface.json`; a change to them is reviewed deliberately.
-- Consumers depend on `embeddedci>=4.0.10,<5` (check each package's `pyproject.toml` for the
+- Consumers depend on `embeddedci>=4.0.12,<5` (check each package's `pyproject.toml` for the
   current floor).
 
 The surface snapshot tests fail on any change. When a change is intended and compatible (an
