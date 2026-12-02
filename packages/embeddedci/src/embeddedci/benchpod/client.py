@@ -524,11 +524,14 @@ class BenchPod:
                 _log.warning("%s is set but this connection (%s) takes no lease",
                              _pod_lease.LEASE_ENV, type(self._transport).__name__)
             return
+        supported: Optional[bool]
         try:
-            supported = self.supports("lease")
+            caps = self.capabilities
+            # A status that could not be read leaves the capabilities empty: unknown, not "no lease".
+            supported = caps.has("lease") if (caps.api or caps.firmware_version) else None
         except BenchPodError as exc:
             _log.debug("connect: could not read the capabilities for the lease: %s", exc)
-            supported = False
+            supported = None
         self._pod_lease = _pod_lease.open_pod_lease(
             self._transport, supported=supported, purpose=purpose, ttl_s=ttl, wait=wait)
 

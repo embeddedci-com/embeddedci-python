@@ -245,6 +245,10 @@ def _register_fork_hook() -> None:
         os.register_at_fork(after_in_child=_after_fork_in_child)
 
 
+_HTTPS_ONLY_HINT = ("; the pod likely serves its LAN API over TLS only (HTTPS-only): drop the :8080 "
+                    "(the SDK then uses TLS on 8443) or use :8443, or connect over USB")
+
+
 class _TlsRefused(ConnectionClosedError):
     """The pod refused the TLS handshake on every attempt (all its TLS slots are in use)."""
 
@@ -337,6 +341,9 @@ class TcpTransport(Transport):
         self._staged_pending = False
         #: Connections dialed for commands, kept or not (for tests and diagnostics).
         self.command_dials = 0
+        #: Whether any reply has arrived yet (a reset before the first one on plaintext 8080 is
+        #: what a pod serving its LAN API over TLS only does).
+        self._got_reply = False
         #: Connections dialed for a command that arrived while a capture held the kept connection.
         self.overlap_dials = 0
         _TRANSPORTS.add(self)
@@ -553,6 +560,21 @@ class TcpTransport(Transport):
 
     # -- Transport API ------------------------------------------------------
 
+    def _closed_on_first_plaintext_request(self, exc: ConnectionClosedError) -> ConnectionClosedError:
+        """``exc``, or a copy that says the pod likely serves its LAN API over TLS only, when the
+        connection was reset or closed before any reply on plaintext 8080 to a non-USB address."""
+        if self._got_reply or self.last_tls or isinstance(exc, _TlsRefused):
+            return exc
+        try:
+            host, port = self._split_addr()
+        except TransportError:
+            return exc
+        if port != _tls.PLAIN_PORT or _tls.is_usb_link(host):
+            return exc
+        new = ConnectionClosedError(f"{exc}{_HTTPS_ONLY_HINT}")
+        new._bp_reply_bytes = getattr(exc, "_bp_reply_bytes", 0)  # type: ignore[attr-defined]
+        return new
+
     def command_sequence(self, reqs: List[dict]) -> List[Any]:
         """Send several JSON commands on ONE connection and return their ``data`` in order
         (raises on the first error). For what the pod ties to a connection, such as an upload
@@ -576,7 +598,14 @@ class TcpTransport(Transport):
         """Send one JSON command and return its ``data`` (raises on error). Commands from every
         thread share the kept connection in order (see the module docstring)."""
         timeout = request_timeout(req, self.timeout)
-        reply = self._command_kept(req, timeout)
+        try:
+            reply = self._command_kept(req, timeout)
+        except ConnectionClosedError as exc:
+            hinted = self._closed_on_first_plaintext_request(exc)
+            if hinted is exc:
+                raise
+            raise hinted from exc
+        self._got_reply = True
         self._raise_for_status(reply, cmd=req.get("cmd"))
         return reply.data
 
