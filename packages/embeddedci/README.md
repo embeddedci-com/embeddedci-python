@@ -188,8 +188,19 @@ if st.vref_out and st.vref_out.state == "high":
     print(f"VREF OUT at {st.vref_out.measured} V, set to {st.vref_out.setting} V")
 ```
 
-`VrefOut` (`Pin21` is the old name) has `source` (`"bank"` or `"5v"`), `setting` and `measured` (volts), `state` (`"ok"`,
-`"high"`, `"low"`, `"short"` or `"unknown"`), `up` (high enough for the pulls) and `ok`.
+`VrefOut` (`Pin21` is the old name) has `source` (`"bank"`, `"5v"` or `"dut"`), `setting` and `measured` (volts), `state` (`"ok"`,
+`"high"`, `"low"`, `"short"`, `"dut_missing"` or `"unknown"`), `up` (high enough for the pulls), `ok` and `from_dut`.
+
+**Pin 21 from the DUT (BenchPod v4).** When the DUT has its own I/O rail and it is wired to J1 pin 21,
+the pod can use it as the reference instead of supplying pin 21 itself. You state it with
+`vref: "dut"` in the wiring profile (absent: the pod supplies pin 21 as before) or
+`bp.set_la_voltage(3.3, vref="dut")` (`vref="pod"` takes it back; `set_la_voltage(vref="dut")` alone works once
+an I/O voltage is set). The pod switches both of its sources off and accepts 1.65 to 5.5 V on pin 21: otherwise it
+supplies pin 21 itself again and `FirmwareError` `BP0096` is raised. `power_on()` applies the key after the supply is on
+(the DUT's rail usually comes from it) and retries for a few seconds while the DUT boots. If the DUT's rail goes away
+later, `get_la_voltage().vref_out.state` is `"dut_missing"` and the pull resistors are off until it is back.
+`vref="dut"` does not go with `la_mv` 5000 (5 V I/O is the pod's own source) and needs the `vref_dut` feature
+(`bp.supports("vref_dut")`); no board is built yet, so it is host-tested only so far.
 
 Other constructor arguments: `timeout` (seconds, default 30), `api_key`, `api_base`,
 `cloud_token`, `cloud_audience`, `cloud_user_token`, `lease`, `lease_wait`, `lease_ttl` (see [Cloud](#cloud-embeddedcidevice-name)),
@@ -861,7 +872,8 @@ print(wiring.describe())                        # a pin table: bias resistor and
 
 | Key | When not set | Meaning |
 |---|---|---|
-| `la_mv` | not set | LA I/O-bank voltage in mV (1800 or 3300); `wiring.la_voltage` in volts |
+| `la_mv` | not set | LA I/O-bank voltage in mV (1800 or 3300; 5000 on v4); `wiring.la_voltage` in volts |
+| `vref` | not set | `"dut"`: the DUT's I/O rail is wired to J1 pin 21 and supplies it (BenchPod v4, feature `vref_dut`; see above); not set: the pod supplies it |
 | `supply` | not set (pass `supply=`) | the target-power supply: `"5v"`, `"external"` or, on BenchPod v4, `"3v3"` / `"1v8"`; every power call that names no supply uses it. Stored with the old key `efuse` (1 / 2) next to it for `"5v"` and `"external"`; a profile with only `efuse` is read as before |
 | `uart_rx`, `uart_tx`, `uart_baud` | not wired, not wired, `115200` | `rx` samples the DUT's TX; `tx` drives the DUT's RX |
 | `uart_parity`, `uart_stop_bits` | `"none"`, `1` | The UART frame after the 8 data bits (`"even"`, `"odd"`; 2 stop bits). `open_uart`, `capture_uart` and `power_cycle_and_capture` use it when `parity` / `stop_bits` are omitted; anything but 8N1 needs firmware 3.10.8+ |
@@ -3154,7 +3166,7 @@ lease_wait=600.0, lease_ttl=120, wiring=None, lease_purpose=None)`. A context ma
 | Area | Methods and properties |
 |---|---|
 | Connection and device | `ping()`, `status()`, `diag()` (heap, per-task stacks, network-stack and console counters: the `diag` command), `mac_addresses(status=None)` (the Ethernet and Wi-Fi MACs, see [MAC addresses](#mac-addresses-managed-networks)), `capabilities`, `refresh_capabilities()` (drop the cached capabilities and read them again), `close()`, `leased` (true while this client holds a lease, see [Device leases](#device-leases)), `local_lease()` (the pod's own lease: `LocalLease`), `wiring`, `save_wiring(wiring=None, name=None)` (store a wiring profile on the pod; firmware before 3.10.8: on embeddedci.com), `signal(name)`, `fpga_image(image)`, `has_bus_masters()` (the running gateware image has SWD, JTAG, the SPI and I2C masters: gateware before v65, or the loop and deep-replay images), `usb_cc()`, `usb_network(on=None)` (the USB network setting; `False` turns the adapter off over the USB link), `lan_tls()`, `set_lan_tls_https_only(on)`, `regenerate_lan_tls()`, `set_lan_tls_cert(cert_pem, key_pem)` (the LAN API over TLS, see [TLS on the LAN](#tls-on-the-lan)), `sig_lock(...)` (read or set the signature locks, see [Signature locks](#signature-locks)), `loader_update(confirm=None)` (check, or write, the boot loader, see [Boot loader update](#boot-loader-update)) |
-| LA voltage | `set_la_voltage(volts)`, `get_la_voltage()` |
+| LA voltage | `set_la_voltage(volts=None, *, vref=None)`, `get_la_voltage()` |
 | Power and reset | `power_on(supply=None, *, delay=None)`, `power_off(supply=None, *, delay=None)`, `target_power(supply=None, *, on, delay=None)`, `target_status()`, `power_status()`, `measure_power(duration, *, supply=None, rate_hz=500.0, keep_samples=0, monitor=None)`, `power_profile(*, supply=None, rate_hz=500.0, keep_samples=4096, max_duration=60.0, monitor=None)`, `reset_target(*, pulse=0.1)`, `set_reset(asserted)`, `reset_state()` |
 | USB host and flashing | `usb_host(enable=True, *, port=None, timeout_s=60)`, `usb_host_status()`, `usb_wait_device(vid=None, pid=None, timeout=10)`, `usb_flash(file, *, address=None, name=None, leave=True, mode=None, port=None, timeout=None, device_timeout=10, progress=None, verify=False)`, `usb_flash_status()`, `usb_flash_abort()`, `usb_check(test, *, count=None, off_ms=None, timeout_ms=None, duration_ms=None, settle_ms=None, port=None, device_timeout=10, timeout=None, progress=None)`, `usb_check_status()`, `usb_check_abort()`, `usb_hid_interfaces()`, `usb_hid_capture(enable=True)`, `usb_hid_read(count=1, timeout=2.0, instance=None)` (see [USB host mode and USB flashing](#usb-host-mode-and-usb-flashing)) |
 | Flashing | `flash(...)`, `detect(*, invasive=True, methods=None)` (see [Detecting the chip on the board](#detecting-the-chip-on-the-board)), `spi_flash(image, addr=0, *, erase=True, verify=True, hold_reset=False, sck=, mosi=, miso=, cs=)`, `open_spi(...)`, `open_motor_emulator(...)` |

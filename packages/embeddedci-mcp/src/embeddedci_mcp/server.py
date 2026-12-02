@@ -589,6 +589,11 @@ def _vref_out(state: Any) -> Optional[m.VrefOutResult]:
 async def set_la_voltage(la_voltage: Annotated[Optional[Literal[1.8, 3.3, 5.0]], Field(description=(
         "The DUT's I/O voltage. 5.0 needs a pod with BenchPod v4 (status capabilities "
         "vref_out). Omit it to read the current voltage and VREF OUT without changing anything."))] = None,
+        vref: Annotated[Optional[Literal["pod", "dut"]], Field(description=(
+            "BenchPod v4 (feature vref_dut) only: who supplies J1 pin 21 (VREF OUT). dut: the DUT's own I/O "
+            "rail is wired to pin 21, so the pod switches both of its sources off; it accepts 1.65 to 5.5 V "
+            "and refuses with BP0096 otherwise (power the DUT first). pod: the pod supplies it again (the "
+            "default). Not with la_voltage 5.0. Normally set by vref in the wiring profile."))] = None,
 ) -> m.LaVoltageResult:
     """Select the LA I/O-bank voltage to match the DUT's I/O (1.8 V needs a rev3 pod, 5.0 a BenchPod
     v4).
@@ -601,18 +606,24 @@ async def set_la_voltage(la_voltage: Annotated[Optional[Literal[1.8, 3.3, 5.0]],
     outputs into 5 V CMOS-level inputs. Point the user to https://embeddedci.com/docs/benchpod-targets/5v-rs485#5v-io for the details. On BenchPod
     v4 the result has vref_out (the I/O reference, VREF OUT); when its state is high, tell the user a DUT signal is above the I/O
     voltage (select 5.0 or remove the signal).
+
+    vref dut: only the user knows the DUT's rail is on pin 21, so ask before using it. With the DUT
+    off the pod refuses (BP0096) and keeps supplying pin 21 itself; state dut_missing in vref_out
+    means the DUT's rail went away (the pulls are off until it is back).
     """
-    if la_voltage is None:
+    if la_voltage is None and vref is None:
         state = await _call(lambda: SESSION.require().get_la_voltage())
-    else:
+    elif vref is None:
         state = await _call(lambda: SESSION.require().set_la_voltage(la_voltage))
+    else:
+        state = await _call(lambda: SESSION.require().set_la_voltage(la_voltage, vref=vref))
     return m.LaVoltageResult(voltage=state.voltage, readback=state.readback, vref_out=_vref_out(state))
 
 
 # -- wiring profile -------------------------------------------------------------------
 
 #: Changes that are never saved on their own (autosave): what can hurt a board, or a new board.
-_NEVER_AUTOSAVE = ("la_mv", "supply", "efuse", "swd_target")
+_NEVER_AUTOSAVE = ("la_mv", "vref", "supply", "efuse", "swd_target")
 
 
 def _pod_wiring_state(pod: Any, result: m.WiringResult) -> m.WiringResult:
@@ -678,7 +689,9 @@ async def wiring() -> m.WiringResult:
 @mcp.tool(annotations=_ann("Set the wiring profile", idempotent=True, cloud=True))
 async def set_wiring(
     profile: Annotated[Dict[str, Any], Field(description=(
-        "The profile as a JSON object (schema version 2): la_mv, supply (5v, external, 3v3 or 1v8), uart_rx/uart_tx/uart_baud, "
+        "The profile as a JSON object (schema version 2): la_mv, vref (\"dut\" on BenchPod v4 when the DUT's own I/O rail is wired to "
+        "J1 pin 21 and supplies it: the pod then uses it instead of its own sources, checked 1.65 to 5.5 V; left out: the pod "
+        "supplies pin 21; not with la_mv 5000; ask the user, power_on applies it), supply (5v, external, 3v3 or 1v8), uart_rx/uart_tx/uart_baud, "
         "i2c_sda/i2c_scl/i2c_addr, swd_swclk/swd_swdio/swd_nreset/swd_target, jtag_tck/jtag_tms/jtag_tdi/jtag_tdo/jtag_trst, debug_port (\"swd\" or \"jtag\": what flash uses when "
         "the call passes no pins; null: automatic), spi_*, and signals "
         "[{name, la, direction, active_low, description}], pulls (the pull resistors power_on switches "
@@ -695,7 +708,7 @@ async def set_wiring(
 
     The profile is validated first: two roles or signals on one LA channel, an out-of-range pin or
     an unknown key are rejected with a message naming every problem. Autosave never stores a change
-    of the I/O voltage, the power supply or the SWD target: call save_wiring for those.
+    of the I/O voltage, pin 21's source, the power supply or the SWD target: call save_wiring for those.
     """
     def op() -> m.WiringResult:
         pod = SESSION.require()
@@ -714,7 +727,7 @@ async def set_wiring(
         result.monitors = pod.monitors_status or None
         result = _pod_wiring_state(pod, result)
         if SESSION.wiring_autosave and risky and not save:
-            result.hint = ("not autosaved: the I/O voltage, power supply or SWD target changed. " +
+            result.hint = ("not autosaved: the I/O voltage, pin 21's source, power supply or SWD target changed. " +
                            (result.hint or "Call save_wiring once the user confirms it."))
         return result
 

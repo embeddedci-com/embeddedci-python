@@ -71,6 +71,68 @@ def test_set_wiring_rejects_an_invalid_profile(connected):
     assert SESSION.require().wiring.source == "preset"  # nothing changed
 
 
+# -- pin 21 from the DUT (vref) --------------------------------------------------------
+# New SDK code: the mcp-min-sdk job runs these against the oldest SDK the pin allows, which has no
+# Wiring.vref, so they skip there until the pin is raised in the release.
+needs_vref = pytest.mark.skipif("vref" not in Wiring.__dataclass_fields__,
+                                reason="needs an embeddedci with Wiring.vref")
+
+def _v4(connected):
+    connected.vref_pod = True
+    connected.features_rev = 28
+    SESSION.require().refresh_capabilities()
+
+
+@needs_vref
+def test_set_wiring_takes_vref_dut_and_reports_it(connected):
+    result = call("set_wiring", profile={"la_mv": 3300, "vref": "dut"})
+    assert result["vref"] == "dut" and result["profile"]["vref"] == "dut"
+    assert call("wiring")["vref"] == "dut"
+    result = call("set_wiring", profile={"la_mv": 3300})
+    assert result["vref"] is None and "vref" not in result["profile"]
+
+
+@needs_vref
+def test_set_wiring_rejects_a_bad_vref(connected):
+    with pytest.raises(ToolError, match="vref must be"):
+        call("set_wiring", profile={"la_mv": 3300, "vref": "bank"})
+    with pytest.raises(ToolError, match="does not go with la_mv 5000"):
+        call("set_wiring", profile={"la_mv": 5000, "vref": "dut"})
+
+
+@needs_vref
+def test_a_vref_change_is_never_autosaved(connected, monkeypatch):
+    saved = []
+    monkeypatch.setattr(SESSION, "wiring_autosave", True)
+    pod = SESSION.require()
+    monkeypatch.setattr(type(pod), "save_wiring", lambda self, *a, **k: saved.append(1))
+    result = call("set_wiring", profile={"la_mv": 3300, "vref": "dut"})
+    assert not saved and "not autosaved" in (result.get("hint") or "")
+
+
+@needs_vref
+def test_set_la_voltage_tool_takes_vref(connected):
+    _v4(connected)
+    r = call("set_la_voltage", la_voltage=3.3, vref="dut")
+    assert r["vref_out"]["source"] == "dut" and r["vref_out"]["setting"] == 0 and r["vref_out"]["up"] is True
+    assert connected.vref_dut
+    r = call("set_la_voltage", vref="pod")
+    assert r["vref_out"]["source"] == "bank" and not connected.vref_dut
+    with pytest.raises(ToolError):
+        call("set_la_voltage", vref="bank")
+
+
+@needs_vref
+def test_power_on_applies_the_profile_vref(connected):
+    _v4(connected)
+    call("set_wiring", profile={"la_mv": 3300, "vref": "dut", "supply": "5v"})
+    call("power_on")
+    assert connected.vref_dut
+    call("set_wiring", profile={"la_mv": 3300, "supply": "5v"})
+    call("power_on")
+    assert not connected.vref_dut
+
+
 def test_set_wiring_save_needs_a_cloud_device(connected):
     with pytest.raises(ToolError, match="newer firmware"):
         call("set_wiring", profile=BENCH, save=True)

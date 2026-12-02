@@ -1,5 +1,15 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+Needs firmware with the `vref_dut` feature for the new setting (BenchPod v4 only; no board is built yet,
+so it is host-tested only).
+
+- Pin 21 from the DUT: `Wiring.vref` (`"dut"`: the DUT's own I/O rail is wired to J1 pin 21; absent: the
+  pod supplies it) and `set_la_voltage(volts=None, *, vref=None)`. `power_on()` applies the profile's `vref`
+  after the supply is on and retries for a few seconds while the DUT boots; `FirmwareError` `BP0096` when pin 21
+  is not 1.65 to 5.5 V. `VrefOut.source` can be `"dut"` and `state` `"dut_missing"`.
+
 ## 4.0.11
 
 Update the SDK and the MCP server together. No firmware change.

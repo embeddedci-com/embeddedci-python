@@ -1,5 +1,12 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+Needs the embeddedci release that has `Wiring.vref` (raise the pin in the release).
+
+- `set_la_voltage` takes `vref` (`dut` or `pod`); `set_wiring` accepts the profile key `vref` (`dut`), which
+  is never autosaved; `wiring` reports it. Pin 21 from the DUT is BenchPod v4 only.
+
 ## 4.0.11
 
 Update the SDK and the MCP server together. Needs embeddedci 4.0.10 or later.
