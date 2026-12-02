@@ -50,6 +50,15 @@ def test_capture_adc_falls_back_to_requested_rate():
     assert cap.duration == pytest.approx(2 / 250_000)
 
 
+def test_capture_adc_default_rate_reports_the_adc_maximum():
+    # The firmware's single-shot reply carries no rate; no requested rate means the ADC's maximum.
+    t = FakeCaptureTransport({"capture": [{"status": "ok", "data": [1, 2, 3, 4], "more": False}]})
+    cap = cap_mod.capture_adc(t, NAIVE, samples=4)
+    assert "sample_rate_hz" not in t.sent[0]
+    assert cap.sample_rate_hz == 400_000.0
+    assert cap.duration == pytest.approx(4 / 400_000)
+
+
 def test_capture_adc_above_the_shallow_buffer_streams_from_psram():
     n = cap_mod.ADC_SHALLOW_MAX_SAMPLES + 1
     t = FakeCaptureTransport({"capture_dual": [
