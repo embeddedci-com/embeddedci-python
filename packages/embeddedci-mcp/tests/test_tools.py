@@ -800,7 +800,7 @@ def test_uart_open_on_the_usb_serial_port(connected):
     assert connected.uart_usb == [{"rx": None, "tx": None, "baud": 921600, "port": "usb",
                                    "parity": "none", "stop_bits": 1, "dtr": False, "rts": True}]
     assert connected.uart_frames == []      # no pin UART was started
-    assert call("uart_read", until_regex="APP_OK", timeout=2)["matched"] is True
+    assert call("uart_read", until_regex="APP_OK", timeout_s=2)["matched"] is True
     assert call("uart_write", text="help")["written"] == 5
     assert call("status")["session"]["uart_open"] is True
     assert call("uart_close")["open"] is False
@@ -879,9 +879,9 @@ def test_uart_session_read_write(connected):
     with pytest.raises(ToolError, match="uart_open"):
         call("uart_read")
     assert call("uart_open", rx=5, tx=4)["open"] is True
-    first = call("uart_read", until_regex="APP_OK", timeout=2)
+    first = call("uart_read", until_regex="APP_OK", timeout_s=2)
     assert first["matched"] is True and "boot" in first["text"]
-    assert call("uart_read", timeout=0)["text"] == ""  # nothing new since the last read
+    assert call("uart_read", timeout_s=0)["text"] == ""  # nothing new since the last read
     assert call("uart_write", text="help")["written"] == 5
     assert bytes(connected.uart_links[-1].written) == b"help\n"
     assert call("status")["session"]["uart_open"] is True
@@ -1522,3 +1522,20 @@ def test_switched_supplies_absent(connected):
     assert set(call("power_status")["supplies"]) == {"5v", "external"}
     with pytest.raises(Exception, match="no switchable 3.3 V and 1.8 V"):
         call("power_on", supply="3v3")
+
+
+def test_unknown_argument_is_rejected_with_the_valid_names():
+    with pytest.raises(ToolError) as ei:
+        call("capture_la", duration_ms=10)
+    msg = str(ei.value)
+    assert "capture_la" in msg and "'duration_ms'" in msg
+    assert "samples" in msg and "sample_rate_hz" in msg
+
+
+def test_unknown_argument_on_a_tool_without_arguments():
+    with pytest.raises(ToolError, match="takes no arguments"):
+        call("disconnect", force=True)
+
+
+def test_known_arguments_still_pass(fake_open, fake_transport):
+    assert call("connect", connection="192.168.1.50", la_voltage=3.3)["connected"] is True

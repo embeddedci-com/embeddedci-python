@@ -83,7 +83,27 @@ from .guide import INSTRUCTIONS, WIRING
 from .session import SESSION, SessionStateError
 from .summaries import adc_summary, clip, la_summary, pin_state, power_summary, wiring_summary
 
-mcp = FastMCP("embeddedci-benchpod", instructions=INSTRUCTIONS)
+class _StrictFastMCP(FastMCP):
+    """FastMCP that rejects argument names a tool does not have.
+
+    FastMCP's generated argument models ignore extra keys, so an agent that guessed a name (say
+    ``duration_ms`` for ``capture_la``) silently got a default call. Every tool call comes through
+    :meth:`call_tool`, so the check lives here."""
+
+    async def call_tool(self, name: str, arguments: Dict[str, Any]) -> Any:  # type: ignore[override]
+        tool = self._tool_manager.get_tool(name)
+        if tool is not None and arguments:
+            valid = sorted((tool.parameters or {}).get("properties", {}))
+            unknown = sorted(k for k in arguments if k not in valid)
+            if unknown:
+                names = ", ".join(repr(k) for k in unknown)
+                listing = ", ".join(valid) if valid else "none (this tool takes no arguments)"
+                raise ToolError(f"{name}: unknown argument{'s' if len(unknown) > 1 else ''} {names}. "
+                                f"Valid arguments: {listing}")
+        return await super().call_tool(name, arguments)
+
+
+mcp = _StrictFastMCP("embeddedci-benchpod", instructions=INSTRUCTIONS)
 
 T = TypeVar("T")
 
