@@ -464,11 +464,23 @@ def _status() -> m.StatusResult:
     except (BenchPodError, AttributeError):
         eth_mac = wifi_mac = None
     return m.StatusResult(
+        target_power=_target_power(pod),
         connected=True, connection=SESSION.connection, kind=SESSION.kind, leased=pod.leased,
         la_voltage=la, capabilities=m.CapabilitiesInfo.from_caps(pod.capabilities),
         session=SESSION.info(), warnings=warnings, firmware=firmware, wiring_source=wiring_source,
         eth_mac=eth_mac, wifi_mac=wifi_mac, local_lease=local_lease,
     )
+
+
+def _target_power(pod: Any) -> Optional[Dict[str, m.TargetPowerRail]]:
+    """Each target-power rail on or off (one extra pod call), or None when the pod cannot say:
+    status must not fail over it."""
+    try:
+        supplies = pod.target_status().supplies
+        return {name: m.TargetPowerRail(enabled=bool(s.enabled), fault=s.fault if s.valid else None)
+                for name, s in supplies.items()}
+    except (BenchPodError, AttributeError, KeyError, ValueError):
+        return None
 
 
 def _local_lease(pod: Any) -> Optional[Dict[str, Any]]:
@@ -537,8 +549,9 @@ async def disconnect() -> m.StatusResult:
 
 @mcp.tool(annotations=_ann("Pod status", read_only=True))
 async def status() -> m.StatusResult:
-    """Connection, firmware, capabilities, selected LA voltage and open sessions — with warnings
-    for anything that will block the next steps (e.g. no LA voltage). Works when not connected."""
+    """Connection, firmware, capabilities, selected LA voltage, open sessions and target power
+    (target_power: each rail on or off, with its fault flag) — with warnings for anything that
+    will block the next steps (e.g. no LA voltage). Works when not connected."""
     return await _call(_status)
 
 

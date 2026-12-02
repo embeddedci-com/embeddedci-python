@@ -110,6 +110,27 @@ def test_connect_reports_status_and_la_voltage(fake_open, fake_transport):
     assert fake_open["la_voltage"] == 3.3 and fake_open["lease_wait"] == 30.0
 
 
+def test_status_reports_target_power(fake_open, fake_transport):
+    call("connect", connection="192.168.1.50", la_voltage=3.3)
+    fake_transport.power[1] = True
+    tp = call("status")["target_power"]
+    assert tp["5v"] == {"enabled": True, "fault": False}
+    assert tp["external"]["enabled"] is False
+    fake_transport.power[1] = False
+    assert call("status")["target_power"]["5v"]["enabled"] is False
+
+
+def test_status_leaves_target_power_out_when_the_pod_cannot_say(fake_open, fake_transport, monkeypatch):
+    from embeddedci.benchpod.errors import firmware_error
+    call("connect", connection="192.168.1.50", la_voltage=3.3)
+
+    def fail(req):
+        raise firmware_error("nope", cmd="target_status", code="BP0001")
+    monkeypatch.setattr(fake_transport, "_cmd_target_status", fail)
+    result = call("status")
+    assert result["connected"] is True and result["target_power"] is None
+
+
 def test_status_warns_about_safe_mode_and_crashes(fake_open, fake_transport, monkeypatch):
     base = fake_transport.status
     extra = {"safe_mode": True, "last_crash": "UsageFault pc=0x1 task=hw",
