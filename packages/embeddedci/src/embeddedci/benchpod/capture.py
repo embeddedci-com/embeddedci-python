@@ -161,7 +161,10 @@ def capture_adc(transport: Any, caps: Capabilities, *, samples: int = 4096,
             rate = float(chunk["adc_sample_rate_hz"])
         counts.extend(_dense(chunk))
     volts = [caps.counts_to_volts(c) for c in counts]
-    return Capture(counts=counts, volts=volts, sample_rate_hz=_rate_hz(rate, sample_rate_hz),
+    # The firmware's single-shot capture omits the rate from its reply, and no requested rate means
+    # "the ADC's maximum": report that rather than 0 Hz (which also made duration 0).
+    return Capture(counts=counts, volts=volts,
+                   sample_rate_hz=_rate_hz(rate, sample_rate_hz) or ADC_MAX_RATE_HZ,
                    source=source, range=caps.adc_range)
 
 

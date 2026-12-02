@@ -110,6 +110,27 @@ def test_connect_reports_status_and_la_voltage(fake_open, fake_transport):
     assert fake_open["la_voltage"] == 3.3 and fake_open["lease_wait"] == 30.0
 
 
+def test_status_reports_target_power(fake_open, fake_transport):
+    call("connect", connection="192.168.1.50", la_voltage=3.3)
+    fake_transport.power[1] = True
+    tp = call("status")["target_power"]
+    assert tp["5v"] == {"enabled": True, "fault": False}
+    assert tp["external"]["enabled"] is False
+    fake_transport.power[1] = False
+    assert call("status")["target_power"]["5v"]["enabled"] is False
+
+
+def test_status_leaves_target_power_out_when_the_pod_cannot_say(fake_open, fake_transport, monkeypatch):
+    from embeddedci.benchpod.errors import firmware_error
+    call("connect", connection="192.168.1.50", la_voltage=3.3)
+
+    def fail(req):
+        raise firmware_error("nope", cmd="target_status", code="BP0001")
+    monkeypatch.setattr(fake_transport, "_cmd_target_status", fail)
+    result = call("status")
+    assert result["connected"] is True and result["target_power"] is None
+
+
 def test_status_warns_about_safe_mode_and_crashes(fake_open, fake_transport, monkeypatch):
     base = fake_transport.status
     extra = {"safe_mode": True, "last_crash": "UsageFault pc=0x1 task=hw",
@@ -779,7 +800,7 @@ def test_uart_open_on_the_usb_serial_port(connected):
     assert connected.uart_usb == [{"rx": None, "tx": None, "baud": 921600, "port": "usb",
                                    "parity": "none", "stop_bits": 1, "dtr": False, "rts": True}]
     assert connected.uart_frames == []      # no pin UART was started
-    assert call("uart_read", until_regex="APP_OK", timeout=2)["matched"] is True
+    assert call("uart_read", until_regex="APP_OK", timeout_s=2)["matched"] is True
     assert call("uart_write", text="help")["written"] == 5
     assert call("status")["session"]["uart_open"] is True
     assert call("uart_close")["open"] is False
@@ -858,9 +879,9 @@ def test_uart_session_read_write(connected):
     with pytest.raises(ToolError, match="uart_open"):
         call("uart_read")
     assert call("uart_open", rx=5, tx=4)["open"] is True
-    first = call("uart_read", until_regex="APP_OK", timeout=2)
+    first = call("uart_read", until_regex="APP_OK", timeout_s=2)
     assert first["matched"] is True and "boot" in first["text"]
-    assert call("uart_read", timeout=0)["text"] == ""  # nothing new since the last read
+    assert call("uart_read", timeout_s=0)["text"] == ""  # nothing new since the last read
     assert call("uart_write", text="help")["written"] == 5
     assert bytes(connected.uart_links[-1].written) == b"help\n"
     assert call("status")["session"]["uart_open"] is True
@@ -1501,3 +1522,30 @@ def test_switched_supplies_absent(connected):
     assert set(call("power_status")["supplies"]) == {"5v", "external"}
     with pytest.raises(Exception, match="no switchable 3.3 V and 1.8 V"):
         call("power_on", supply="3v3")
+
+
+def test_unknown_argument_is_rejected_with_the_valid_names():
+    with pytest.raises(ToolError) as ei:
+        call("capture_la", duration_ms=10)
+    msg = str(ei.value)
+    assert "capture_la" in msg and "'duration_ms'" in msg
+    assert "samples" in msg and "sample_rate_hz" in msg
+
+
+def test_unknown_argument_on_a_tool_without_arguments():
+    with pytest.raises(ToolError, match="takes no arguments"):
+        call("disconnect", force=True)
+
+
+def test_known_arguments_still_pass(fake_open, fake_transport):
+    assert call("connect", connection="192.168.1.50", la_voltage=3.3)["connected"] is True
+
+
+def test_server_reports_the_package_version_not_the_mcp_librarys():
+    from importlib.metadata import version
+    import embeddedci_mcp
+    from embeddedci_mcp.server import mcp as server
+
+    opts = server._mcp_server.create_initialization_options()
+    assert opts.server_version == embeddedci_mcp.__version__ == version("embeddedci-mcp")
+    assert opts.server_version != version("mcp")

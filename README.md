@@ -18,14 +18,19 @@ wrapper land in one commit; each is published to PyPI on its own tag.
 
 ## Versioning and stability
 
-All three packages are on the **2.x** line, the first with a stability promise:
+The stability promise began with 2.0 (see the 2.0.0 entries in the changelogs). Today `embeddedci` and
+`embeddedci-mcp` are on the **4.0.x** line, released together with the BenchPod firmware (4.0.x) they
+pair with, and `embeddedci-openhtf` is on **3.0.x**. Major versions have followed the pod: 3.0 moved
+wiring profiles onto the pod, and 4.0 requires firmware 4.0 or later (TLS-only LAN API). Each
+package's changelog lists the breaking changes of every major release.
 
 - `embeddedci`: everything in `embeddedci.benchpod.__all__` follows semantic versioning. Units are
   volts, seconds and hertz; invalid arguments raise `ValueError`; device state comes back typed.
   `tests/api_surface.json` snapshots the public surface.
-- `embeddedci-mcp`: tool names, input schemas and annotations are frozen for 2.x
-  (`tests/tools_surface.json`).
-- Consumers depend on `embeddedci>=2.0,<3`.
+- `embeddedci-mcp`: tool names, input schemas and annotations are snapshotted in
+  `tests/tools_surface.json`; a change to them is reviewed deliberately.
+- Consumers depend on `embeddedci>=4.0.10,<5` (check each package's `pyproject.toml` for the
+  current floor).
 
 The surface snapshot tests fail on any change. When a change is intended and compatible (an
 addition), refresh them deliberately:
@@ -101,8 +106,8 @@ Registry, so its two `version` fields have to match too.
 ### The Python 3.9 placeholder
 
 `packages/embeddedci-py39-shim` is published into the **same** PyPI project as `embeddedci` 0.2.4,
-from the `embeddedci-py39-shim-v*` tag. It exists because 2.x requires Python 3.10+: on 3.9 pip
-skips 2.x and would otherwise resolve to the last 3.9-compatible release (0.2.3), silently handing
+from the `embeddedci-py39-shim-v*` tag. It exists because 2.0 and later require Python 3.10+: on 3.9 pip
+skips them and would otherwise resolve to the last 3.9-compatible release (0.2.3), silently handing
 the user a pre-2.0 API. Yanking the 0.x releases does **not** fix that — pip's install path passes
 `allow_yanked=True` and only *deprioritises* yanked candidates, so when they are the only candidates
 it installs one anyway. The placeholder pins `requires-python = ">=3.9,<3.10"`, so on 3.9 it is the

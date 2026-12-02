@@ -78,12 +78,35 @@ from embeddedci.benchpod.errors import BenchPodError
 from embeddedci.benchpod.server_api import ServerApi
 
 from . import cli_login
+from ._version import __version__
 from . import models as m
 from .guide import INSTRUCTIONS, WIRING
 from .session import SESSION, SessionStateError
 from .summaries import adc_summary, clip, la_summary, pin_state, power_summary, wiring_summary
 
-mcp = FastMCP("embeddedci-benchpod", instructions=INSTRUCTIONS)
+class _StrictFastMCP(FastMCP):
+    """FastMCP that rejects argument names a tool does not have.
+
+    FastMCP's generated argument models ignore extra keys, so an agent that guessed a name (say
+    ``duration_ms`` for ``capture_la``) silently got a default call. Every tool call comes through
+    :meth:`call_tool`, so the check lives here."""
+
+    async def call_tool(self, name: str, arguments: Dict[str, Any]) -> Any:  # type: ignore[override]
+        tool = self._tool_manager.get_tool(name)
+        if tool is not None and arguments:
+            valid = sorted((tool.parameters or {}).get("properties", {}))
+            unknown = sorted(k for k in arguments if k not in valid)
+            if unknown:
+                names = ", ".join(repr(k) for k in unknown)
+                listing = ", ".join(valid) if valid else "none (this tool takes no arguments)"
+                raise ToolError(f"{name}: unknown argument{'s' if len(unknown) > 1 else ''} {names}. "
+                                f"Valid arguments: {listing}")
+        return await super().call_tool(name, arguments)
+
+
+mcp = _StrictFastMCP("embeddedci-benchpod", instructions=INSTRUCTIONS)
+# serverInfo.version in `initialize` defaults to the mcp library's version: report this package's.
+mcp._mcp_server.version = __version__
 
 T = TypeVar("T")
 
@@ -464,11 +487,23 @@ def _status() -> m.StatusResult:
     except (BenchPodError, AttributeError):
         eth_mac = wifi_mac = None
     return m.StatusResult(
+        target_power=_target_power(pod),
         connected=True, connection=SESSION.connection, kind=SESSION.kind, leased=pod.leased,
         la_voltage=la, capabilities=m.CapabilitiesInfo.from_caps(pod.capabilities),
         session=SESSION.info(), warnings=warnings, firmware=firmware, wiring_source=wiring_source,
         eth_mac=eth_mac, wifi_mac=wifi_mac, local_lease=local_lease,
     )
+
+
+def _target_power(pod: Any) -> Optional[Dict[str, m.TargetPowerRail]]:
+    """Each target-power rail on or off (one extra pod call), or None when the pod cannot say:
+    status must not fail over it."""
+    try:
+        supplies = pod.target_status().supplies
+        return {name: m.TargetPowerRail(enabled=bool(s.enabled), fault=s.fault if s.valid else None)
+                for name, s in supplies.items()}
+    except (BenchPodError, AttributeError, KeyError, ValueError):
+        return None
 
 
 def _local_lease(pod: Any) -> Optional[Dict[str, Any]]:
@@ -537,8 +572,9 @@ async def disconnect() -> m.StatusResult:
 
 @mcp.tool(annotations=_ann("Pod status", read_only=True))
 async def status() -> m.StatusResult:
-    """Connection, firmware, capabilities, selected LA voltage and open sessions — with warnings
-    for anything that will block the next steps (e.g. no LA voltage). Works when not connected."""
+    """Connection, firmware, capabilities, selected LA voltage, open sessions and target power
+    (target_power: each rail on or off, with its fault flag) — with warnings for anything that
+    will block the next steps (e.g. no LA voltage). Works when not connected."""
     return await _call(_status)
 
 

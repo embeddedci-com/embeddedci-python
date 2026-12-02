@@ -113,6 +113,13 @@ class SessionInfo(BaseModel):
         None, description="Seconds of inactivity after which the cloud lease is released.")
 
 
+class TargetPowerRail(BaseModel):
+    """One target-power rail in the status summary."""
+
+    enabled: bool = Field(description="The rail is switched on.")
+    fault: Optional[bool] = Field(None, description="The eFuse tripped (3v3 and 1v8 have none).")
+
+
 class StatusResult(BaseModel):
     connected: bool
     connection: Optional[str] = None
@@ -130,6 +137,9 @@ class StatusResult(BaseModel):
     local_lease: Optional[Dict[str, Any]] = Field(None, description=(
         "The pod's own lease (held, holder, purpose, left_s, mine), on firmware with the lease "
         "feature; null otherwise."))
+    target_power: Optional[Dict[str, TargetPowerRail]] = Field(None, description=(
+        "Each target-power rail by name (5v, external, and 3v3 and 1v8 on BenchPod v4) with enabled and "
+        "fault. Null when the pod could not report it; power_status adds voltage and current."))
     eth_mac: Optional[str] = Field(None, description=(
         "The pod's Ethernet MAC (aa:bb:cc:dd:ee:ff), for a network that hands out addresses only to "
         "registered devices; null when not known (firmware 3.10.7 and older over the LAN)."))

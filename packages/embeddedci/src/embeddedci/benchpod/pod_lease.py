@@ -327,14 +327,20 @@ def lease_key(transport: Any) -> str:
     return str(getattr(transport, "addr", "") or id(transport))
 
 
-def open_pod_lease(transport: Any, *, supported: bool, purpose: Optional[str], ttl_s: int,
+def open_pod_lease(transport: Any, *, supported: Optional[bool], purpose: Optional[str], ttl_s: int,
                    wait: float) -> Optional[PodLease]:
     """The lease a new BenchPod session on ``transport`` holds, or None.
 
     Without the ``lease`` feature: None (and one warning when ``BENCHPOD_LEASE`` asked to join
-    one). A lease this process already holds on the same pod is shared; else
+    one). ``supported`` None means the capabilities could not be read: None, and a warning that
+    the lease state is unknown instead of a claim that the pod has no lease support. A lease this process already holds on the same pod is shared; else
     ``BENCHPOD_LEASE``'s id is joined, else a new ``L-<uuid4>`` lease is taken."""
     env_id = os.environ.get(LEASE_ENV, "").strip()
+    if supported is None:
+        if env_id:
+            _log.warning("%s is set but the pod's capabilities could not be read, so it is unknown "
+                         "whether this pod supports a lease: running without the lease", LEASE_ENV)
+        return None
     if not supported:
         if env_id:
             _log.warning("%s is set but this pod has no lease support (feature 'lease'): "
