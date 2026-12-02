@@ -162,10 +162,10 @@ def test_power_on_applies_the_map():
 
 
 class AutoPod(Pod):
-    """A digital v4 pod with the automatic pull-up (feature ``la_pull_auto``, features rev 28)."""
+    """A digital v4 pod with the automatic pull-up (feature ``la_pull_auto``, features rev 29)."""
 
     def __init__(self) -> None:
-        super().__init__(28)
+        super().__init__(29)
 
     def status(self) -> Dict[str, Any]:
         st = super().status()
