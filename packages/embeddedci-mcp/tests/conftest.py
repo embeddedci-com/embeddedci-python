@@ -133,7 +133,7 @@ class FakeTransport(Transport):
                 "adc_fullscale_mv": 4096, "api": 2, "min_client_api": 2,
                 "features_rev": getattr(self, "features_rev", 10),
                 "gateware": getattr(self, "gateware", None) or gw, "fpga_image": image,
-                "nrst_pin": "nrst_pin" in caps, "hw": ["supply_3v3_1v8"] if self.switched is not None else [], "analog": getattr(self, "analog", True)}
+                "nrst_pin": "nrst_pin" in caps, "hw": (["supply_3v3_1v8"] if self.switched is not None else []) + (["vref_out"] if self.vref_pod else []), "analog": getattr(self, "analog", True)}
 
     def ping(self) -> Any:
         return "pong"
@@ -186,10 +186,20 @@ class FakeTransport(Transport):
     def _cmd_status(self, req):
         return self.status()
 
+    #: A fake BenchPod v4 with pin 21 from the DUT (set to True; features_rev 28 and the hw fact vref_out).
+    vref_pod = False
+    vref_dut = False
+
     def _cmd_la_voltage(self, req):
         if "mv" in req:
             self.la_mv = req["mv"]
-        return {"mv": self.la_mv, "st": 1, "readback_mv": self.la_mv}
+        if req.get("vref") in ("pod", "dut"):
+            self.vref_dut = req["vref"] == "dut"
+        out = {"mv": self.la_mv, "st": 1, "readback_mv": self.la_mv}
+        if self.vref_pod:
+            out["vref_out"] = ({"source": "dut", "set_mv": 0, "mv": 3280, "state": "ok", "up": True} if self.vref_dut else
+                               {"source": "bank", "set_mv": self.la_mv, "mv": self.la_mv, "state": "ok", "up": True})
+        return out
 
     def _cmd_target_status(self, req):
         return {"efuse1": {"enabled": int(self.power.get(1, False)), "fault": 0, "valid": 1},

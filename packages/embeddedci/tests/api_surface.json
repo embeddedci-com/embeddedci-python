@@ -184,7 +184,7 @@
     "server_api": "property",
     "set_default_wiring": "(self, name: 'str') -> 'str'",
     "set_gpio": "(self, la: 'Union[Pin, int, str, Sequence[Union[Pin, int, str]]]', level: 'Union[int, Sequence[int]]') -> 'None'",
-    "set_la_voltage": "(self, voltage: 'float') -> 'LaVoltage'",
+    "set_la_voltage": "(self, voltage: 'Optional[float]' = None, *, vref: 'Optional[str]' = None) -> 'LaVoltage'",
     "set_lan_pairing": "(self, on: 'bool') -> 'bool'",
     "set_lan_tls_cert": "(self, cert_pem: 'Union[str, bytes]', key_pem: 'Union[str, bytes]') -> \"'LanTls'\"",
     "set_lan_tls_https_only": "(self, on: 'bool') -> \"'LanTls'\"",
@@ -1670,6 +1670,7 @@
       "state",
       "up"
     ],
+    "from_dut": "property",
     "from_reply": "(cls, d: 'Any') -> \"Optional['VrefOut']\"",
     "ok": "property"
   },
@@ -1741,7 +1742,8 @@
       "profile_rev",
       "version",
       "dut_dirs",
-      "pulls"
+      "pulls",
+      "vref"
     ],
     "assignments": "(self) -> 'Iterator[Tuple[str, int]]'",
     "coerce": "(cls, value: \"Union['Wiring', Mapping[str, Any], str, Path]\") -> \"'Wiring'\"",

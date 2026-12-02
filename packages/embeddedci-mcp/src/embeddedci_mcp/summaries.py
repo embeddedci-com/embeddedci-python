@@ -137,7 +137,7 @@ def wiring_summary(wiring: Wiring, *, saved: bool = False) -> m.WiringResult:
     return m.WiringResult(
         source=wiring.source, version=wiring.version, profile_name=wiring.profile_name,
         profile_rev=wiring.profile_rev, la_voltage=wiring.la_voltage,
-        supply=wiring.supply, efuse=_efuse_of(wiring.supply), uart_baud=wiring.uart_baud, i2c_address=wiring.i2c_address,
+        supply=wiring.supply, vref=getattr(wiring, "vref", None), efuse=_efuse_of(wiring.supply), uart_baud=wiring.uart_baud, i2c_address=wiring.i2c_address,
         swd_nreset=wiring.swd_nreset, swd_target=wiring.swd_target,
         debug_port=getattr(wiring, "debug_port", None),
         pins=[m.WiringPin(la=la, wired_to=pins.get(la), pull=_bias(la), dut_dir=dirs.get(la))

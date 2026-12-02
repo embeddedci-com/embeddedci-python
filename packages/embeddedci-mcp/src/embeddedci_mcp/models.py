@@ -154,13 +154,17 @@ class StatusResult(BaseModel):
 class VrefOutResult(BaseModel):
     """The I/O reference (VREF OUT, J1 pin 21) on BenchPod v4: the supply the pull-ups pull to."""
 
-    source: str = Field(description="bank (follows the I/O bank, 1.8 or 3.3 V) or 5v.")
-    setting: float = Field(description="What VREF OUT should be, volts.")
+    source: str = Field(description=(
+        "bank (follows the I/O bank, 1.8 or 3.3 V), 5v, or dut (the DUT's own rail is wired to pin 21 and "
+        "both of the pod's sources are off)."))
+    setting: float = Field(description="What VREF OUT should be, volts (0 from the DUT: it has no setting).")
     measured: Optional[float] = Field(None, description="What the pod measures, volts.")
     state: str = Field(description=(
         "ok; high: more than 0.2 V above its setting, a DUT signal above the I/O voltage lifts it "
         "through the pulls (tell the user to select 5 V or remove the signal); low: overloaded, or 5 V "
-        "did not come up; short: shorted or held down, the pulls are off; unknown: no reading yet."))
+        "did not come up; short: shorted or held down, the pulls are off; dut_missing: source dut and pin 21 "
+        "is below 1.65 V, the DUT's rail is off or not wired to pin 21 (the pulls are off until it is back); "
+        "unknown: no reading yet."))
     up: bool = Field(description="High enough for the pull resistors to work.")
 
 
@@ -214,6 +218,9 @@ class WiringResult(BaseModel):
     autosave: bool = Field(False, description="The server saves set_wiring's profile on the pod (--wiring-autosave).")
     la_voltage: Optional[float] = Field(description=(
         "LA I/O-bank voltage the profile asks for, in volts; null when it sets none."))
+    vref: Optional[str] = Field(None, description=(
+        "dut when the profile says the DUT's own I/O rail is wired to J1 pin 21 (BenchPod v4): power_on "
+        "makes the pod use it instead of supplying pin 21; null: the pod supplies pin 21."))
     supply: Optional[str] = Field(description=(
         "Target-power supply the tools default to: 5v, external or, on BenchPod v4, 3v3 / 1v8; "
         "null when the profile sets none (pass supply)."))
