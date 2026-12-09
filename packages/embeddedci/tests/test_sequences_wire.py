@@ -251,3 +251,53 @@ def test_missing_wasmtime_gives_the_install_hint(monkeypatch):
         f.timeline()
     pod, bp = make()
     assert f(bp).verdict == "passed"                 # running on a pod never needs it
+
+
+def test_ctrl_c_during_an_async_run_aborts_and_waits_for_the_pod_to_finish(monkeypatch):
+    monkeypatch.setattr(W, "_sleep", lambda s: None)
+    pod, bp = make(async_polls=3)
+    wire = W.SequenceWire(bp)
+    wire.compile("def f(bp):\n    bp.gpio(1).high()\n")
+
+    def interrupt(st):
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        wire.run({}, async_=True, on_poll=interrupt)
+    ops = [q["op"] for q in pod.requests if q["cmd"] == "sequence"]
+    assert pod.aborted == [1]
+    assert ops[ops.index("abort"):][:2] == ["abort", "status"]
+    assert ops.count("status") >= 2 and ops[-1] == "status"     # polled until the pod was done
+
+
+def test_ctrl_c_while_a_sync_run_is_in_flight_sends_abort_then_reraises(monkeypatch):
+    monkeypatch.setattr(W, "_sleep", lambda s: None)
+    pod, bp = make()
+    wire = W.SequenceWire(bp)
+    wire.compile("def f(bp):\n    bp.gpio(1).high()\n")
+    real = pod.command
+
+    def command(req):
+        if req.get("op") == "run":
+            raise KeyboardInterrupt
+        return real(req)
+    pod.command = command
+    with pytest.raises(KeyboardInterrupt):
+        wire.run({}, async_=False)
+    assert pod.aborted == [0]                    # the pod aborts its one run whatever the id
+
+
+def test_ctrl_c_while_reading_a_long_result_aborts_that_run(monkeypatch):
+    monkeypatch.setattr(W, "_sleep", lambda s: None)
+    pod, bp = make(result_chunk=50)
+    wire = W.SequenceWire(bp)
+    wire.compile("def f(bp):\n    bp.gpio(1).high()\n")
+    real = pod.command
+
+    def command(req):
+        if req.get("op") == "result":
+            raise KeyboardInterrupt
+        return real(req)
+    pod.command = command
+    with pytest.raises(KeyboardInterrupt):
+        wire.run({}, async_=False)
+    assert pod.aborted == [1]

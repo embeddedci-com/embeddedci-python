@@ -524,12 +524,18 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
         # The pod checks every step before anything moves. A step the program gets wrong (a bad
         # argument, an unknown name) is a compile error at its line; a step a gate would refuse (a
         # lease, a limit, no analog board) is a fault in the result, with the gate's own code.
+        # The pod numbers the lines of a run refusal from the start of the source (only `compile`
+        # adds the line offset), so the function's offset is added here.
+        shift = program.line_offset
         gate = gate_refusal(exc)
         if gate is not None:
             return _failed(program, "failed", SequenceFault(
-                cat="step_error", code=gate.code, message=gate.message, step=gate.step, line=gate.line))
+                cat="step_error", code=gate.code, message=gate.message, step=gate.step,
+                line=gate.line + shift if gate.line else gate.line))
         failure = program_failure(exc)
         if failure is not None:
+            if failure.line:
+                failure.line += shift
             raise_at(compile_error(failure, program), *program.where(failure.line))
             raise
         v = exc.values if isinstance(exc.values, Mapping) else {}

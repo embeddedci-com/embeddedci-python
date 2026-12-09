@@ -43,6 +43,8 @@ POLL_FIRST_S = 0.02
 POLL_MAX_S = 0.5
 #: Extra time an async run may take beyond its ``timeout_s`` before the SDK gives up, seconds.
 POLL_GRACE_S = 15.0
+#: After an abort, how long to wait for the pod to finish (`finally` runs), seconds.
+ABORT_WAIT_S = 3.0
 
 #: Names of the pod's refusals (the error catalog's ``name``) the SDK acts on.
 NO_PROGRAM = "seq_no_program"
@@ -241,6 +243,21 @@ class SequenceWire:
     def abort(self, run_id: int) -> None:
         self._send("abort", run_id=run_id)
 
+    def abort_and_settle(self, run_id: int, wait_s: float = ABORT_WAIT_S) -> None:
+        """Stop run ``run_id`` and wait briefly until the pod is done with it (it runs ``finally``
+        first). Never raises: this runs while another exception (Ctrl-C) is on its way up."""
+        try:
+            self.abort(run_id)
+            deadline = _clock() + wait_s
+            wait = POLL_FIRST_S
+            while _clock() < deadline:
+                if self.status(run_id).get("done"):
+                    return
+                _sleep(wait)
+                wait = min(wait * 2, POLL_MAX_S)
+        except BaseException:
+            pass
+
     def result_chunk(self, run_id: int, offset: int) -> Dict[str, Any]:
         reply = self._send("result", run_id=run_id, offset=offset)
         return reply if isinstance(reply, dict) else {}
@@ -292,10 +309,19 @@ class SequenceWire:
         if async_ is None:
             limit = SYNC_LIMIT_CLOUD_S if cloud else SYNC_LIMIT_LOCAL_S
             async_ = (timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S) > limit
-        reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring)
+        try:
+            reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring)
+        except KeyboardInterrupt:
+            # A sync run is still going on the pod (the id is unknown here; the pod aborts its one run).
+            self.abort_and_settle(0)
+            raise
         run_id = int(reply.get("run_id") or 0)
         if "data" in reply and "total" in reply:          # a sync result, first chunk
-            return self.read_result(run_id, reply)
+            try:
+                return self.read_result(run_id, reply)
+            except KeyboardInterrupt:
+                self.abort_and_settle(run_id)
+                raise
         if "steps" in reply:
             reply.setdefault("run_id", run_id)
             return dict(reply)                            # a result in one piece
@@ -316,9 +342,6 @@ class SequenceWire:
                 _sleep(wait)
                 wait = min(wait * 2, POLL_MAX_S)
         except BaseException:
-            try:
-                self.abort(run_id)
-            except Exception:
-                pass
+            self.abort_and_settle(run_id)
             raise
         return self.read_result(run_id)
