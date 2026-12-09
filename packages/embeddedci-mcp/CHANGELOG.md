@@ -7,6 +7,14 @@ Needs the embeddedci release that has timed sequences (raise the `embeddedci` pi
 - New tools `run_sequence` and `check_sequence`: timed command sequences on the pod's clock (see the
   SDK's "Timed sequences" guide). `check_sequence` runs offline on the bundled engine; the package now
   depends on `embeddedci[offline]` (wasmtime), and falls back to a pod dry-run compile without it.
+- Timing levels (phase 2; needs the embeddedci release with them and pod firmware with `sequence_timing`):
+  `run_sequence` and `check_sequence` take `require` (`bounded`), `trigger_out`, `mark_steps` and
+  `allow_overlap`. Steps carry `level`, `resource`, `effect_us`, `masked_us`, `late_ns`, `conflict_with`,
+  `trigger` and `chained`; the run result has a `timing` summary, `trigger_out` and `mark_steps`; the text
+  table has a level column; `check_sequence`'s timeline shows level, resource and effect time and runs the
+  pod's schedule check. A schedule conflict (BP0110, `SequenceScheduleError`) and an unmet `require`
+  (BP0111, `SequenceLevelError`) are tool errors at the step's line. A late bounded step is a `timing` fault
+  (a warning by default).
 
 ## 4.0.12
 

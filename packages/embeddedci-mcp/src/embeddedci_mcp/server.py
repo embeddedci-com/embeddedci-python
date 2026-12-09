@@ -3816,14 +3816,23 @@ async def can_close() -> m.CanOpenResult:
 
 # -- timed sequences ---------------------------------------------------------------------------
 
+TimingRequire = Annotated[Optional[Literal["bounded"]], Field(description=(
+    "'bounded': refuse the program (a tool error at the step's line, nothing runs) when a body step "
+    "would run best effort instead of at the bounded timing level. See the timing levels in the "
+    "run_sequence description."))]
+TimingPin = Annotated[Optional[Union[Annotated[int, Field(ge=1, le=14)], str]], Field(description=(
+    "An LA channel 1-14, 'LA5' or a name from the wiring profile."))]
+
 def _us(seconds: Optional[float]) -> Optional[float]:
     return None if seconds is None else round(seconds * 1e6, 1)
 
 
-def _sequence_error(message: str, line: int = 0, col: int = 0, fix: str = "") -> ToolError:
-    """A compile error as a tool error: where it is in `source`, what is wrong and what to do."""
+def _sequence_error(message: str, line: int = 0, col: int = 0, fix: str = "",
+                    kind: str = "SequenceCompileError") -> ToolError:
+    """A compile error as a tool error: where it is in `source`, what is wrong and what to do.
+    `kind` is the SDK class: SequenceScheduleError and SequenceLevelError are program errors at a step's line too."""
     where = (f"line {line}" + (f", column {col}" if col else "")) if line else "source"
-    text = f"SequenceCompileError: {where}: {message}"
+    text = f"{kind}: {where}: {message}"
     return ToolError(f"{text}. Fix: {fix}" if fix else text)
 
 
@@ -3840,7 +3849,7 @@ def _sequence_function(source: str, **options: Any) -> Any:
         raise _sequence_error(exc.msg or "invalid syntax", exc.lineno or 0, exc.offset or 0,
                               "write one def, optionally with @on_pod above it") from exc
     except SequenceCompileError as exc:
-        raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+        raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
 
 
 async def _call_abortable(ctx: Optional[Context], label: str, fn: Callable[[], T]) -> T:
@@ -3922,8 +3931,21 @@ async def run_sequence(
     faults: Annotated[Optional[Dict[str, str]], Field(description=(
         "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore "
         "or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, "
-        "connection, start_timeout, unsplit, expect, bus, power, wait_timeout. Default: everything "
-        "fails except unsplit, which is ignored."))] = None,
+        "connection, start_timeout, timing, unsplit, expect, bus, power, wait_timeout. Default: "
+        "everything fails except unsplit (ignored) and timing (a warning: a bounded step started "
+        "more than 2 us late; set timing to fail to make it fail)."))] = None,
+    require: TimingRequire = None,
+    trigger_out: Annotated[TimingPin, Field(description=(
+        "A pin that gets a 1 us high pulse at t0 (the start of the body), for a scope or logic analyzer. "
+        "When the first bounded step is within about 23 us of t0 the pulse rides in that step's write. "
+        "The pin is driven by the pod: do not wire it to a DUT input you care about."))] = None,
+    mark_steps: Annotated[TimingPin, Field(description=(
+        "A pin that is driven low before t0 and toggles with every body step (in the same write as a "
+        "bounded step), and goes low again when the body ends; for a scope or logic analyzer."))] = None,
+    allow_overlap: Annotated[bool, Field(description=(
+        "True runs steps that collide on one resource anyway and marks the later one (conflict_with), "
+        "instead of refusing the run with a schedule conflict. A write that would hold interrupts off "
+        "for over 60 us is always refused."))] = False,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> m.SequenceRunResult:
     """Run a timed command sequence on the pod's own clock. Use it when the ORDER and SPACING of pin
@@ -3934,13 +3956,27 @@ async def run_sequence(
     or steps that do not depend on timing, use the dedicated tools instead.
 
     The result has the status, the verdict (passed, failed for a DUT fault, error for a bench
-    fault, inconclusive), the returned value, a steps table (line, section, command, planned,
-    issued, late; us), faults (category, line, code, message), checks and the worst lateness. Every
-    step runs whole at its deadline, so it lands a few us to a few hundred us late: read `late`.
-    While it runs the pod answers other commands with `busy`. Needs pod firmware with the
-    `sequences` feature. A compile error comes back as a tool error with the line, column, message
-    and fix; fix the source and call again, or use check_sequence first. Free pins and power
-    afterwards with a `finally` section: the run does not clean up for you.
+    fault, inconclusive), the returned value, a steps table (line, section, command, level, planned,
+    issued, late; us), faults (category, line, code, message), checks, the worst lateness and a
+    `timing` summary. While it runs the pod answers other commands with `busy`. Needs pod firmware
+    with the `sequences` feature (the timing options need `sequence_timing`). A compile error comes
+    back as a tool error with the line, column, message and fix; fix the source and call again, or
+    use check_sequence first. Free pins and power afterwards with a `finally` section: the run does
+    not clean up for you.
+
+    Timing levels: each body step runs `bounded` or `best_effort` (the `level` of every step). A
+    bounded step has only a prepared FPGA write at its deadline and starts within 2 us of its planned
+    time: gpio on one pin (high, low, set, open_drain, input, release), gpio.pulse / la_step, and
+    bp.trigger_out(pin, pulse, polarity, level) (a marker pulse for a scope, always bounded). Every
+    other command (power, DAC, CAN, I2C, SPI, ADC reads) runs its whole command at the deadline, so it
+    lands tens of us to a few ms late: read `late`. setup and finally steps are always best effort. A
+    step with no sleep or at before it is moved after the previous step on its resource (`chained`).
+    Before anything moves the pod checks the schedule: a gap you ask for (sleep or at) shorter than
+    the resource needs (two writes on the FPGA link are about 7 us per pin apart at least) is refused
+    with SequenceScheduleError at the later step's line, unless allow_overlap is set. Use
+    require='bounded' when the program must not contain a best-effort step: it is refused with
+    SequenceLevelError at the first such step. A bounded step that starts more than 2 us late is a
+    `timing` fault, a warning by default.
 
     Example source:
         @on_pod
@@ -3961,7 +3997,8 @@ async def run_sequence(
         from embeddedci.benchpod.sequences import SequenceCompileError, SequenceFaultError
 
         pod = SESSION.require()
-        fn = _sequence_function(source, faults=faults, timeout=timeout_s)
+        fn = _sequence_function(source, faults=faults, timeout=timeout_s, require=require,
+                                trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap or None)
         try:
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
@@ -3970,7 +4007,7 @@ async def run_sequence(
                 except SequenceFaultError as exc:  # fail or retry exhausted: the result is still the answer
                     result = exc.result
         except SequenceCompileError as exc:
-            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
         notes = [str(w.message) for w in caught if type(w.message).__name__ == "BenchPodFaultWarning"]
         late = [s for s in result.steps if s.late is not None]
         worst = max(late, key=lambda s: s.late or 0.0, default=None)
@@ -3978,12 +4015,23 @@ async def run_sequence(
             status=result.status, verdict=result.verdict, value=result.value,
             steps=[m.SequenceStepRow(i=s.i, line=s.line, section=s.section, command=s.cmd,
                                      planned_us=_us(s.planned), issued_us=_us(s.issued),
-                                     late_us=_us(s.late), ok=s.ok) for s in result.steps],
+                                     late_us=_us(s.late), ok=s.ok, level=s.level, resource=s.resource,
+                                     effect_us=_us(s.effect), masked_us=_us(s.masked), late_ns=s.late_ns,
+                                     conflict_with=s.conflict_with, trigger=s.trigger, chained=s.chained)
+                   for s in result.steps],
             faults=[m.SequenceFaultRow(category=f.cat, owner=f.owner, line=f.line, step=f.step, code=f.code,
                                        message=f.message, action=f.action) for f in result.faults],
             checks=[m.SequenceCheckRow(line=c.line, ok=c.ok, message=c.message) for c in result.checks],
             worst_late_us=None if worst is None else _us(worst.late),
             worst_late_line=None if worst is None else worst.line,
+            timing=None if result.timing is None else m.SequenceTimingRow(
+                bounded_steps=result.timing.bounded_steps, max_late_us=_us(result.timing.max_late),
+                max_late_step=result.timing.max_late_step, max_masked_us=_us(result.timing.max_masked)),
+            trigger_out=None if result.trigger_out is None else m.SequenceTriggerOut(
+                la=result.trigger_out.la, issued_us=_us(result.trigger_out.issued),
+                effect_us=_us(result.trigger_out.effect), late_ns=result.trigger_out.late_ns,
+                ok=result.trigger_out.ok, with_step=result.trigger_out.with_step),
+            mark_steps=result.mark_steps,
             attempts=result.attempt, run_id=result.run_id, table=result.timeline() if result.steps else "",
             warnings=notes)
 
@@ -3999,6 +4047,10 @@ async def check_sequence(
         "Values for the function's parameters after `bp`, by name (seconds, volts). With them the "
         "result carries the planned timeline (offline engine only). Pin and supply names resolve "
         "against the connected pod's wiring profile; with no pod connected use numbers or LA names."))] = None,
+    require: TimingRequire = None,
+    trigger_out: TimingPin = None,
+    mark_steps: TimingPin = None,
+    allow_overlap: Annotated[bool, Field(description="As for run_sequence: schedule conflicts are marked, not refused.")] = False,
 ) -> m.SequenceCheckResult:
     """Compile a timed sequence without running it, before run_sequence. Use it to check a program
     whose order and spacing of pin changes, power, CAN frames or bytes matter (for example "hold
@@ -4006,15 +4058,20 @@ async def check_sequence(
 
     It moves nothing and needs no pod when the offline engine is installed (the compiler as
     WebAssembly, `pip install 'embeddedci[offline]'`; embeddedci-mcp depends on it). With `args` it
-    returns the planned steps (line, section, command, planned time, the JSON command the pod will
-    send). Without the engine it asks the connected pod to compile with a dry run (no timeline); with
+    returns the planned steps (line, section, command, timing level, resource, planned time, the
+    time the change reaches the pin, the JSON command the pod will send) and runs the pod's schedule
+    check: two steps that collide on one resource, or (with require='bounded') a step that would run
+    best effort, come back as a tool error at that step's line. The levels are the ones by command;
+    the pod can downgrade a bounded step when its pin's state is unknown before the run. Pass the
+    same require, trigger_out, mark_steps and allow_overlap as for run_sequence. Without the engine it asks the connected pod to compile with a dry run (no timeline); with
     neither it fails and says how to install the engine. A compile error comes back as a tool error
     with the line, column, message and fix.
     """
     def op() -> m.SequenceCheckResult:
         from embeddedci.benchpod.sequences import EngineUnavailableError, SequenceCompileError, load_engine
 
-        fn = _sequence_function(source)
+        fn = _sequence_function(source, require=require, trigger_out=trigger_out, mark_steps=mark_steps,
+                                allow_overlap=allow_overlap or None)
         engine_error: Optional[Exception] = None
         try:
             load_engine()
@@ -4034,7 +4091,9 @@ async def check_sequence(
                     table=str(tl),
                     timeline=[m.SequencePlanStep(i=s.i, line=s.line, section=s.section, command=s.cmd,
                                                  planned_us=_us(s.planned), request=s.request,
-                                                 refusal=s.refusal) for s in tl.steps])
+                                                 refusal=s.refusal, level=s.level, resource=s.resource,
+                                                 effect_us=_us(s.effect), conflict_with=s.conflict_with,
+                                                 chained=s.chained) for s in tl.steps])
             if not SESSION.connected:
                 raise ToolError(f"EngineUnavailableError: {engine_error} Or connect to a pod and call "
                                 "check_sequence again: the pod compiles it with a dry run.")
@@ -4054,7 +4113,7 @@ async def check_sequence(
             return m.SequenceCheckResult(ok=True, engine="pod", params=reply.params, steps=reply.steps,
                                          prog_bytes=reply.prog_bytes, note=note)
         except SequenceCompileError as exc:
-            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
 
     return await _call(op, lock=False)
 

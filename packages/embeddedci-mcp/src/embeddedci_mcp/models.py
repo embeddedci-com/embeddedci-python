@@ -1269,10 +1269,21 @@ class SequenceStepRow(BaseModel):
     issued_us: Optional[float] = Field(None, description="When the pod started the step, microseconds after the body began.")
     late_us: Optional[float] = Field(None, description="issued minus planned, microseconds.")
     ok: bool = True
+    level: str = Field("", description=(
+        "Timing level of a body step: bounded (only an FPGA write the pod prepared before the run happens at "
+        "the deadline, within 2 us) or best_effort (the whole command runs at its deadline). Empty for setup "
+        "steps and for pods without timing levels."))
+    resource: str = Field("", description="The pod resource the step uses (fpga, stepper, ...); empty when not reported.")
+    effect_us: Optional[float] = Field(None, description="Bounded steps: when the change reached the pin, microseconds after the body began.")
+    masked_us: Optional[float] = Field(None, description="Bounded steps: how long the pod kept interrupts off for the step's write, microseconds.")
+    late_ns: Optional[int] = Field(None, description="Bounded steps: how late the write started, nanoseconds (late_us at a finer resolution).")
+    conflict_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
+    trigger: bool = Field(False, description="True for a trigger_out step.")
+    chained: bool = Field(False, description="True when the step had no sleep or at before it and the pod moved it after the previous step on its resource (planned_us is the moved time).")
 
 
 class SequenceFaultRow(BaseModel):
-    category: str = Field(description="step_error, connection, start_timeout, unsplit, expect, bus, power or wait_timeout.")
+    category: str = Field(description="step_error, connection, start_timeout, timing, unsplit, expect, bus, power or wait_timeout.")
     owner: str = Field(description="bench (the pod or link) or dut (the device under test).")
     line: Optional[int] = Field(None, description="Line in `source`.")
     step: Optional[int] = None
@@ -1287,6 +1298,22 @@ class SequenceCheckRow(BaseModel):
     message: str = ""
 
 
+class SequenceTimingRow(BaseModel):
+    bounded_steps: int = Field(description="How many body steps ran at the bounded level.")
+    max_late_us: Optional[float] = Field(None, description="The latest start of a bounded step after its planned time, microseconds.")
+    max_late_step: Optional[int] = Field(None, description="The step that started latest.")
+    max_masked_us: Optional[float] = Field(None, description="The longest the pod kept interrupts off for one bounded step's write, microseconds.")
+
+
+class SequenceTriggerOut(BaseModel):
+    la: Optional[int] = Field(None, description="The LA channel the pulse went to.")
+    issued_us: Optional[float] = Field(None, description="When the write started, microseconds from t0 (negative: before).")
+    effect_us: Optional[float] = Field(None, description="When the pulse reached the pin, microseconds from t0 (negative: before).")
+    late_ns: Optional[int] = None
+    ok: bool = True
+    with_step: Optional[int] = Field(None, description="Set when the pulse rode in this step's write (the first bounded step was too close to t0).")
+
+
 class SequenceRunResult(BaseModel):
     status: str = Field(description="done, failed, aborted or refused.")
     verdict: str = Field(description="passed, failed (a DUT fault), error (a bench fault) or inconclusive.")
@@ -1296,6 +1323,9 @@ class SequenceRunResult(BaseModel):
     checks: List[SequenceCheckRow]
     worst_late_us: Optional[float] = Field(None, description="Largest lateness of any timed step, microseconds.")
     worst_late_line: Optional[int] = Field(None, description="Line of that step.")
+    timing: Optional[SequenceTimingRow] = Field(None, description="Summary of the bounded steps; null when the pod reports none (firmware without timing levels).")
+    trigger_out: Optional[SequenceTriggerOut] = Field(None, description="The trigger_out option's pulse; null without the option.")
+    mark_steps: Optional[int] = Field(None, description="The LA channel the mark_steps option toggled; null without the option.")
     attempts: int = Field(1, description="Runs made (more than 1 when a retry policy ran it again).")
     run_id: int = 0
     table: str = Field(description="The steps as a text table (times in ms or us).")
@@ -1310,6 +1340,11 @@ class SequencePlanStep(BaseModel):
     planned_us: Optional[float] = None
     request: Dict[str, Any] = Field(default_factory=dict, description="The JSON command the pod will send for the step.")
     refusal: str = ""
+    level: str = Field("", description="The timing level the step runs at by its command: bounded or best_effort (the pod can downgrade a bounded step when its pin's state is unknown before the run). Empty for setup and finally steps.")
+    resource: str = ""
+    effect_us: Optional[float] = Field(None, description="Bounded steps: when the change reaches the pin, microseconds after the body began.")
+    conflict_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
+    chained: bool = Field(False, description="True when the step was moved after the previous one (no sleep or at before it); planned_us is the moved time.")
 
 
 class SequenceCheckResult(BaseModel):
