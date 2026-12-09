@@ -1,5 +1,13 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+Needs the embeddedci release that has timed sequences (raise the `embeddedci` pin when it ships).
+
+- New tools `run_sequence` and `check_sequence`: timed command sequences on the pod's clock (see the
+  SDK's "Timed sequences" guide). `check_sequence` runs offline on the bundled engine; the package now
+  depends on `embeddedci[offline]` (wasmtime), and falls back to a pod dry-run compile without it.
+
 ## 4.0.12
 
 Update the SDK and the MCP server together. Needs embeddedci 4.0.12 or later.

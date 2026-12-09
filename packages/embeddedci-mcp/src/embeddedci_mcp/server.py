@@ -14,11 +14,13 @@ Results are pydantic models, so every tool publishes an output schema and return
 content. No protocol, flash or decode logic lives here — it all comes from the SDK.
 """
 
+import ctypes
 import dataclasses
 import inspect
 import json
 import os
 import re
+import threading
 from dataclasses import replace
 import time
 from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Tuple, TypeVar, Union
@@ -3810,6 +3812,251 @@ async def can_close() -> m.CanOpenResult:
     """Clear responder rules, stop CAN and switch the 120 ohm termination off (safe when not open)."""
     await _call(SESSION.close_can)
     return m.CanOpenResult(open=False)
+
+
+# -- timed sequences ---------------------------------------------------------------------------
+
+def _us(seconds: Optional[float]) -> Optional[float]:
+    return None if seconds is None else round(seconds * 1e6, 1)
+
+
+def _sequence_error(message: str, line: int = 0, col: int = 0, fix: str = "") -> ToolError:
+    """A compile error as a tool error: where it is in `source`, what is wrong and what to do."""
+    where = (f"line {line}" + (f", column {col}" if col else "")) if line else "source"
+    text = f"SequenceCompileError: {where}: {message}"
+    return ToolError(f"{text}. Fix: {fix}" if fix else text)
+
+
+def _sequence_function(source: str, **options: Any) -> Any:
+    """The SDK function for `source` (line 1 of the text is line 1 in every error and result)."""
+    try:
+        from embeddedci.benchpod.sequences import SequenceCompileError, on_pod_source
+    except ImportError as exc:  # an SDK older than timed sequences
+        raise ToolError("timed sequences need a newer embeddedci SDK (embeddedci.benchpod.sequences); "
+                        "upgrade the embeddedci package") from exc
+    try:
+        return on_pod_source(source, filename="source", **options)
+    except SyntaxError as exc:
+        raise _sequence_error(exc.msg or "invalid syntax", exc.lineno or 0, exc.offset or 0,
+                              "write one def, optionally with @on_pod above it") from exc
+    except SequenceCompileError as exc:
+        raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+
+
+async def _call_abortable(ctx: Optional[Context], label: str, fn: Callable[[], T]) -> T:
+    """Like :func:`_call_reporting`, and when the request is cancelled while ``fn`` runs, interrupts
+    the worker thread so the SDK aborts the run on the pod (its ``finally`` runs there). A run the
+    SDK sent as one request (a short one) cannot be aborted until the pod finishes it."""
+    guard = threading.Lock()
+    state: Dict[str, Optional[int]] = {"tid": None}
+
+    def run() -> T:
+        with guard:
+            state["tid"] = threading.get_ident()
+        try:
+            with SESSION.lock:
+                return fn()
+        except KeyboardInterrupt:
+            raise ToolError("the sequence was aborted on the pod (the request was cancelled)") from None
+        finally:
+            with guard:
+                state["tid"] = None
+
+    def interrupt() -> None:
+        with guard:
+            tid = state["tid"]
+            if tid is not None:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(tid), ctypes.py_object(KeyboardInterrupt))
+
+    done = anyio.Event()
+    outcome: Dict[str, Any] = {}
+
+    async def heartbeat() -> None:
+        start = time.monotonic()
+        while True:
+            with anyio.move_on_after(2.0):
+                await done.wait()
+            if done.is_set():
+                return
+            elapsed = time.monotonic() - start
+            await _report(ctx, elapsed, f"{label}: {elapsed:.0f} s")
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(heartbeat)
+        try:
+            outcome["value"] = await anyio.to_thread.run_sync(run, abandon_on_cancel=True)
+        except anyio.get_cancelled_exc_class():
+            interrupt()
+            raise
+        except BenchPodError as exc:
+            outcome["error"] = _tool_error(exc)
+        except (ValueError, TypeError, re.error) as exc:
+            outcome["error"] = ToolError(f"invalid argument: {exc}")
+        except Exception as exc:
+            outcome["error"] = exc
+        finally:
+            done.set()
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
+
+
+@mcp.tool(annotations=_ann("Run a timed sequence on the pod", destructive=True))
+async def run_sequence(
+    source: Annotated[str, Field(description=(
+        "One Python `def` (optionally with `@on_pod` above it) in the sequence subset: calls on `bp` "
+        "that mirror the SDK (bp.gpio('BOOT0').high(), .low(), .pulse(2 * ms), .release(), "
+        "bp.power_on('3v3'), bp.power_off(), bp.can.write(0x7F, b'\\x01'), bp.i2c.write_read(0x48, b'\\x00', 2), "
+        "bp.adc_read('ext')), sleep(5 * ms), at(10 * ms), x = expr, check(cond, 'message'), fail('message'), "
+        "one return, `with setup():` (untimed, before the clock starts) and try/finally (finally always "
+        "runs, also after a fault or an abort). Units: s ms us ns V mV A mA uA Hz kHz MHz. No if, for, "
+        "while or imports. Pin and supply names come from the wiring profile. Line 1 is the first line "
+        "of this text."))],
+    args: Annotated[Optional[Dict[str, Any]], Field(description=(
+        "Values for the function's parameters after `bp`, by name: numbers, strings, bytes as "
+        "{'b64': '...'} or lists of those. Times are seconds."))] = None,
+    timeout_s: Annotated[Optional[float], Field(gt=0, le=600, description=(
+        "Longest body time in seconds (default 60, at most 600). A run planned or limited to more "
+        "than 2 s (5 s over the cloud) is started and polled, so cancelling the request aborts it on "
+        "the pod."))] = None,
+    faults: Annotated[Optional[Dict[str, str]], Field(description=(
+        "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore "
+        "or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, "
+        "connection, start_timeout, unsplit, expect, bus, power, wait_timeout. Default: everything "
+        "fails except unsplit, which is ignored."))] = None,
+    ctx: Context = None,  # type: ignore[assignment]
+) -> m.SequenceRunResult:
+    """Run a timed command sequence on the pod's own clock. Use it when the ORDER and SPACING of pin
+    changes, power, CAN frames or bytes matter to the DUT, for example "hold BOOT0 high, power on,
+    release NRST 5 ms later, send a CAN frame". Separate tool calls cost network round trips (tens
+    of ms, with jitter); a sequence sends the whole program once and the pod issues each step at its
+    deadline, counted from the start of the body so waits never add up drift. For a single command
+    or steps that do not depend on timing, use the dedicated tools instead.
+
+    The result has the status, the verdict (passed, failed for a DUT fault, error for a bench
+    fault, inconclusive), the returned value, a steps table (line, section, command, planned,
+    issued, late; us), faults (category, line, code, message), checks and the worst lateness. Every
+    step runs whole at its deadline, so it lands a few us to a few hundred us late: read `late`.
+    While it runs the pod answers other commands with `busy`. Needs pod firmware with the
+    `sequences` feature. A compile error comes back as a tool error with the line, column, message
+    and fix; fix the source and call again, or use check_sequence first. Free pins and power
+    afterwards with a `finally` section: the run does not clean up for you.
+
+    Example source:
+        @on_pod
+        def bootloader(bp, hold=5 * ms):
+            try:
+                bp.power_off()
+                sleep(50 * ms)
+                bp.gpio("BOOT0").high()
+                bp.power_on()
+                sleep(hold)
+                bp.gpio("NRST").pulse(2 * ms)
+            finally:
+                bp.gpio("BOOT0").release()
+    """
+    def op() -> m.SequenceRunResult:
+        import warnings
+
+        from embeddedci.benchpod.sequences import SequenceCompileError, SequenceFaultError
+
+        pod = SESSION.require()
+        fn = _sequence_function(source, faults=faults, timeout=timeout_s)
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                try:
+                    result = fn(pod, **(args or {}))
+                except SequenceFaultError as exc:  # fail or retry exhausted: the result is still the answer
+                    result = exc.result
+        except SequenceCompileError as exc:
+            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+        notes = [str(w.message) for w in caught if type(w.message).__name__ == "BenchPodFaultWarning"]
+        late = [s for s in result.steps if s.late is not None]
+        worst = max(late, key=lambda s: s.late or 0.0, default=None)
+        return m.SequenceRunResult(
+            status=result.status, verdict=result.verdict, value=result.value,
+            steps=[m.SequenceStepRow(i=s.i, line=s.line, section=s.section, command=s.cmd,
+                                     planned_us=_us(s.planned), issued_us=_us(s.issued),
+                                     late_us=_us(s.late), ok=s.ok) for s in result.steps],
+            faults=[m.SequenceFaultRow(category=f.cat, owner=f.owner, line=f.line, step=f.step, code=f.code,
+                                       message=f.message, action=f.action) for f in result.faults],
+            checks=[m.SequenceCheckRow(line=c.line, ok=c.ok, message=c.message) for c in result.checks],
+            worst_late_us=None if worst is None else _us(worst.late),
+            worst_late_line=None if worst is None else worst.line,
+            attempts=result.attempt, run_id=result.run_id, table=result.timeline() if result.steps else "",
+            warnings=notes)
+
+    return await _call_abortable(ctx, "running the sequence", op)
+
+
+@mcp.tool(annotations=_ann("Check a timed sequence without running it", read_only=True))
+async def check_sequence(
+    source: Annotated[str, Field(description=(
+        "The sequence source, as for run_sequence: one `def`, optionally with `@on_pod` above it. "
+        "Line 1 is the first line of this text."))],
+    args: Annotated[Optional[Dict[str, Any]], Field(description=(
+        "Values for the function's parameters after `bp`, by name (seconds, volts). With them the "
+        "result carries the planned timeline (offline engine only). Pin and supply names resolve "
+        "against the connected pod's wiring profile; with no pod connected use numbers or LA names."))] = None,
+) -> m.SequenceCheckResult:
+    """Compile a timed sequence without running it, before run_sequence. Use it to check a program
+    whose order and spacing of pin changes, power, CAN frames or bytes matter (for example "hold
+    BOOT0 high, power on, release NRST 5 ms later"), and to see its planned timeline.
+
+    It moves nothing and needs no pod when the offline engine is installed (the compiler as
+    WebAssembly, `pip install 'embeddedci[offline]'`; embeddedci-mcp depends on it). With `args` it
+    returns the planned steps (line, section, command, planned time, the JSON command the pod will
+    send). Without the engine it asks the connected pod to compile with a dry run (no timeline); with
+    neither it fails and says how to install the engine. A compile error comes back as a tool error
+    with the line, column, message and fix.
+    """
+    def op() -> m.SequenceCheckResult:
+        from embeddedci.benchpod.sequences import EngineUnavailableError, SequenceCompileError, load_engine
+
+        fn = _sequence_function(source)
+        engine_error: Optional[Exception] = None
+        try:
+            load_engine()
+        except EngineUnavailableError as exc:
+            engine_error = exc
+        try:
+            if engine_error is None:
+                info = fn.check()
+                if args is None:
+                    return m.SequenceCheckResult(ok=True, engine="offline", params=info.params,
+                                                 steps=info.steps, prog_bytes=info.prog_bytes)
+                pod = SESSION._pod  # the profile it holds, no pod I/O
+                tl = fn.timeline(wiring=getattr(pod, "_wiring", None), **args)
+                return m.SequenceCheckResult(
+                    ok=True, engine="offline", params=info.params, steps=info.steps,
+                    prog_bytes=info.prog_bytes, duration_us=_us(tl.duration), refusals=tl.refusals,
+                    table=str(tl),
+                    timeline=[m.SequencePlanStep(i=s.i, line=s.line, section=s.section, command=s.cmd,
+                                                 planned_us=_us(s.planned), request=s.request,
+                                                 refusal=s.refusal) for s in tl.steps])
+            if not SESSION.connected:
+                raise ToolError(f"EngineUnavailableError: {engine_error} Or connect to a pod and call "
+                                "check_sequence again: the pod compiles it with a dry run.")
+            from embeddedci.benchpod.sequences.core import _require_sequences
+            from embeddedci.benchpod.sequences.wire import SequenceWire, WireCompileError
+
+            try:
+                with SESSION.lock:
+                    pod = SESSION.require()
+                    _require_sequences(pod)
+                    reply = SequenceWire(pod).compile(fn.source, dry_run=True)
+            except WireCompileError as exc:
+                raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+            note = "compiled on the connected pod (dry run); the offline engine is not installed"
+            if args is not None:
+                note += ", so there is no planned timeline"
+            return m.SequenceCheckResult(ok=True, engine="pod", params=reply.params, steps=reply.steps,
+                                         prog_bytes=reply.prog_bytes, note=note)
+        except SequenceCompileError as exc:
+            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+
+    return await _call(op, lock=False)
 
 
 # -- stepper + escape hatch ------------------------------------------------------------

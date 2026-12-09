@@ -1256,3 +1256,71 @@ class UsbNetworkResult(BaseModel):
     """The pod's USB network setting."""
     enabled: bool = Field(description="Whether the pod's USB port is also a network adapter.")
     note: str = Field("", description="What happens next, after a change.")
+
+
+# -- timed sequences ----------------------------------------------------------------------
+
+class SequenceStepRow(BaseModel):
+    i: int = Field(description="Step number, from 0.")
+    line: int = Field(description="Line in the `source` text you sent (line 1 = its first line); 0 when unknown.")
+    section: str = Field(description="setup (untimed), body (timed) or finally.")
+    command: str = Field(description="The call, such as gpio.high or can.write.")
+    planned_us: Optional[float] = Field(None, description="Planned start, microseconds after the body began (null for setup steps).")
+    issued_us: Optional[float] = Field(None, description="When the pod started the step, microseconds after the body began.")
+    late_us: Optional[float] = Field(None, description="issued minus planned, microseconds.")
+    ok: bool = True
+
+
+class SequenceFaultRow(BaseModel):
+    category: str = Field(description="step_error, connection, start_timeout, unsplit, expect, bus, power or wait_timeout.")
+    owner: str = Field(description="bench (the pod or link) or dut (the device under test).")
+    line: Optional[int] = Field(None, description="Line in `source`.")
+    step: Optional[int] = None
+    code: str = Field("", description="BP error code when the pod gave one.")
+    message: str = ""
+    action: str = Field("", description="What the fault policy did: fail, warn, ignore or retry(n).")
+
+
+class SequenceCheckRow(BaseModel):
+    line: int
+    ok: bool
+    message: str = ""
+
+
+class SequenceRunResult(BaseModel):
+    status: str = Field(description="done, failed, aborted or refused.")
+    verdict: str = Field(description="passed, failed (a DUT fault), error (a bench fault) or inconclusive.")
+    value: Any = Field(None, description="What the function returned.")
+    steps: List[SequenceStepRow]
+    faults: List[SequenceFaultRow]
+    checks: List[SequenceCheckRow]
+    worst_late_us: Optional[float] = Field(None, description="Largest lateness of any timed step, microseconds.")
+    worst_late_line: Optional[int] = Field(None, description="Line of that step.")
+    attempts: int = Field(1, description="Runs made (more than 1 when a retry policy ran it again).")
+    run_id: int = 0
+    table: str = Field(description="The steps as a text table (times in ms or us).")
+    warnings: List[str] = Field(default_factory=list, description="Fault-policy warnings (action warn, retried attempts).")
+
+
+class SequencePlanStep(BaseModel):
+    i: int
+    line: int
+    section: str
+    command: str
+    planned_us: Optional[float] = None
+    request: Dict[str, Any] = Field(default_factory=dict, description="The JSON command the pod will send for the step.")
+    refusal: str = ""
+
+
+class SequenceCheckResult(BaseModel):
+    ok: bool = Field(description="The source compiles.")
+    engine: Literal["offline", "pod"] = Field(description="offline: the bundled engine (no pod). pod: the connected pod's compile (dry run).")
+    params: List[Dict[str, Any]] = Field(description="The function's parameters (name, required).")
+    steps: int = Field(description="Compiled step count.")
+    prog_bytes: int = 0
+    timeline: Optional[List[SequencePlanStep]] = Field(
+        None, description="Planned steps for the `args` given (offline engine only); null without `args`.")
+    duration_us: Optional[float] = Field(None, description="Planned end of the body, microseconds.")
+    refusals: List[Dict[str, Any]] = Field(default_factory=list)
+    table: str = Field("", description="The timeline as a text table.")
+    note: str = Field("", description="What was not done and why (for example no timeline without wasmtime).")

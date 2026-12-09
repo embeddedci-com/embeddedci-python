@@ -37,7 +37,7 @@ EXPECTED_TOOLS = {
     "save_capture_as_recording",
     "control_loop", "loop_input", "loop_probe", "fpga_image",
     "can_open", "can_write", "can_read", "can_respond", "can_status", "can_close",
-    "la_step", "command",
+    "la_step", "command", "run_sequence", "check_sequence",
     "cloud_list_devices",
     "cloud_runs_list",
     "cloud_run_get",

@@ -390,6 +390,13 @@ version the SDK pins (0.1.0, bundled) unless `BENCHPOD_SENSOR_LIBRARY`, the CLI'
 | `can_status` | Link state: mode, bitrate, error counters, bus-off. | none |
 | `can_close` | Clear responder rules, stop CAN and switch the 120 Ω termination off. | none |
 
+### Timed sequences
+
+| Tool | Purpose | Parameters |
+| --- | --- | --- |
+| `run_sequence` | Run one Python `def` (optionally `@on_pod`) on the pod's own clock when the order and spacing of pin changes, power, CAN frames or bytes matter: each step runs at its deadline. Returns status, verdict, value, a steps table (line, section, command, planned, issued, late in us), faults, checks and the worst lateness. Compile errors name line, column, message and fix. Needs firmware with the `sequences` feature; cancelling a long run aborts it on the pod. | **`source`**, `args`, `timeout_s`, `faults` |
+| `check_sequence` | Compile a sequence without running it; with `args`, the planned timeline. Uses the bundled offline engine (`wasmtime`, installed with this package); without it, the connected pod compiles with a dry run (no timeline). | **`source`**, `args` |
+
 ### Other
 
 | Tool | Purpose | Parameters |

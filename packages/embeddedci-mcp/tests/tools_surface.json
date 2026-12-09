@@ -1321,6 +1321,42 @@
       "type": "object"
     }
   },
+  "check_sequence": {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Check a timed sequence without running it"
+    },
+    "input": {
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Values for the function's parameters after `bp`, by name (seconds, volts). With them the result carries the planned timeline (offline engine only). Pin and supply names resolve against the connected pod's wiring profile; with no pod connected use numbers or LA names.",
+          "title": "Args"
+        },
+        "source": {
+          "description": "The sequence source, as for run_sequence: one `def`, optionally with `@on_pod` above it. Line 1 is the first line of this text.",
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "check_sequenceArguments",
+      "type": "object"
+    }
+  },
   "cloud_list_devices": {
     "annotations": {
       "idempotentHint": false,
@@ -4976,6 +5012,74 @@
         }
       },
       "title": "reset_targetArguments",
+      "type": "object"
+    }
+  },
+  "run_sequence": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Run a timed sequence on the pod"
+    },
+    "input": {
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Values for the function's parameters after `bp`, by name: numbers, strings, bytes as {'b64': '...'} or lists of those. Times are seconds.",
+          "title": "Args"
+        },
+        "faults": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, connection, start_timeout, unsplit, expect, bus, power, wait_timeout. Default: everything fails except unsplit, which is ignored.",
+          "title": "Faults"
+        },
+        "source": {
+          "description": "One Python `def` (optionally with `@on_pod` above it) in the sequence subset: calls on `bp` that mirror the SDK (bp.gpio('BOOT0').high(), .low(), .pulse(2 * ms), .release(), bp.power_on('3v3'), bp.power_off(), bp.can.write(0x7F, b'\\x01'), bp.i2c.write_read(0x48, b'\\x00', 2), bp.adc_read('ext')), sleep(5 * ms), at(10 * ms), x = expr, check(cond, 'message'), fail('message'), one return, `with setup():` (untimed, before the clock starts) and try/finally (finally always runs, also after a fault or an abort). Units: s ms us ns V mV A mA uA Hz kHz MHz. No if, for, while or imports. Pin and supply names come from the wiring profile. Line 1 is the first line of this text.",
+          "title": "Source",
+          "type": "string"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 600,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longest body time in seconds (default 60, at most 600). A run planned or limited to more than 2 s (5 s over the cloud) is started and polled, so cancelling the request aborts it on the pod.",
+          "title": "Timeout S"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "run_sequenceArguments",
       "type": "object"
     }
   },
