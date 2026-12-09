@@ -109,10 +109,18 @@ def test_sync_or_async_is_chosen_by_timeout_and_transport():
 
     def last_async():
         return [q for q in pod.requests if q.get("op") == "run"][-1]["async"]
-    w.run({}, timeout_s=4.0)
+    w.run({}, timeout_s=1.5)
     assert last_async() is False
     w.run({}, timeout_s=30.0)
-    assert last_async() is False                       # LAN: sync up to 60 s
+    assert last_async() is True                        # LAN: over 2 s is async, so Ctrl-C aborts at once
+    w.run({})
+    assert last_async() is False                       # nothing known: one request
+    w.run({}, timeout_s=30.0, planned_s=0.5)
+    assert last_async() is False                       # the plan says short: the timeout is only a bound
+    w.run({}, planned_s=3.0)
+    assert last_async() is True
+    w.run({}, planned_s=3.0, async_=False)
+    assert last_async() is False
     w.run({}, timeout_s=30.0, cloud=True)
     assert last_async() is True                        # cloud: async over 5 s
     w.run({}, timeout_s=4.0, cloud=True)

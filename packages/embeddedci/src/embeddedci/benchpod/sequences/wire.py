@@ -33,7 +33,7 @@ MAX_SOURCE_BYTES = 16 * 1024
 #: A sync run longer than this (seconds) is run async over the cloud ...
 SYNC_LIMIT_CLOUD_S = 5.0
 #: ... and on the LAN and USB.
-SYNC_LIMIT_LOCAL_S = 60.0
+SYNC_LIMIT_LOCAL_S = 2.0
 #: The pod's own default body limit, seconds (``timeout_s`` up to 600).
 DEFAULT_TIMEOUT_S = 60.0
 MAX_TIMEOUT_S = 600.0
@@ -297,18 +297,26 @@ class SequenceWire:
 
     def run(self, args: Mapping[str, Any], *, timeout_s: Optional[float] = None,
             async_: Optional[bool] = None, cloud: bool = False, wiring: Optional[Mapping[str, str]] = None,
-            on_poll: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
+            planned_s: Optional[float] = None, on_poll: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
         """Run the loaded program and return its result JSON.
 
-        ``async_`` None decides: async when the run could outlast one request (``timeout_s`` over
-        :data:`SYNC_LIMIT_CLOUD_S` on the cloud, :data:`SYNC_LIMIT_LOCAL_S` elsewhere; on the cloud
-        an unset ``timeout_s`` counts as the pod's default, which is over). An async run is polled
-        until it is done; ``KeyboardInterrupt`` aborts it on the pod (``finally`` runs there)."""
+        ``async_`` None decides: async when the body is planned (``planned_s``, from the offline
+        engine) or, without a plan, limited (``timeout_s``) to more than :data:`SYNC_LIMIT_LOCAL_S`
+        (:data:`SYNC_LIMIT_CLOUD_S` on the cloud, where an unset ``timeout_s`` counts as the pod's
+        default, which is over). A sync run cannot be aborted on its own connection until it ends; an
+        async run is polled until it is done and ``KeyboardInterrupt`` aborts it on the pod
+        (``finally`` runs there)."""
         if timeout_s is not None and not 0 < timeout_s <= MAX_TIMEOUT_S:
             raise ValueError(f"timeout must be 0..{MAX_TIMEOUT_S:g} s, got {timeout_s!r}")
         if async_ is None:
             limit = SYNC_LIMIT_CLOUD_S if cloud else SYNC_LIMIT_LOCAL_S
-            async_ = (timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S) > limit
+            if planned_s is not None:
+                length = planned_s
+            elif timeout_s is not None:
+                length = timeout_s
+            else:
+                length = DEFAULT_TIMEOUT_S if cloud else 0.0
+            async_ = length > limit
         try:
             reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring)
         except KeyboardInterrupt:

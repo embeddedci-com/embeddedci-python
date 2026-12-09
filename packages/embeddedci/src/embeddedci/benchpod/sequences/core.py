@@ -472,6 +472,27 @@ def _wiring_of(bp: Any) -> Dict[str, str]:
         return {}
 
 
+_plans: Dict[Tuple[str, str], Optional[float]] = {}
+
+
+def _planned_seconds(program: Program, args: Mapping[str, Any], names: Mapping[str, str]) -> Optional[float]:
+    """The planned length of the body, seconds, from the offline engine when this install has one
+    (None when not: the run then goes by its ``timeout``). Cached per program, arguments and wiring."""
+    import json
+
+    key = (program.key, json.dumps([args, names], sort_keys=True, default=str))
+    if key not in _plans:
+        try:
+            doc = load_engine().plan(program.source, args, names)
+            total = doc.get("total_us") if doc.get("ok") else None
+            _plans[key] = None if total is None else float(total) / 1e6
+        except Exception:                       # no wasmtime, no file, or a plan the pod will judge itself
+            _plans[key] = None
+        if len(_plans) > 256:
+            _plans.pop(next(iter(_plans)))
+    return _plans[key]
+
+
 def _ensure_compiled(bp: Any, wire: SequenceWire, program: Program, force: bool = False) -> None:
     """Compile on the pod unless this connection already holds this exact program."""
     if not force and _loaded(bp) == program.key:
@@ -501,15 +522,18 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     fault in the result; anything else raises."""
     __tracebackhide__ = True
     names = _wiring_of(bp)
+    planned = _planned_seconds(program, args, names)
     try:
         try:
             _ensure_compiled(bp, wire, program)
-            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names)
+            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names,
+                           planned_s=planned)
         except FirmwareError as exc:
             if error_name(exc) != NO_PROGRAM:
                 raise
             _ensure_compiled(bp, wire, program, force=True)       # the pod dropped it: send it again
-            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names)
+            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names,
+                           planned_s=planned)
     except WireCompileError as exc:
         raise_at(compile_error(exc, program), *program.where(exc.line))
         raise
@@ -524,18 +548,14 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
         # The pod checks every step before anything moves. A step the program gets wrong (a bad
         # argument, an unknown name) is a compile error at its line; a step a gate would refuse (a
         # lease, a limit, no analog board) is a fault in the result, with the gate's own code.
-        # The pod numbers the lines of a run refusal from the start of the source (only `compile`
-        # adds the line offset), so the function's offset is added here.
-        shift = program.line_offset
+        # The pod stores file lines (compile's line_offset is added there), in refusals too.
         gate = gate_refusal(exc)
         if gate is not None:
             return _failed(program, "failed", SequenceFault(
                 cat="step_error", code=gate.code, message=gate.message, step=gate.step,
-                line=gate.line + shift if gate.line else gate.line))
+                line=gate.line))
         failure = program_failure(exc)
         if failure is not None:
-            if failure.line:
-                failure.line += shift
             raise_at(compile_error(failure, program), *program.where(failure.line))
             raise
         v = exc.values if isinstance(exc.values, Mapping) else {}

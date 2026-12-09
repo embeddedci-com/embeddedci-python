@@ -92,8 +92,12 @@ def f(bp): ...
 * `faults`: the function's level of the fault policy (see below).
 * `timeout`: the longest body time in seconds (default 60, at most 600).
 * `async_`: `True` starts the run and polls it, `False` waits for one reply, `None` (default)
-  picks: a run that may take more than 5 s over the cloud, or 60 s elsewhere, is polled. On the
-  cloud a function without a `timeout` is polled.
+  picks. A run planned to take more than 2 s (5 s over the cloud) is started and polled, so Ctrl-C
+  aborts it on the pod at once (`finally` runs, and the SDK waits briefly for it). The plan comes
+  from the offline engine when it is installed; without it the `timeout` decides, and a run with
+  neither is one request. A short run is one request. An interrupt during a one-request run sends
+  `abort`, but the pod handles it after that run ends. On the cloud a function without a `timeout`
+  is polled.
 
 `fn.source` is the text sent to the pod. For text you build at run time, or read from a file, use
 `on_pod_source(text, filename="seq.py")`; it returns the same kind of function. The decorator

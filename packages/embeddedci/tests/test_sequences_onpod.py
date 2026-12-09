@@ -82,19 +82,19 @@ def test_arguments_bind_like_python_and_go_to_the_pod():
 def test_run_options():
     pod, bp = make()
 
-    @on_pod(timeout=10 * 1.0, async_=None)
+    @on_pod(timeout=1.5, async_=None)
     def slow(bp):
         bp.gpio(1).low()
 
     slow(bp)
     run = [q for q in pod.requests if q.get("op") == "run"][-1]
-    assert run["timeout_s"] == 10.0 and run["async"] is False       # LAN: sync up to 60 s
+    assert run["timeout_s"] == 1.5 and run["async"] is False        # a short run stays one request
     with pytest.raises(ValueError, match="timeout"):
         @on_pod(timeout=700)
         def too_long(bp):
             pass
 
-    @on_pod(timeout=90.0)
+    @on_pod(timeout=90.0, async_=True)
     def long(bp):
         bp.gpio(1).low()
     pod.async_polls = 1
@@ -167,7 +167,7 @@ def test_a_gate_refusal_is_a_step_error_and_nothing_ran():
     """The pod reports a gate refusal as BP0100 with the gate's code at the end of the detail."""
     pod, bp = make()
     pod.run_error = firmware_error("", cmd="sequence", code="BP0100", values={
-        "step": 1, "line": 5,          # a run refusal counts lines from the source start
+        "step": 1, "line": pulse.line_offset + 5,
         "detail": "step 1 (bp.dac_output) would be refused: this BenchPod has no analog front end BP0046"})
     from embeddedci.benchpod import SequenceBenchError
     with pytest.raises(SequenceBenchError) as ei:
@@ -187,7 +187,7 @@ def test_a_gate_refusal_is_a_step_error_and_nothing_ran():
 ])
 def test_a_run_refusal_that_blames_the_program_is_a_compile_error_at_its_line(code, values, text):
     pod, bp = make()
-    pod.run_error = firmware_error("", cmd="sequence", code=code, values={**values, "line": 4})   # source-relative, like the pod
+    pod.run_error = firmware_error("", cmd="sequence", code=code, values={**values, "line": pulse.line_offset + 4})
     with pytest.raises(SequenceCompileError, match=text) as ei:
         pulse(bp)
     assert ei.value.line == pulse.line_offset + 4 and ei.value.code == code
@@ -278,14 +278,37 @@ def test_connection_closed_error_type():
     assert issubclass(ConnectionClosedError, Exception) and seq_core.NO_PROGRAM == "seq_no_program" and NO_PROGRAM
 
 
-def test_a_run_refusal_line_is_a_file_line_not_a_line_in_the_function():
-    """The pod counts a run refusal's line from the start of the source; the error must name the
-    file line (the function starts far down this file)."""
+def test_a_run_refusal_line_is_a_file_line_taken_as_the_pod_sent_it():
+    """The pod stores file lines (it got line_offset with the compile), so the SDK adds nothing."""
     pod, bp = make()
     assert pulse.line_offset > 10
     pod.run_error = firmware_error("", cmd="sequence", code="BP0100", values={
-        "step": 2, "line": 5, "detail": "bp.gpio.low: `NO_SUCH_PIN` is not a pin"})
+        "step": 2, "line": pulse.line_offset + 5, "detail": "bp.gpio.low: `NO_SUCH_PIN` is not a pin"})
     with pytest.raises(SequenceCompileError) as ei:
         pulse(bp)
     assert ei.value.line == pulse.line_offset + 5 and ei.value.filename == __file__
     assert f"{__file__}:{pulse.line_offset + 5}:" in str(ei.value)
+    assert [q for q in pod.requests if q.get("op") == "compile"][0]["line_offset"] == pulse.line_offset
+
+
+def test_a_long_planned_body_goes_async_by_itself_when_the_engine_is_there():
+    pytest.importorskip("wasmtime")
+    pod, bp = make()
+    pod.async_polls = 0
+
+    @on_pod
+    def slow(bp):
+        bp.gpio(1).high()
+        sleep(3)
+        bp.gpio(1).low()
+
+    @on_pod
+    def quick(bp):
+        bp.gpio(1).high()
+        sleep(1 * ms)
+        bp.gpio(1).low()
+
+    quick(bp)
+    slow(bp)
+    runs = [q["async"] for q in pod.requests if q.get("op") == "run"]
+    assert runs == [False, True]
