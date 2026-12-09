@@ -232,7 +232,7 @@ def test_check_sequence_shows_levels_and_runs_the_schedule_check():
     pytest.importorskip("wasmtime")
     r = call("check_sequence", source=TIMED, args={})
     assert [(s["command"], s["level"], s["resource"]) for s in r["timeline"]] == [
-        ("gpio.high", "bounded", "fpga"), ("gpio.low", "bounded", "fpga"), ("power_status", "best_effort", "")]
+        ("gpio.high", "hard", "fpga"), ("gpio.low", "hard", "fpga"), ("power_status", "best_effort", "")]
     assert r["timeline"][0]["effect_us"] is not None and "level" in r["table"].splitlines()[0]
     with pytest.raises(ToolError) as err:
         call("check_sequence", source=TIMED, args={}, require="bounded")
