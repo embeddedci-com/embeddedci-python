@@ -3823,8 +3823,78 @@ TimingRequire = Annotated[Optional[Literal["bounded"]], Field(description=(
 TimingPin = Annotated[Optional[Union[Annotated[int, Field(ge=1, le=14)], str]], Field(description=(
     "An LA channel 1-14, 'LA5' or a name from the wiring profile."))]
 
+CaptureArg = Annotated[Optional[Union[bool, Dict[str, Any]]], Field(description=(
+    "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it "
+    "uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), "
+    "'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod "
+    "records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, "
+    "the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the "
+    "sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: "
+    "`truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix."))]
+
+
 def _us(seconds: Optional[float]) -> Optional[float]:
     return None if seconds is None else round(seconds * 1e6, 1)
+
+
+def _after(value: Any) -> Any:
+    """A check's `after`: seconds, or {'step': index or call name} or {'line': n}."""
+    from embeddedci.benchpod.sequences import line, step
+
+    if value is None or isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    if isinstance(value, dict) and len(value) == 1:
+        (k, v), = value.items()
+        if k == "step":
+            return step(v)
+        if k == "line" and isinstance(v, int):
+            return line(v)
+    raise ValueError(f"after is seconds, {{'step': index or call name}} or {{'line': n}}, got {value!r}")
+
+
+def _need(spec: "m.SequenceCheckSpec", *names: str) -> None:
+    missing = [n for n in names if getattr(spec, n) is None]
+    if missing:
+        raise ValueError(f"check {spec.check} needs {', '.join(missing)}")
+
+
+def _evaluate_check(result: Any, spec: "m.SequenceCheckSpec") -> None:
+    """Run one check on the result. A failing check adds its fault and, under the default policy, raises: the
+    outcome is read from result.check_results, so the error is not needed."""
+    from embeddedci.benchpod.sequences import SequenceFaultError, falling, rising
+
+    during = None
+    if spec.during is not None:
+        if len(spec.during) != 2:
+            raise ValueError("during is [start, stop] in seconds")
+        during = (spec.during[0], spec.during[1])
+    try:
+        if spec.check == "assert_timing":
+            result.assert_timing(**({} if spec.tol is None else {"tol": spec.tol}))
+        elif spec.check == "stays_in":
+            _need(spec, "signal", "lo", "hi")
+            result.stays_in(spec.signal, spec.lo, spec.hi, during=during, strictness=spec.strictness)
+        elif spec.check == "settles_within":
+            _need(spec, "signal", "target", "tol", "within")
+            result.settles_within(spec.signal, spec.target, tol=spec.tol, within=spec.within, after=_after(spec.after))
+        elif spec.check == "responds_within":
+            _need(spec, "signal", "edge", "within")
+            result.responds_within(spec.signal, rising if spec.edge == "rising" else falling, within=spec.within,
+                                   after=_after(spec.after))
+        else:
+            _need(spec, "signal", "period", "tol")
+            result.cycle_time(spec.signal, spec.period, tol=spec.tol, during=during)
+    except SequenceFaultError:
+        pass
+
+
+def _capture_row(cap: Any) -> "m.SequenceCaptureRow":
+    return m.SequenceCaptureRow(
+        la_channels=list(cap.la_channels), la_rate_hz=cap.la_rate_hz, la_samples=cap.la_samples,
+        la_t0_sample=cap.la_t0_sample, adc_rate_hz=cap.adc_rate_hz, adc_samples=cap.adc_samples,
+        adc_source=cap.adc_source, pre_us=cap.pre_us, post_us=cap.post_us,
+        t0_uncertainty_ns=cap.t0_uncertainty_ns, truncated=cap.truncated, error=cap.error,
+        read_error=cap.read_error)
 
 
 def _sequence_error(message: str, line: int = 0, col: int = 0, fix: str = "",
@@ -3931,8 +4001,8 @@ async def run_sequence(
     faults: Annotated[Optional[Dict[str, str]], Field(description=(
         "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore "
         "or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, "
-        "connection, start_timeout, timing, unsplit, expect, bus, power, wait_timeout. Default: "
-        "everything fails except unsplit (ignored) and timing (a warning: a bounded step started "
+        "connection, start_timeout, timing, unsplit, expect, bus, power, wait_timeout, capture. Default: "
+        "everything fails except unsplit (ignored), capture (a warning) and timing (a warning: a bounded step started "
         "more than 2 us late; set timing to fail to make it fail)."))] = None,
     require: TimingRequire = None,
     trigger_out: Annotated[TimingPin, Field(description=(
@@ -3946,6 +4016,14 @@ async def run_sequence(
         "True runs steps that collide on one resource anyway and marks the later one (conflict_with), "
         "instead of refusing the run with a schedule conflict. A write that would hold interrupts off "
         "for over 60 us is always refused."))] = False,
+    capture: CaptureArg = None,
+    checks: Annotated[Optional[List[m.SequenceCheckSpec]], Field(description=(
+        "Checks evaluated on the capture after the run (needs `capture`): assert_timing (tol), stays_in "
+        "(signal, lo, hi, during, strictness), settles_within (signal, target, tol, within, after), "
+        "responds_within (signal, edge, within, after) and cycle_time (signal, period, tol, during). "
+        "A failed check becomes a fault (expect, owner DUT, for the signal checks; timing, owner bench, for "
+        "assert_timing) and sets the verdict; one that needs data the capture lacks is inconclusive. "
+        "The outcomes come back in capture_checks."))] = None,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> m.SequenceRunResult:
     """Run a timed command sequence on the pod's own clock. Use it when the ORDER and SPACING of pin
@@ -3963,6 +4041,17 @@ async def run_sequence(
     back as a tool error with the line, column, message and fix; fix the source and call again, or
     use check_sequence first. Free pins and power afterwards with a `finally` section: the run does
     not clean up for you.
+
+    Measured runs: with `capture` the pod records its own pins (and the ADC) on the same clock while the
+    body runs, and the result adds, per step, measured_us (when the effect was seen in the capture),
+    error_us (measured minus planned) and for pulses measured_width_us; frame steps (spi.xfer,
+    i2c.write) add measured_end_us and measured_ok (the decoded bytes equal the bytes sent). Use it to
+    show a pulse was 100 us and not 140, or that a step landed within a tolerance (a tolerance in the
+    program, `sleep(1 * ms, tol=5 * us)`, is checked automatically). `checks` evaluates assert_timing,
+    stays_in, settles_within, responds_within and cycle_time on the capture; each outcome is in
+    capture_checks, a failure is a fault and sets the verdict (failed for the device under test, error
+    for the bench), and a check whose data is missing makes the verdict `inconclusive` with
+    verdict_reason. The pod needs firmware with `sequence_capture`.
 
     Timing levels: each body step runs `bounded` or `best_effort` (the `level` of every step). A
     bounded step has only a prepared FPGA write at its deadline and starts within 2 us of its planned
@@ -3997,8 +4086,12 @@ async def run_sequence(
         from embeddedci.benchpod.sequences import SequenceCompileError, SequenceFaultError
 
         pod = SESSION.require()
+        if checks and not capture:
+            raise ToolError("invalid argument: checks need capture (true or an object): they are evaluated on "
+                            "the capture the pod takes during the run")
         fn = _sequence_function(source, faults=faults, timeout=timeout_s, require=require,
-                                trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap or None)
+                                trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap or None,
+                                capture=capture or None)
         try:
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
@@ -4006,6 +4099,8 @@ async def run_sequence(
                     result = fn(pod, **(args or {}))
                 except SequenceFaultError as exc:  # fail or retry exhausted: the result is still the answer
                     result = exc.result
+                for spec in checks or []:
+                    _evaluate_check(result, spec)
         except SequenceCompileError as exc:
             raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
         notes = [str(w.message) for w in caught if type(w.message).__name__ == "BenchPodFaultWarning"]
@@ -4017,7 +4112,10 @@ async def run_sequence(
                                      planned_us=_us(s.planned), issued_us=_us(s.issued),
                                      late_us=_us(s.late), ok=s.ok, level=s.level, resource=s.resource,
                                      effect_us=_us(s.effect), masked_us=_us(s.masked), late_ns=s.late_ns,
-                                     conflict_with=s.conflict_with, trigger=s.trigger, chained=s.chained)
+                                     conflict_with=s.conflict_with, trigger=s.trigger, chained=s.chained,
+                                     measured_us=_us(s.measured), error_us=_us(s.error),
+                                     measured_width_us=_us(s.measured_width), measured_end_us=_us(s.measured_end),
+                                     measured_ok=s.measured_ok, tol_us=_us(s.tol))
                    for s in result.steps],
             faults=[m.SequenceFaultRow(category=f.cat, owner=f.owner, line=f.line, step=f.step, code=f.code,
                                        message=f.message, action=f.action) for f in result.faults],
@@ -4031,11 +4129,30 @@ async def run_sequence(
                 la=result.trigger_out.la, issued_us=_us(result.trigger_out.issued),
                 effect_us=_us(result.trigger_out.effect), late_ns=result.trigger_out.late_ns,
                 ok=result.trigger_out.ok, with_step=result.trigger_out.with_step),
-            mark_steps=result.mark_steps,
+            mark_steps=result.mark_steps, verdict_reason=result.verdict_reason,
+            capture=None if result.capture is None else _capture_row(result.capture),
+            capture_checks=[m.SequenceCheckOutcome(check=c.name, signal=c.signal, status=c.status,
+                                                   measured=c.measured, expected=c.expected, message=c.message,
+                                                   at_us=_us(c.at)) for c in result.check_results],
             attempts=result.attempt, run_id=result.run_id, table=result.timeline() if result.steps else "",
             warnings=notes)
 
     return await _call_abortable(ctx, "running the sequence", op)
+
+
+def _capture_window(fn: Any, tl: Any, wiring: Any, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The planner's capture object for the function's capture option and these arguments."""
+    from embeddedci.benchpod.sequences import load_engine
+    from embeddedci.benchpod.sequences.core import _driven_channels, _plannable_options
+    from embeddedci.benchpod.sequences.wire import wiring_map
+
+    names = wiring_map(wiring) if wiring is not None else {}
+    options = _plannable_options(fn.options, names)
+    plan = [{"request": st.request} for st in tl.steps]
+    option = fn.capture.to_option(_driven_channels(plan, names, options) or list(range(1, 15)))
+    doc = load_engine().plan(fn._program.source, fn._program.bind((), args), names, {**options, "capture": option})
+    cap = doc.get("capture")
+    return dict(cap) if isinstance(cap, dict) else None
 
 
 @mcp.tool(annotations=_ann("Check a timed sequence without running it", read_only=True))
@@ -4051,6 +4168,7 @@ async def check_sequence(
     trigger_out: TimingPin = None,
     mark_steps: TimingPin = None,
     allow_overlap: Annotated[bool, Field(description="As for run_sequence: schedule conflicts are marked, not refused.")] = False,
+    capture: CaptureArg = None,
 ) -> m.SequenceCheckResult:
     """Compile a timed sequence without running it, before run_sequence. Use it to check a program
     whose order and spacing of pin changes, power, CAN frames or bytes matter (for example "hold
@@ -4066,12 +4184,16 @@ async def check_sequence(
     same require, trigger_out, mark_steps and allow_overlap as for run_sequence. Without the engine it asks the connected pod to compile with a dry run (no timeline); with
     neither it fails and says how to install the engine. A compile error comes back as a tool error
     with the line, column, message and fix.
+
+    With `capture` (as for run_sequence) and `args`, the result also has `capture_window`: the planned
+    capture (LA rate, samples kept and needed, where t0 falls, start and stop, `truncated` when the sample
+    memory is shorter than the window), so you can see before running whether the run's capture fits.
     """
     def op() -> m.SequenceCheckResult:
         from embeddedci.benchpod.sequences import EngineUnavailableError, SequenceCompileError, load_engine
 
         fn = _sequence_function(source, require=require, trigger_out=trigger_out, mark_steps=mark_steps,
-                                allow_overlap=allow_overlap or None)
+                                allow_overlap=allow_overlap or None, capture=capture or None)
         engine_error: Optional[Exception] = None
         try:
             load_engine()
@@ -4084,11 +4206,13 @@ async def check_sequence(
                     return m.SequenceCheckResult(ok=True, engine="offline", params=info.params,
                                                  steps=info.steps, prog_bytes=info.prog_bytes)
                 pod = SESSION._pod  # the profile it holds, no pod I/O
-                tl = fn.timeline(wiring=getattr(pod, "_wiring", None), **args)
+                wiring = getattr(pod, "_wiring", None)
+                tl = fn.timeline(wiring=wiring, **args)
+                window = _capture_window(fn, tl, wiring, args) if capture else None
                 return m.SequenceCheckResult(
                     ok=True, engine="offline", params=info.params, steps=info.steps,
                     prog_bytes=info.prog_bytes, duration_us=_us(tl.duration), refusals=tl.refusals,
-                    table=str(tl),
+                    table=str(tl), capture_window=window,
                     timeline=[m.SequencePlanStep(i=s.i, line=s.line, section=s.section, command=s.cmd,
                                                  planned_us=_us(s.planned), request=s.request,
                                                  refusal=s.refusal, level=s.level, resource=s.resource,

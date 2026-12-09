@@ -14,9 +14,11 @@ from mcp.server.fastmcp.exceptions import ToolError
 SDK_TESTS = Path(__file__).resolve().parents[2] / "embeddedci" / "tests"
 sys.path.insert(0, str(SDK_TESTS))
 seq_fake = pytest.importorskip("seq_fake")
+seq_capture = pytest.importorskip("seq_capture")
 
 from embeddedci.benchpod import BenchPod, Wiring  # noqa: E402
 from embeddedci.benchpod.sequences import EngineUnavailableError  # noqa: E402
+from embeddedci.benchpod.sequences import core as seq_core  # noqa: E402
 
 import embeddedci_mcp.server as server_mod  # noqa: E402
 import embeddedci_mcp.session as session_mod  # noqa: E402
@@ -31,6 +33,13 @@ def pulse(bp, width=1 * ms):
     sleep(width)
     bp.gpio(3).low()
 '''
+
+
+@pytest.fixture(autouse=True)
+def _no_collection():
+    """The SDK's pytest plugin turns an inconclusive run into a FAILED test; these tests read verdicts."""
+    seq_core.collect_results(None)
+    yield
 
 
 @pytest.fixture
@@ -236,3 +245,109 @@ def test_check_sequence_shows_levels_and_runs_the_schedule_check():
     assert [s["conflict_with"] for s in ok["timeline"]] == [None, 0]
     chained = call("check_sequence", source="def c(bp):\n    bp.gpio(3).high()\n    bp.gpio(3).low()\n", args={})
     assert [s["chained"] for s in chained["timeline"]] == [False, True]
+
+
+# -- measured runs (phase 3) ------------------------------------------------------------------
+
+def _plan(*reqs):
+    return [{"i": i, "line": 0, "builtin": r.get("builtin", r["cmd"]), "section": "body", "planned_us": 0,
+             "effect_us": None, "request": {k: v for k, v in r.items() if k != "builtin"}}
+            for i, r in enumerate(reqs)]
+
+
+@pytest.fixture
+def captured(seq_pod, monkeypatch):
+    """A pod whose run returns a capture: WAKE (LA3) high at 0, low 1.003 ms after."""
+    gp = lambda level: {"cmd": "gpio", "la": 3, "mode": "output", "level": level}  # noqa: E731
+    monkeypatch.setattr(seq_core, "_plan_steps", lambda *a, **k: _plan(gp(1), gp(0)))
+    n = 4000
+    seq_pod.step_overrides[0] = {"level": "bounded", "effect_us": 0, "resource": "fpga"}
+    seq_pod.step_overrides[1] = {"level": "bounded", "effect_us": 1000, "resource": "fpga"}
+    seq_pod.capture_words = seq_capture.words(n, {3: [(0.0, 1), (0.001003, 0)]})
+    seq_pod.capture_report = seq_capture.report(n)
+    return seq_pod
+
+
+def test_run_sequence_without_capture_has_no_measured_fields(seq_pod):
+    r = call("run_sequence", source=PULSE)
+    assert r["capture"] is None and r["capture_checks"] == [] and r["verdict_reason"] == ""
+    assert r["steps"][0]["measured_us"] is None and r["steps"][0]["error_us"] is None
+
+
+def test_run_sequence_capture_returns_measured_times(captured):
+    r = call("run_sequence", source=PULSE, args={"width": 0.001}, capture=True)
+    assert r["verdict"] == "passed"
+    s0, s1 = r["steps"]
+    assert abs(s0["measured_us"]) < 1.5 and abs(s1["measured_us"] - 1003.0) < 1.5
+    assert 2.0 < s1["error_us"] < 5.0
+    assert r["capture"]["la_rate_hz"] == 1_000_000 and r["capture"]["la_t0_sample"] == 100.0
+    assert r["capture"]["error"] is None and r["capture"]["t0_uncertainty_ns"] == 100
+    assert "measured" in r["table"]
+    assert captured.capture_requests[-1]["la"] == ["LA3"]
+
+
+def test_run_sequence_capture_object_is_passed_on(captured):
+    call("run_sequence", source=PULSE, capture={"la": [3, 4], "pre": 0.0002, "post": 0.002, "rate": 6000000})
+    assert captured.capture_requests[-1] == {"la": ["LA3", "LA4"], "rate_hz": 6000000, "pre_us": 200, "post_us": 2000}
+    with pytest.raises(ToolError, match="invalid argument"):
+        call("run_sequence", source=PULSE, capture={"nope": 1})
+
+
+def test_run_sequence_checks_pass_and_fail(captured):
+    ok = call("run_sequence", source=PULSE, capture=True, checks=[
+        {"check": "assert_timing", "tol": 10e-6},
+        {"check": "responds_within", "signal": 3, "edge": "falling", "within": 1.1e-3, "after": {"step": 0}},
+        {"check": "stays_in", "signal": 3, "lo": 0, "hi": 1, "during": [0, 0.0005]}])
+    assert ok["verdict"] == "passed"
+    assert [c["check"] for c in ok["capture_checks"]] == ["assert_timing", "responds_within", "stays_in"]
+    assert all(c["status"] == "passed" for c in ok["capture_checks"])
+    assert 1.0e-3 < ok["capture_checks"][1]["measured"] < 1.01e-3
+
+    bad = call("run_sequence", source=PULSE, capture=True, checks=[{"check": "assert_timing", "tol": 1e-6}])
+    assert bad["verdict"] == "error"            # a timing fault is the bench's
+    assert bad["capture_checks"][0]["status"] == "failed" and bad["capture_checks"][0]["measured"] > 1e-6
+    assert {f["category"] for f in bad["faults"]} == {"timing"}
+    bad = call("run_sequence", source=PULSE, capture=True, checks=[
+        {"check": "responds_within", "signal": 3, "edge": "falling", "within": 0.5e-3, "after": {"step": 0}}])
+    assert bad["verdict"] == "failed" and bad["capture_checks"][0]["message"]
+    assert {f["category"] for f in bad["faults"]} == {"expect"}
+
+
+def test_run_sequence_dut_check_failure_is_failed(captured):
+    r = call("run_sequence", source=PULSE, capture=True,
+             checks=[{"check": "cycle_time", "signal": 3, "period": 1e-3, "tol": 1e-4}])
+    assert r["verdict"] in ("failed", "inconclusive")
+    r = call("run_sequence", source=PULSE, capture=True,
+             checks=[{"check": "responds_within", "signal": 3, "edge": "rising", "within": 1e-6,
+                      "after": 0.002}])
+    assert r["verdict"] == "failed" and r["capture_checks"][0]["status"] == "failed"
+
+
+def test_run_sequence_check_without_data_is_inconclusive(captured):
+    captured.capture_report = seq_capture.report(4000, error={"reason": "overflow", "message": "PSRAM overflow"})
+    captured.capture_words = []
+    r = call("run_sequence", source=PULSE, capture=True, checks=[{"check": "stays_in", "signal": 3, "lo": 0, "hi": 1}])
+    assert r["verdict"] == "inconclusive" and r["verdict_reason"]
+    assert r["capture_checks"][0]["status"] == "inconclusive"
+    assert any(f["category"] == "capture" for f in r["faults"])
+
+
+def test_run_sequence_checks_need_capture_and_valid_fields(captured):
+    with pytest.raises(ToolError, match="checks need capture"):
+        call("run_sequence", source=PULSE, checks=[{"check": "assert_timing"}])
+    with pytest.raises(ToolError, match="needs signal, lo, hi"):
+        call("run_sequence", source=PULSE, capture=True, checks=[{"check": "stays_in"}])
+    with pytest.raises(ToolError, match="after is"):
+        call("run_sequence", source=PULSE, capture=True,
+             checks=[{"check": "responds_within", "signal": 3, "edge": "rising", "within": 1e-3, "after": {"x": 1}}])
+
+
+def test_check_sequence_shows_the_capture_window():
+    pytest.importorskip("wasmtime")
+    r = call("check_sequence", source=PULSE, args={"width": 0.002}, capture=True)
+    w = r["capture_window"]
+    assert w["la_rate_hz"] and w["la_samples"] > 0 and w["pre_us"] == 100 and w["truncated"] is False
+    assert w["stop_us"] > 2000
+    long = call("check_sequence", source=PULSE, args={"width": 0.5}, capture={"rate": 12000000})
+    assert long["capture_window"]["truncated"] is True
+    assert call("check_sequence", source=PULSE, args={"width": 0.002})["capture_window"] is None

@@ -1350,6 +1350,23 @@
           "description": "Values for the function's parameters after `bp`, by name (seconds, volts). With them the result carries the planned timeline (offline engine only). Pin and supply names resolve against the connected pod's wiring profile; with no pod connected use numbers or LA names.",
           "title": "Args"
         },
+        "capture": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix.",
+          "title": "Capture"
+        },
         "mark_steps": {
           "anyOf": [
             {
@@ -5080,6 +5097,191 @@
       "title": "Run a timed sequence on the pod"
     },
     "input": {
+      "$defs": {
+        "SequenceCheckSpec": {
+          "description": "One check evaluated on the capture after the run (times in seconds, signals as wiring names or LA numbers).",
+          "properties": {
+            "after": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A time in seconds after t0, or a step: {'step': 4} (a step index), {'step': 'power_on'} (the first step of that call) or {'line': 12} (the first step on that line of `source`). Default t0.",
+              "title": "After"
+            },
+            "check": {
+              "description": "assert_timing: every measured step within `tol` seconds of its plan (default 100 us). stays_in: `signal` stays between `lo` and `hi` for at least `strictness` of the samples in `during`. settles_within: `signal` is within `target` +- `tol` within `within` seconds after `after`, and stays there. responds_within: a digital `signal` has an `edge` within `within` seconds after `after`. cycle_time: the periods between rising edges of a digital `signal` are `period` +- `tol` in `during`.",
+              "enum": [
+                "assert_timing",
+                "stays_in",
+                "settles_within",
+                "responds_within",
+                "cycle_time"
+              ],
+              "title": "Check",
+              "type": "string"
+            },
+            "during": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "[start, stop] seconds after t0 (stays_in, cycle_time); default the whole capture.",
+              "title": "During"
+            },
+            "edge": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "rising",
+                    "falling"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "responds_within: the edge direction.",
+              "title": "Edge"
+            },
+            "hi": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "stays_in: upper limit.",
+              "title": "Hi"
+            },
+            "lo": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "stays_in: lower limit (volts for the ADC, 0 or 1 for a digital line).",
+              "title": "Lo"
+            },
+            "period": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "cycle_time: the expected period, seconds.",
+              "title": "Period"
+            },
+            "signal": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A wiring name or LA number (digital, from the LA), or 'ext' (analog, from the ADC; the run needs capture with adc).",
+              "title": "Signal"
+            },
+            "strictness": {
+              "default": 1.0,
+              "description": "stays_in: the fraction of samples that must be inside (0.99).",
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Strictness",
+              "type": "number"
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "settles_within: the level to settle at.",
+              "title": "Target"
+            },
+            "tol": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "assert_timing and cycle_time: seconds. settles_within: the signal's unit (volts for the ADC).",
+              "title": "Tol"
+            },
+            "within": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "settles_within, responds_within: seconds after `after`.",
+              "title": "Within"
+            }
+          },
+          "required": [
+            "check"
+          ],
+          "title": "SequenceCheckSpec",
+          "type": "object"
+        }
+      },
       "properties": {
         "allow_overlap": {
           "default": false,
@@ -5101,6 +5303,39 @@
           "description": "Values for the function's parameters after `bp`, by name: numbers, strings, bytes as {'b64': '...'} or lists of those. Times are seconds.",
           "title": "Args"
         },
+        "capture": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix.",
+          "title": "Capture"
+        },
+        "checks": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SequenceCheckSpec"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Checks evaluated on the capture after the run (needs `capture`): assert_timing (tol), stays_in (signal, lo, hi, during, strictness), settles_within (signal, target, tol, within, after), responds_within (signal, edge, within, after) and cycle_time (signal, period, tol, during). A failed check becomes a fault (expect, owner DUT, for the signal checks; timing, owner bench, for assert_timing) and sets the verdict; one that needs data the capture lacks is inconclusive. The outcomes come back in capture_checks.",
+          "title": "Checks"
+        },
         "faults": {
           "anyOf": [
             {
@@ -5114,7 +5349,7 @@
             }
           ],
           "default": null,
-          "description": "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, connection, start_timeout, timing, unsplit, expect, bus, power, wait_timeout. Default: everything fails except unsplit (ignored) and timing (a warning: a bounded step started more than 2 us late; set timing to fail to make it fail).",
+          "description": "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, connection, start_timeout, timing, unsplit, expect, bus, power, wait_timeout, capture. Default: everything fails except unsplit (ignored), capture (a warning) and timing (a warning: a bounded step started more than 2 us late; set timing to fail to make it fail).",
           "title": "Faults"
         },
         "mark_steps": {

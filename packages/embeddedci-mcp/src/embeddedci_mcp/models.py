@@ -1280,6 +1280,12 @@ class SequenceStepRow(BaseModel):
     conflict_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
     trigger: bool = Field(False, description="True for a trigger_out step.")
     chained: bool = Field(False, description="True when the step had no sleep or at before it and the pod moved it after the previous step on its resource (planned_us is the moved time).")
+    measured_us: Optional[float] = Field(None, description="Measured runs (capture): when the step's effect was seen in the capture, microseconds after the body began; null when nothing matched or the command is not on a captured pin.")
+    error_us: Optional[float] = Field(None, description="Measured runs: measured_us minus planned_us, microseconds (positive: later than planned).")
+    measured_width_us: Optional[float] = Field(None, description="Measured runs: a pulse's width as captured, microseconds.")
+    measured_end_us: Optional[float] = Field(None, description="Measured runs: a pulse's trailing edge, or the end of a decoded SPI, I2C or UART frame, microseconds after the body began.")
+    measured_ok: Optional[bool] = Field(None, description="Measured runs, frame steps: true when the decoded bytes equal the bytes sent, false when they differ, null when not decoded.")
+    tol_us: Optional[float] = Field(None, description="The step's tolerance from sleep(..., tol=), microseconds.")
 
 
 class SequenceFaultRow(BaseModel):
@@ -1314,6 +1320,55 @@ class SequenceTriggerOut(BaseModel):
     with_step: Optional[int] = Field(None, description="Set when the pulse rode in this step's write (the first bounded step was too close to t0).")
 
 
+class SequenceCaptureRow(BaseModel):
+    la_channels: List[int] = Field(default_factory=list, description="The LA channels the run asked about (the pod records all 14).")
+    la_rate_hz: Optional[float] = None
+    la_samples: int = 0
+    la_t0_sample: Optional[float] = Field(None, description="The LA sample index that lines up with t0.")
+    adc_rate_hz: Optional[float] = None
+    adc_samples: int = 0
+    adc_source: str = ""
+    pre_us: Optional[float] = Field(None, description="How long before t0 the capture started.")
+    post_us: Optional[float] = Field(None, description="How long after the body's last step it went on.")
+    t0_uncertainty_ns: Optional[float] = Field(None, description="How well the pod places t0 in the samples, nanoseconds.")
+    truncated: bool = Field(False, description="The capture holds less than its window (the sample memory ran out); error says why.")
+    error: Optional[Dict[str, Any]] = Field(None, description="The pod's capture error {reason, message}, or null.")
+    read_error: str = Field("", description="Why the samples could not be read back, when they could not.")
+
+
+class SequenceCheckSpec(BaseModel):
+    """One check evaluated on the capture after the run (times in seconds, signals as wiring names or LA numbers)."""
+    check: Literal["assert_timing", "stays_in", "settles_within", "responds_within", "cycle_time"] = Field(description=(
+        "assert_timing: every measured step within `tol` seconds of its plan (default 100 us). "
+        "stays_in: `signal` stays between `lo` and `hi` for at least `strictness` of the samples in `during`. "
+        "settles_within: `signal` is within `target` +- `tol` within `within` seconds after `after`, and stays there. "
+        "responds_within: a digital `signal` has an `edge` within `within` seconds after `after`. "
+        "cycle_time: the periods between rising edges of a digital `signal` are `period` +- `tol` in `during`."))
+    signal: Optional[Union[int, str]] = Field(None, description="A wiring name or LA number (digital, from the LA), or 'ext' (analog, from the ADC; the run needs capture with adc).")
+    tol: Optional[float] = Field(None, description="assert_timing and cycle_time: seconds. settles_within: the signal's unit (volts for the ADC).")
+    lo: Optional[float] = Field(None, description="stays_in: lower limit (volts for the ADC, 0 or 1 for a digital line).")
+    hi: Optional[float] = Field(None, description="stays_in: upper limit.")
+    during: Optional[List[float]] = Field(None, description="[start, stop] seconds after t0 (stays_in, cycle_time); default the whole capture.")
+    strictness: float = Field(1.0, ge=0, le=1, description="stays_in: the fraction of samples that must be inside (0.99).")
+    target: Optional[float] = Field(None, description="settles_within: the level to settle at.")
+    within: Optional[float] = Field(None, description="settles_within, responds_within: seconds after `after`.")
+    after: Optional[Union[float, Dict[str, Union[int, str]]]] = Field(None, description=(
+        "A time in seconds after t0, or a step: {'step': 4} (a step index), {'step': 'power_on'} (the first step of that call) "
+        "or {'line': 12} (the first step on that line of `source`). Default t0."))
+    edge: Optional[Literal["rising", "falling"]] = Field(None, description="responds_within: the edge direction.")
+    period: Optional[float] = Field(None, description="cycle_time: the expected period, seconds.")
+
+
+class SequenceCheckOutcome(BaseModel):
+    check: str
+    signal: str = ""
+    status: Literal["passed", "failed", "inconclusive"] = Field(description="inconclusive: the capture did not hold what the check needed (no capture, a failed capture, a window outside it).")
+    measured: Optional[float] = Field(None, description="The measured value: a fraction in the window, a settling or response time in seconds, the worst period error or the worst step deviation.")
+    expected: str = ""
+    message: str = ""
+    at_us: Optional[float] = Field(None, description="Where it failed, microseconds after t0.")
+
+
 class SequenceRunResult(BaseModel):
     status: str = Field(description="done, failed, aborted or refused.")
     verdict: str = Field(description="passed, failed (a DUT fault), error (a bench fault) or inconclusive.")
@@ -1326,6 +1381,9 @@ class SequenceRunResult(BaseModel):
     timing: Optional[SequenceTimingRow] = Field(None, description="Summary of the bounded steps; null when the pod reports none (firmware without timing levels).")
     trigger_out: Optional[SequenceTriggerOut] = Field(None, description="The trigger_out option's pulse; null without the option.")
     mark_steps: Optional[int] = Field(None, description="The LA channel the mark_steps option toggled; null without the option.")
+    verdict_reason: str = Field("", description="Why the verdict is inconclusive (empty otherwise).")
+    capture: Optional[SequenceCaptureRow] = Field(None, description="Measured runs: what the capture holds; null without the capture argument.")
+    capture_checks: List[SequenceCheckOutcome] = Field(default_factory=list, description="The `checks` you asked for, evaluated on the capture. A failed one is also a fault and sets the verdict.")
     attempts: int = Field(1, description="Runs made (more than 1 when a retry policy ran it again).")
     run_id: int = 0
     table: str = Field(description="The steps as a text table (times in ms or us).")
@@ -1357,5 +1415,9 @@ class SequenceCheckResult(BaseModel):
         None, description="Planned steps for the `args` given (offline engine only); null without `args`.")
     duration_us: Optional[float] = Field(None, description="Planned end of the body, microseconds.")
     refusals: List[Dict[str, Any]] = Field(default_factory=list)
+    capture_window: Optional[Dict[str, Any]] = Field(None, description=(
+        "With `capture` and args (offline engine): the planned capture window: la_rate_hz, la_samples (kept), "
+        "la_window_samples (the window needs), la_t0_sample, start_us and stop_us from t0, pre_us, post_us, "
+        "truncated (the sample memory is shorter than the window) and error."))
     table: str = Field("", description="The timeline as a text table.")
     note: str = Field("", description="What was not done and why (for example no timeline without wasmtime).")

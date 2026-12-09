@@ -15,6 +15,13 @@ Needs the embeddedci release that has timed sequences (raise the `embeddedci` pi
   pod's schedule check. A schedule conflict (BP0110, `SequenceScheduleError`) and an unmet `require`
   (BP0111, `SequenceLevelError`) are tool errors at the step's line. A late bounded step is a `timing` fault
   (a warning by default).
+- Measured runs (phase 3; needs the embeddedci release with them, which this branch is based on, and pod
+  firmware with `sequence_capture`): `run_sequence` takes `capture` (true or `{la, adc, pre, post, rate}`) and
+  `checks` (assert_timing, stays_in, settles_within, responds_within, cycle_time, evaluated on the capture).
+  Steps carry `measured_us`, `error_us`, `measured_width_us`, `measured_end_us`, `measured_ok` and `tol_us`;
+  the result has `capture` (rate, samples, t0 sample, truncated, error), `capture_checks`, `verdict_reason`
+  and the verdict (`inconclusive` when a check's data is missing). `check_sequence` takes `capture` and shows
+  the planned capture window.
 
 ## 4.0.12
 
