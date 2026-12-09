@@ -1,5 +1,34 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+Timed sequences, phase 1 (needs pod firmware with the `sequence` command; the SDK side is written
+against its documented messages). See `docs/sequences.md`.
+
+- `@on_pod`: a Python function that runs on the pod, on the pod's own clock. Calling it compiles it
+  on the pod (cached per connection), runs it, applies the fault policy and returns a
+  `SequenceResult` with the steps (`planned`, `issued`, `late`), faults, checks and a text
+  `timeline()`; `assert_timing(tol=...)` checks how late steps started. `on_pod_source(text)` is the
+  same for text built at run time.
+- Compile errors raise `SequenceCompileError` and point at your file and line, in the traceback and
+  in the pytest report.
+- `fn.check()` and `fn.timeline()` compile and plan without a pod, through the pod's compiler built as
+  WebAssembly. They need the optional extra `pip install 'embeddedci[offline]'` (wasmtime).
+- `with benchpod.sequence() as seq:` records SDK calls and runs them as one sequence; `seq.source`
+  shows the text.
+- A fault policy for what fails a test: categories, owners (bench or DUT), actions `fail`, `warn`,
+  `ignore` and `retry(n)`, set per step, per function, with `@pytest.mark.benchpod_faults`, with
+  `benchpod.faults.set()`, with `--benchpod-faults` or `[tool.benchpod.faults]` in `pyproject.toml`.
+  A bench fault is reported by pytest as ERROR, a DUT fault as FAILED; retries stay in the result.
+- New public names: `on_pod`, `on_pod_source`, `retry`, `FaultPolicy`, `SequenceRecorder`,
+  `SequenceResult`, `SequenceStep`, `SequenceFault`, `SequenceCheck`, `SequenceInfo`, `Timeline`,
+  `SequenceCompileError`, `SequenceSourceError`, `SequenceRecordError`, `SequenceFaultError`,
+  `SequenceBenchError`, `SequenceTimingError`, `BenchPodFaultWarning`, `EngineUnavailableError`,
+  `BenchPod.sequence()` and `BenchPod.faults`. The in-sequence names (`sleep`, `at`, `check`, `fail`,
+  `setup`, `ms`, `us`, ...) are in `embeddedci.benchpod.pod`.
+- The built-in table the recorder uses (`sequences/builtins.json`) is a placeholder until the firmware's
+  generated table is synced with `scripts/sync-seq-builtins.sh`.
+
 ## 4.0.12
 
 Update the SDK and the MCP server together. Needs firmware 4.0.12 for the new features (BenchPod v4 only;
