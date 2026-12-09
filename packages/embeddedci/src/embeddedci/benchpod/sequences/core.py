@@ -33,10 +33,11 @@ from . import faults as _faults
 from .engine import load_engine
 from .faults import Resolver
 from .result import SequenceFault, SequenceResult, Timeline
-from .wire import NO_PROGRAM, SequenceWire, WireCompileError, error_name, gate_refusal, program_failure, wiring_map
+from .wire import (LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, SequenceWire, WireCompileError, error_name,
+                   gate_refusal, program_failure, run_options, timing_failure, wiring_map)
 
-__all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceSourceError",
-           "SequenceInfo"]
+__all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceScheduleError",
+           "SequenceLevelError", "SequenceSourceError", "SequenceInfo"]
 
 
 class SequenceCompileError(BenchPodError):
@@ -56,6 +57,32 @@ class SequenceCompileError(BenchPodError):
         self.col = col
         self.fix = fix
         self.code = code
+
+
+class SequenceScheduleError(SequenceCompileError):
+    """Two steps need the same resource at the same time (``BP0110``): two bounded writes closer than
+    they take on the FPGA link, a step train that starts while another runs, or a write that would
+    hold interrupts off for over 60 us. Nothing ran. A program error at the later step's line, like a
+    compile error; ``step`` and ``other`` number the two steps (``-1`` is the ``trigger_out``
+    option's pulse), ``resource`` is what they share. ``allow_overlap=True`` runs them anyway."""
+
+    def __init__(self, message: str, *, step: int = -1, other: int = -1, resource: str = "", **kw: Any) -> None:
+        super().__init__(message, **kw)
+        self.step = step
+        self.other = other
+        self.resource = resource
+
+
+class SequenceLevelError(SequenceCompileError):
+    """A step would run at a lower timing level than the run requires (``BP0111``): ``require="bounded"``
+    and the step's command runs best effort. Nothing ran. A program error at the step's line;
+    ``level`` is what the step would run at, ``required`` what the run asked for."""
+
+    def __init__(self, message: str, *, step: int = -1, level: str = "", required: str = "", **kw: Any) -> None:
+        super().__init__(message, **kw)
+        self.step = step
+        self.level = level
+        self.required = required
 
 
 class SequenceSourceError(BenchPodError, ValueError):
@@ -236,8 +263,14 @@ class OnPodFunction:
 
     def __init__(self, program: Program, *, faults: Optional[Mapping[str, Any]] = None,
                  timeout: Optional[float] = None, async_: Optional[bool] = None,
+                 require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
+                 allow_overlap: Optional[bool] = None,
                  wrapped: Optional[Callable[..., Any]] = None) -> None:
         self._program = program
+        #: The timing options sent with every run (``require``, ``trigger_out``, ``mark_steps``,
+        #: ``allow_overlap``), as the pod takes them; empty when none is set.
+        self.options = run_options(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
+                                   allow_overlap=allow_overlap)
         self.faults = dict(faults or {})
         _faults.parse_faults(self.faults)               # a bad policy fails at import, not mid-test
         if timeout is not None and not 0 < timeout <= 600:
@@ -275,7 +308,7 @@ class OnPodFunction:
         except SequenceCompileError as exc:
             raise_at(exc, self._program.filename, exc.line)
         return execute(bp, self._program, arguments, faults=self.faults, timeout=self.timeout,
-                       async_=self.async_)
+                       async_=self.async_, options=self.options)
 
     # -- offline ------------------------------------------------------------------------
 
@@ -292,14 +325,17 @@ class OnPodFunction:
     def timeline(self, *args: Any, wiring: Any = None, **kwargs: Any) -> Timeline:
         """The planned steps and times for these arguments, without a pod (the arguments are those
         after ``benchpod``). ``wiring`` is a :class:`~embeddedci.benchpod.Wiring` (or dict) that
-        names are resolved against. Needs ``pip install 'embeddedci[offline]'``. Print it for a
-        table."""
+        names are resolved against. The function's timing options (``require``, ``trigger_out``,
+        ``mark_steps``, ``allow_overlap``) apply: the plan shows each step's timing level, resource
+        and effect time, and raises :class:`SequenceScheduleError` or :class:`SequenceLevelError` for
+        a program the pod would refuse at prepare. Needs ``pip install 'embeddedci[offline]'``.
+        Print it for a table."""
         __tracebackhide__ = True
         arguments = self._program.bind(args, kwargs)
         w: Dict[str, Any] = {}
         if wiring is not None:
             w = wiring_map(wiring)
-        doc = load_engine().plan(self._program.source, arguments, w)
+        doc = load_engine().plan(self._program.source, arguments, w, _plannable_options(self.options, w))
         # The planner numbers lines from the start of the source; the user's file starts further down.
         shift = self._program.line_offset
         if doc.get("ok") is False and doc.get("line"):
@@ -313,30 +349,77 @@ class OnPodFunction:
         return f"<on_pod {self._program.name} ({self._program.filename}:{self._program.line_offset + 1})>"
 
 
+def _plannable_options(options: Mapping[str, Any], wiring: Mapping[str, str]) -> Dict[str, Any]:
+    """The run options for the offline plan. A ``trigger_out`` or ``mark_steps`` name the wiring
+    does not have (no wiring was given, or it lacks the name) stands in as a free LA channel: the
+    pin only carries the marker, so it changes no planned time, and the pod resolves the name when
+    the function runs."""
+    out = dict(options)
+    used = {int(str(v)[2:]) for v in wiring.values() if str(v)[:2].upper() == "LA" and str(v)[2:].isdigit()}
+    for key in ("trigger_out", "mark_steps"):
+        v = out.get(key)
+        if not isinstance(v, str) or v in wiring:
+            continue
+        t = v[2:] if v[:2].upper() == "LA" else v
+        if t.isdigit():
+            continue
+        free = [n for n in range(14, 0, -1) if n not in used]
+        if free:
+            out[key] = free[0]
+            used.add(free[0])
+    return out
+
+
 def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
     __tracebackhide__ = True
     if doc.get("ok") is False:
-        raise_at(compile_error(WireCompileError(str(doc.get("message") or doc.get("error") or "compile error"),
-                                                code=str(doc.get("code", "") or ""), line=int(doc.get("line") or 0),
-                                                col=int(doc.get("col") or 0), fix=str(doc.get("fix") or "")),
-                               program), *program.where(int(doc.get("line") or 0)))
+        name = str(doc.get("code", "") or "")
+        line = int(doc.get("line") or 0)
+        if name in (SCHEDULE_CONFLICT, LEVEL_NOT_MET):
+            values = {k: v for k, v in doc.items() if k not in ("ok", "code", "message", "fix")}
+            values.setdefault("detail", str(doc.get("message") or ""))
+            # The plan carries level and required (firmware ac3ef03a on); older engines did not:
+            # only require="bounded" refused a step in a plan, and it is a best-effort step it refused.
+            values.setdefault("level", "best_effort")
+            values.setdefault("required", "bounded")
+            failure = timing_failure(name, values, line=line)
+        else:
+            failure = WireCompileError(str(doc.get("message") or doc.get("error") or "compile error"),
+                                       code=name, line=line, col=int(doc.get("col") or 0),
+                                       fix=str(doc.get("fix") or ""))
+        raise_at(compile_error(failure, program), *program.where(line))
 
 
 def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileError:
     filename, line = program.where(exc.line)
-    return SequenceCompileError(exc.message, filename=filename, line=line if exc.line else 0, col=exc.col,
-                                fix=exc.fix, code=exc.code)
+    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=exc.fix,
+                              code=exc.code)
+    v = exc.values
+    if exc.name == SCHEDULE_CONFLICT:
+        return SequenceScheduleError(exc.message, step=_int(v.get("step")), other=_int(v.get("other")),
+                                     resource=str(v.get("resource") or ""), **kw)
+    if exc.name == LEVEL_NOT_MET:
+        return SequenceLevelError(exc.message, step=_int(v.get("step")), level=str(v.get("level") or ""),
+                                  required=str(v.get("required") or ""), **kw)
+    return SequenceCompileError(exc.message, **kw)
+
+
+def _int(v: Any) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) else -1
 
 
 @overload
 def on_pod(fn: Callable[..., Any]) -> OnPodFunction: ...
 @overload
 def on_pod(*, faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
-           async_: Optional[bool] = None) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
+           async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
+           mark_steps: Any = None, allow_overlap: Optional[bool] = None
+           ) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
 
 
 def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[str, Any]] = None,
-           timeout: Optional[float] = None, async_: Optional[bool] = None) -> Any:
+           timeout: Optional[float] = None, async_: Optional[bool] = None, require: Optional[str] = None,
+           trigger_out: Any = None, mark_steps: Any = None, allow_overlap: Optional[bool] = None) -> Any:
     """Make a function run on the pod. The first parameter is the pod (``bp``); calling the
     function runs it and returns a :class:`~embeddedci.benchpod.SequenceResult`.
 
@@ -349,6 +432,12 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     * ``timeout``: the longest body time in seconds (default 60, at most 600)
     * ``async_``: ``True`` runs it as a start-and-poll run, ``False`` waits for one reply, ``None``
       (default) picks by ``timeout``: async over 5 s on the cloud or 60 s elsewhere
+    * ``require``: ``"bounded"`` refuses the run (``BP0111``, :class:`SequenceLevelError`, at the
+      step's line) when a body step would run best effort. See "Timing levels" in the user guide
+    * ``trigger_out``: a pin that gets a 1 us pulse at t0, for a scope or logic analyzer
+    * ``mark_steps``: a pin that toggles with every timed body step
+    * ``allow_overlap``: ``True`` runs steps that collide on one resource (``BP0110``,
+      :class:`SequenceScheduleError`) and marks them in the result instead of refusing the run
 
     Examples (more in the user guide, "Timed sequences")::
 
@@ -395,14 +484,17 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
                 "function from its file. For text built at run time use on_pod_source(text).") from None
         text = textwrap.dedent("".join(lines))
         filename = inspect.getsourcefile(f) or inspect.getfile(f)
-        return _build(f.__name__, text, filename, first - 1, inspect.signature(f), faults, timeout, async_, f)
+        return _build(f.__name__, text, filename, first - 1, inspect.signature(f), faults, timeout, async_, f,
+                      dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
+                           allow_overlap=allow_overlap))
 
     return wrap(fn) if fn is not None else wrap
 
 
 def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int = 0,
                   faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
-                  async_: Optional[bool] = None) -> OnPodFunction:
+                  async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
+                  mark_steps: Any = None, allow_overlap: Optional[bool] = None) -> OnPodFunction:
     """The same as :func:`on_pod` for source text: a string, or a file the web app or CLI saved.
     ``filename`` and ``line_offset`` say where the text lives, so errors point there."""
     text = textwrap.dedent(source)
@@ -410,12 +502,14 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
     fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef)), None)
     if fn is None:
         raise SequenceSourceError("the source has no function definition")
-    return _build(fn.name, text, filename, line_offset, _signature_of_source(text), faults, timeout, async_, None)
+    return _build(fn.name, text, filename, line_offset, _signature_of_source(text), faults, timeout, async_, None,
+                  dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
+                       allow_overlap=allow_overlap))
 
 
 def _build(name: str, text: str, filename: str, line_offset: int, signature: inspect.Signature,
            faults: Optional[Mapping[str, Any]], timeout: Optional[float], async_: Optional[bool],
-           wrapped: Optional[Callable[..., Any]]) -> OnPodFunction:
+           wrapped: Optional[Callable[..., Any]], options: Optional[Mapping[str, Any]] = None) -> OnPodFunction:
     try:
         sent, step = extract_step_faults(text)
         for mapping in step.values():
@@ -427,7 +521,11 @@ def _build(name: str, text: str, filename: str, line_offset: int, signature: ins
         raise ValueError(f"{name}: {exc}") from None
     program = Program(name=name, source=sent, filename=filename, line_offset=line_offset,
                       step_faults={ln + line_offset: m for ln, m in step.items()}, signature=signature)
-    return OnPodFunction(program, faults=faults, timeout=timeout, async_=async_, wrapped=wrapped)
+    try:
+        return OnPodFunction(program, faults=faults, timeout=timeout, async_=async_, wrapped=wrapped,
+                             **dict(options or {}))
+    except ValueError as exc:
+        raise ValueError(f"{name}: {exc}") from None
 
 
 # -- running -----------------------------------------------------------------------------------
@@ -458,6 +556,25 @@ def _require_sequences(bp: Any) -> None:
             "`benchpod flash-self`", cmd="sequence", feature="sequences", firmware_version=fw)
 
 
+def _require_timing(bp: Any, options: Mapping[str, Any]) -> None:
+    """Refuse ahead when options are set and the pod's features table says its firmware does not
+    know them: it would run the program and ignore ``require`` and the rest."""
+    if not options:
+        return
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if getattr(caps, "features_rev", 0) and not caps.has("sequence_timing"):
+        from ..errors import UnsupportedFeatureError
+
+        fw = getattr(caps, "firmware_version", "") or "unknown"
+        raise UnsupportedFeatureError(
+            f"the sequence options {', '.join(sorted(options))} need newer pod firmware (this pod runs "
+            f"{fw}): update it with `benchpod flash-self`, or leave the options out",
+            cmd="sequence", feature="sequence_timing", firmware_version=fw)
+
+
 def _wiring_of(bp: Any) -> Dict[str, str]:
     """The connection's active wiring as the names a sequence resolves (empty when it has none)."""
     w = getattr(bp, "_wiring", None)
@@ -475,15 +592,16 @@ def _wiring_of(bp: Any) -> Dict[str, str]:
 _plans: Dict[Tuple[str, str], Optional[float]] = {}
 
 
-def _planned_seconds(program: Program, args: Mapping[str, Any], names: Mapping[str, str]) -> Optional[float]:
+def _planned_seconds(program: Program, args: Mapping[str, Any], names: Mapping[str, str],
+                     options: Optional[Mapping[str, Any]] = None) -> Optional[float]:
     """The planned length of the body, seconds, from the offline engine when this install has one
     (None when not: the run then goes by its ``timeout``). Cached per program, arguments and wiring."""
     import json
 
-    key = (program.key, json.dumps([args, names], sort_keys=True, default=str))
+    key = (program.key, json.dumps([args, names, options or {}], sort_keys=True, default=str))
     if key not in _plans:
         try:
-            doc = load_engine().plan(program.source, args, names)
+            doc = load_engine().plan(program.source, args, names, options)
             total = doc.get("total_us") if doc.get("ok") else None
             _plans[key] = None if total is None else float(total) / 1e6
         except Exception:                       # no wasmtime, no file, or a plan the pod will judge itself
@@ -517,23 +635,26 @@ def _failed(program: Program, status: str, fault: SequenceFault) -> SequenceResu
 
 
 def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, Any],
-             timeout: Optional[float], async_: Optional[bool]) -> SequenceResult:
+             timeout: Optional[float], async_: Optional[bool],
+             options: Optional[Mapping[str, Any]] = None) -> SequenceResult:
     """Compile if needed, run, read the result. A lost link or a refusal of the program becomes a
     fault in the result; anything else raises."""
     __tracebackhide__ = True
     names = _wiring_of(bp)
-    planned = _planned_seconds(program, args, names)
+    opts = dict(options or {})
+    _require_timing(bp, opts)
+    planned = _planned_seconds(program, args, names, opts)
     try:
         try:
             _ensure_compiled(bp, wire, program)
             doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names,
-                           planned_s=planned)
+                           planned_s=planned, options=opts)
         except FirmwareError as exc:
             if error_name(exc) != NO_PROGRAM:
                 raise
             _ensure_compiled(bp, wire, program, force=True)       # the pod dropped it: send it again
             doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names,
-                           planned_s=planned)
+                           planned_s=planned, options=opts)
     except WireCompileError as exc:
         raise_at(compile_error(exc, program), *program.where(exc.line))
         raise
@@ -568,7 +689,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
 
 def execute(bp: Any, program: Program, args: Mapping[str, Any], *, faults: Optional[Mapping[str, Any]] = None,
             timeout: Optional[float] = None, async_: Optional[bool] = None,
-            stacklevel: int = 4) -> SequenceResult:
+            options: Optional[Mapping[str, Any]] = None, stacklevel: int = 4) -> SequenceResult:
     """Run ``program`` on ``bp`` under the fault policy and return the result; raises
     :class:`~embeddedci.benchpod.SequenceFaultError` (or ``SequenceBenchError``, a bench fault) when the
     policy fails it."""
@@ -579,7 +700,7 @@ def execute(bp: Any, program: Program, args: Mapping[str, Any], *, faults: Optio
     attempt = 0
     while True:
         attempt += 1
-        result = run_once(bp, wire, program, args, timeout, async_)
+        result = run_once(bp, wire, program, args, timeout, async_, options)
         result.attempt = attempt
         outcome = _faults.apply(result, resolver)
         for f in result.faults:

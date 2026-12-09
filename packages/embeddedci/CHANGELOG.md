@@ -9,6 +9,9 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   `SequenceResult` with the steps (`planned`, `issued`, `late`), faults, checks and a text
   `timeline()`; `assert_timing(tol=...)` checks how late steps started. `on_pod_source(text)` is the
   same for text built at run time.
+- Bounded timing now also covers `dac_output` levels, `power_on`/`power_off` (`5v`, `external`), `can.write`,
+  `adc_read`, `spi.xfer`, `i2c.write`, `sensor.fault` and `sensor.fault_clear`, with the resources
+  `power_i2c`, `can1`, `adc` and `bus`; conditions in `docs/sequences.md`.
 - Compile errors raise `SequenceCompileError` and point at your file and line, in the traceback and
   in the pytest report.
 - `fn.check()` and `fn.timeline()` compile and plan without a pod, through the pod's compiler built as
@@ -32,6 +35,30 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   BP0109) and the features table (revision 30, feature `sequences`) are synced too.
 - A run sends the connection's wiring (names to LA channels and the supply), so pin names in a
   sequence resolve as they do in the SDK.
+
+Timed sequences, phase 2: timing levels (needs pod firmware with the `sequence_timing` feature, features
+revision 31). See "Timing levels" in `docs/sequences.md`.
+
+- Every body step runs `bounded` (only a prepared FPGA write at its deadline, within 2 us) or `best_effort`.
+  Today `gpio` on one pin, `gpio.pulse` / `la_step` and the new `trigger_out` run bounded.
+  `SequenceStep` has `level`, `resource`, `effect`, `masked`, `late_ns`, `conflict_with`, `trigger` and `chained`;
+  `SequenceResult` has `timing` (`SequenceTiming`) and `trigger_out` (`TriggerOut`); the text timelines
+  have a `level` column.
+- `@on_pod(require="bounded", trigger_out=pin, mark_steps=pin, allow_overlap=True)`, the same on
+  `on_pod_source()` and `benchpod.sequence()`. They are sent with the run; `fn.timeline()` passes them to the
+  offline plan, which now also shows level, resource and effect time per step and runs the pod's schedule
+  check.
+- `bp.trigger_out(pin, pulse, polarity, level)` in `@on_pod` bodies, and `benchpod.trigger_out(...)` in a
+  `with benchpod.sequence()` block.
+- A schedule conflict (`BP0110`) raises `SequenceScheduleError` and a level the run requires and a step does
+  not meet (`BP0111`) raises `SequenceLevelError`, both at the step's line like a compile error.
+- A late bounded step adds a fault of category `timing`; its default action is `warn`.
+- A gate refusal at prepare uses the `gate_code` the pod now sends with `BP0100` (the detail-text parse is
+  the fallback for older firmware).
+- Steps with no `sleep` or `at` between them chain (the pod moves the later one after the earlier one's write):
+  `chained` on the step and on the planned step.
+- Synced from the firmware: builtins table (`trigger_out`), WebAssembly compiler, error catalog (`BP0110`,
+  `BP0111`, `gate_code`), features table revision 31. The offline engine's `plan()` takes the run options.
 
 ## 4.0.12
 

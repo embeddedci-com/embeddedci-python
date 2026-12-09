@@ -5883,7 +5883,9 @@ class BenchPod:
     # -- timed sequences ------------------------------------------------------------------
 
     def sequence(self, *, faults: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None,
-                 async_: Optional[bool] = None) -> "SequenceRecorder":
+                 async_: Optional[bool] = None, require: Optional[str] = None,
+                 trigger_out: Union[Pin, int, str, None] = None, mark_steps: Union[Pin, int, str, None] = None,
+                 allow_overlap: Optional[bool] = None) -> "SequenceRecorder":
         """Record a few SDK calls and run them as one timed sequence on the pod::
 
             with benchpod.sequence() as seq:
@@ -5893,13 +5895,53 @@ class BenchPod:
             seq.result.assert_timing(tol=100e-6)
 
         On leaving the block the recorded commands are compiled and run (``seq.source`` shows the
-        text sent). ``faults``, ``timeout`` and ``async_`` are as in
-        :func:`~embeddedci.benchpod.on_pod`. Needs firmware with the ``sequence`` command. For
-        anything beyond a few straight-line steps write an ``@on_pod`` function.
+        text sent). ``faults``, ``timeout``, ``async_`` and the timing options ``require``,
+        ``trigger_out``, ``mark_steps`` and ``allow_overlap`` are as in
+        :func:`~embeddedci.benchpod.on_pod` (a pin option is a channel number, ``"LA5"`` or a
+        wiring name). Needs firmware with the ``sequence`` command. For anything beyond a few
+        straight-line steps write an ``@on_pod`` function.
         """
         from .sequences import SequenceRecorder
 
-        return SequenceRecorder(self, faults=faults, timeout=timeout, async_=async_)
+        if isinstance(trigger_out, Pin):
+            trigger_out = int(trigger_out)
+        if isinstance(mark_steps, Pin):
+            mark_steps = int(mark_steps)
+        return SequenceRecorder(self, faults=faults, timeout=timeout, async_=async_, require=require,
+                                trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap)
+
+    def trigger_out(self, la: Union[Pin, int, str], pulse: Optional[float] = None, *, polarity: str = "high",
+                    level: Optional[int] = None) -> None:
+        """A trigger step for a scope or logic analyzer: pulse LA ``la`` for ``pulse`` seconds
+        (default 1 us; ``polarity="low"`` pulses low on a pin that is already driven high), or with
+        ``level`` drive it (``1`` asserts it, ``0`` puts it back to idle). It always runs at the
+        ``bounded`` timing level inside a sequence, and is a sequence step only: use it in a
+        ``with benchpod.sequence()`` block (an ``@on_pod`` function writes ``bp.trigger_out(...)``).
+        Outside one it raises :class:`~embeddedci.benchpod.SequenceRecordError`; for a single pulse
+        use ``benchpod.gpio(la).pulse(width)``."""
+        from .sequences import SequenceRecordError
+
+        if polarity not in ("high", "low"):
+            raise ValueError(f"polarity is 'high' or 'low', got {polarity!r}")
+        if pulse is not None and (isinstance(pulse, bool) or not isinstance(pulse, (int, float)) or pulse <= 0):
+            raise ValueError(f"pulse is a width in seconds greater than 0, got {pulse!r}")
+        if level is not None and level not in (0, 1):
+            raise ValueError(f"level is 0 or 1, got {level!r}")
+        if pulse is not None and level is not None:
+            raise ValueError("give a pulse or a level, not both")
+        rec = self._recorder
+        if rec is None or not rec.recording():
+            raise SequenceRecordError(
+                "trigger_out is a step of a timed sequence: call it inside `with benchpod.sequence()` or write "
+                "bp.trigger_out(...) in an @on_pod function. For a single pulse outside a sequence use "
+                "benchpod.gpio(pin).pulse(width).")
+        req: Dict[str, Any] = {"cmd": "gpio", "la": self._resolve_las(la)[0], "trigger": True,
+                               "polarity": polarity}
+        if pulse is not None:
+            req["pulse_us"] = round(pulse * 1e6)
+        if level is not None:
+            req["level"] = level
+        self.command(req)
 
     @property
     def faults(self) -> "FaultPolicy":

@@ -708,6 +708,8 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0107": (FirmwareError, _NO_FIELDS),                   # seq_table_mismatch
     "BP0108": (FirmwareError, _NO_FIELDS),                   # seq_blob_missing
     "BP0109": (FirmwareError, _NO_FIELDS),                   # seq_result_gone
+    "BP0110": (FirmwareError, _NO_FIELDS),                   # seq_schedule_conflict {step, line, other, resource, detail}
+    "BP0111": (FirmwareError, _NO_FIELDS),                   # seq_level_not_met {step, line, level, required}
 }
 
 

@@ -122,14 +122,14 @@ def test_no_marker_after_the_marked_tests(bp, pod):
     with pytest.raises(AssertionError):
         seq(bp)
 
-@pytest.mark.benchpod_faults(timing="fail")
+@pytest.mark.benchpod_faults(capture="fail")
 def test_bad_marker(bp):
     pass
 ''')
     res = run(pytester)
     res.assert_outcomes(passed=4, errors=1)
     res.stdout.fnmatch_lines(["*BenchPodFaultWarning*NACK*"])
-    res.stdout.fnmatch_lines(["*benchpod_faults marker*timing*"])
+    res.stdout.fnmatch_lines(["*benchpod_faults marker*capture*"])
 
 
 def test_command_line_and_pyproject(pytester):
@@ -158,9 +158,9 @@ def test_level(bp, pod):
 '''
     suite(pytester, tests, pyproject='[tool.embeddedci.faults]\nbus = "ignore"\n')
     run(pytester).assert_outcomes(passed=1)
-    (pytester.path / "pyproject.toml").write_text('[tool.benchpod.faults]\ntiming = "fail"\n')
+    (pytester.path / "pyproject.toml").write_text('[tool.benchpod.faults]\ncapture = "fail"\n')
     res = run(pytester)
-    assert res.ret != 0 and "timing" in (res.stdout.str() + res.stderr.str())
+    assert res.ret != 0 and "capture" in (res.stdout.str() + res.stderr.str())
 
 
 def test_session_level_and_bench_retry_from_the_command_line(pytester):

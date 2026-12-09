@@ -1,8 +1,8 @@
 """The fault policy: the test writer decides what fails a test.
 
 The pod reports every fault of a run; the SDK applies the policy. A fault has a **category**
-(``step_error``, ``expect``, ``bus``, ``power``, ``connection``, ``unsplit``, ``wait_timeout``,
-``start_timeout``; ``timing`` and ``capture`` come in a later release), an owner (the **bench**:
+(``step_error``, ``expect``, ``bus``, ``power``, ``connection``, ``timing``, ``unsplit``,
+``wait_timeout``, ``start_timeout``; ``capture`` comes in a later release), an owner (the **bench**:
 the pod or SDK side, or the **dut**) and sometimes a BP code. A policy maps them to an action:
 
 * ``"fail"``: the test fails (verdict ``failed`` for a DUT fault, ``error`` for a bench fault,
@@ -24,7 +24,11 @@ code (``"BP0042"``, the finest level). Where it is set, most specific first:
 6. the defaults (:data:`DEFAULTS`)
 
 ``bench=`` and ``dut=`` do not reach ``unsplit`` (a note that a step ran its whole command at its
-deadline, true of every step in this release): name it to change it.
+deadline, true of every best-effort step): name it to change it.
+
+``timing`` is a bounded step that started more than 2 us after its planned time. It is a bench
+fault whose default action is ``warn`` (the step ran; the run's status does not change): set
+``timing="fail"`` to make a late bounded step fail the test.
 
 Whatever the action, every fault and every attempt is kept in the result: ``ignore`` only means
 "not shown", and a retried pass keeps its failed attempts, so flakiness stays visible.
@@ -69,12 +73,12 @@ class SequenceBenchError(SequenceFaultError):
 #: Categories reported in this release, with their default action.
 DEFAULTS: Dict[str, str] = {
     "step_error": "fail", "expect": "fail", "bus": "fail", "power": "fail", "connection": "fail",
-    "wait_timeout": "fail", "start_timeout": "fail", "unsplit": "ignore",
+    "wait_timeout": "fail", "start_timeout": "fail", "timing": "warn", "unsplit": "ignore",
 }
 #: The categories you can set, in the order the docs list them.
 CATEGORIES: Tuple[str, ...] = tuple(DEFAULTS)
 #: Categories that exist but are not reported yet: setting one is an error, not a silent no-op.
-_LATER = {"timing": "timing faults arrive with bounded timing", "capture": "capture faults arrive with captures"}
+_LATER = {"capture": "capture faults arrive with captures"}
 _OWNERS = ("bench", "dut")
 _CODE = re.compile(r"^BP\d{4}$")
 _RETRY = re.compile(r"^retry\(\s*(\d+)\s*\)$")

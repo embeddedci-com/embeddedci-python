@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "table_hash": "0x658ED6D9",
+ "table_hash": "0x9AD1C405",
  "builtins": [
   {
    "name": "gpio.high",
@@ -197,6 +197,45 @@
    "class": "F",
    "returns": "none",
    "sdk": "BenchPod.la_step"
+  },
+  {
+   "name": "trigger_out",
+   "verb": "gpio",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    },
+    {
+     "name": "pulse",
+     "kind": "seconds",
+     "optional": true
+    },
+    {
+     "name": "polarity",
+     "kind": "string",
+     "values": [
+      "high",
+      "low"
+     ],
+     "default": "high"
+    },
+    {
+     "name": "level",
+     "kind": "int",
+     "optional": true
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "trigger": true,
+    "pulse_us": "$pulse|us",
+    "polarity": "$polarity",
+    "level": "$level"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.trigger_out"
   },
   {
    "name": "pull",
