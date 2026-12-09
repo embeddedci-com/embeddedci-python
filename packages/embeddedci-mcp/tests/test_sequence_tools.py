@@ -143,7 +143,7 @@ TIMED = '''def edge(bp):
     sleep(1 * ms)
     bp.gpio(3).low()
     sleep(100 * us)
-    bp.adc_read("ext")
+    bp.power_status()
 '''
 
 
@@ -152,7 +152,7 @@ def test_run_sequence_sends_the_timing_options_and_renders_the_level_fields(seq_
         "gpio.high": {"level": "bounded", "resource": "fpga", "effect_us": 0.2, "masked_ns": 12100, "late_ns": 120},
         "gpio.low": {"level": "bounded", "resource": "fpga", "effect_us": 1000.4, "masked_ns": 11800, "late_ns": 400,
                      "chained": True, "conflict_with": 0, "trigger": True},
-        "adc_read": {"level": "best_effort"},
+        "power_status": {"level": "best_effort"},
     }
     seq_pod.result_extra = {
         "timing": {"bounded_steps": 2, "max_late_us": 0.4, "max_late_step": 1, "max_masked_ns": 12100},
@@ -195,7 +195,7 @@ def test_run_sequence_schedule_conflict_and_level_refusals_are_tool_errors_at_th
     assert "SequenceScheduleError: line 4" in text and "collides with step 0 on fpga" in text
     assert "allow_overlap" in text
     seq_pod.run_error = firmware_error("", cmd="sequence", code="BP0111", values={
-        "step": 4, "line": 6, "level": "best_effort", "required": "bounded", "detail": "adc_read is not split"})
+        "step": 4, "line": 6, "level": "best_effort", "required": "bounded", "detail": "power_status is not split"})
     with pytest.raises(ToolError) as err:
         call("run_sequence", source=TIMED, require="bounded")
     assert "SequenceLevelError: line 6" in str(err.value) and "would run best effort" in str(err.value)
@@ -223,7 +223,7 @@ def test_check_sequence_shows_levels_and_runs_the_schedule_check():
     pytest.importorskip("wasmtime")
     r = call("check_sequence", source=TIMED, args={})
     assert [(s["command"], s["level"], s["resource"]) for s in r["timeline"]] == [
-        ("gpio.high", "bounded", "fpga"), ("gpio.low", "bounded", "fpga"), ("adc_read", "best_effort", "")]
+        ("gpio.high", "bounded", "fpga"), ("gpio.low", "bounded", "fpga"), ("power_status", "best_effort", "")]
     assert r["timeline"][0]["effect_us"] is not None and "level" in r["table"].splitlines()[0]
     with pytest.raises(ToolError) as err:
         call("check_sequence", source=TIMED, args={}, require="bounded")
