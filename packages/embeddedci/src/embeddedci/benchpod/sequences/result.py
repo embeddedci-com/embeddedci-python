@@ -50,8 +50,8 @@ class SequenceStep:
                    unsplit=bool(d.get("unsplit", False)), raw=dict(d))
 
 
-#: Who owns each fault category (plan: bench = the BenchPod or the SDK side, dut = the device
-#: under test). The pod reports the category; the owner picks verdict ``error`` or ``failed``.
+#: Who owns each fault category (bench = the BenchPod or the SDK side, dut = the device under
+#: test). The pod reports the category; the owner picks verdict ``error`` or ``failed``.
 FAULT_OWNERS = {
     "step_error": "bench", "timing": "bench", "start_timeout": "bench", "capture": "bench",
     "connection": "bench", "unsplit": "bench",

@@ -1,4 +1,4 @@
-"""A fake pod that speaks the ``sequence`` verb (spec: phase 1, sections 3.5 and 3.6), for the SDK's
+"""A fake pod that speaks the ``sequence`` verb (compile, run, status, result, abort), for the SDK's
 unit tests. It "compiles" with Python's ``ast`` (straight-line bodies, ``while`` and ``time.sleep``
 refused like the real compiler) and "runs" by walking the body: a step per call, ``sleep`` advancing
 the planned time."""

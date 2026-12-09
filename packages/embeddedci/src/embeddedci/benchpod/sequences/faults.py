@@ -66,7 +66,7 @@ class SequenceBenchError(SequenceFaultError):
     the device under test. pytest reports it as ERROR instead of FAILED."""
 
 
-#: Categories phase 1 reports, with their default action.
+#: Categories reported in this release, with their default action.
 DEFAULTS: Dict[str, str] = {
     "step_error": "fail", "expect": "fail", "bus": "fail", "power": "fail", "connection": "fail",
     "wait_timeout": "fail", "start_timeout": "fail", "unsplit": "ignore",

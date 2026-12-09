@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Timed sequences, phase 1 (needs pod firmware with the `sequence` command; the SDK side is written
+Timed sequences (needs pod firmware with the `sequence` command; the SDK side is written
 against its documented messages). See `docs/sequences.md`.
 
 - `@on_pod`: a Python function that runs on the pod, on the pod's own clock. Calling it compiles it
