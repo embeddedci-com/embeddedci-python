@@ -5,8 +5,9 @@ a normal Python function, and the pod runs each step at its deadline instead of 
 network round trip between steps. Use it when the order and the spacing of pin changes, power,
 CAN frames or UART bytes matter to the device under test.
 
-Timed sequences need pod firmware that has the `sequence` command. Older firmware raises
-`UnsupportedFeatureError`.
+Timed sequences need pod firmware with the `sequences` feature (the `sequence` command). On older
+firmware the call raises `UnsupportedFeatureError` before anything is sent; check ahead with
+`benchpod.supports("sequences")`.
 
 ## Three examples
 
@@ -38,7 +39,7 @@ from embeddedci.benchpod import on_pod, sleep, ms
 @on_pod
 def bootloader(bp):
     with setup():                           # untimed: open things before the clock starts
-        bp.uart.open(baud=115200)
+        bp.can.start(500000)
     try:                                    # the timed body
         bp.power_off()
         sleep(50 * ms)
@@ -47,7 +48,7 @@ def bootloader(bp):
         sleep(5 * ms)
         bp.gpio("NRST").pulse(2 * ms)
         sleep(2 * ms)
-        bp.uart.write(b"\x7f")              # the bootloader's sync byte
+        bp.can.write(0x7F, b"\x01")         # the bootloader's first request
     finally:                                # always runs, even after a fault
         bp.gpio("BOOT0").release()
 ```
@@ -72,14 +73,16 @@ def test_ready(benchpod):
     assert ready_after_power_on(benchpod, settle=15 * ms).value == 1
 ```
 
-In this release a read can only be returned or passed to `check`. Waiting for an event on the pod
-and branching on a read come in a later release.
+A read can be assigned (`v = bp.adc_read("ext")`), used in a `check(...)` condition and returned.
+Waiting for an event on the pod and branching on a read come in a later release.
 
 ## Calling a function
 
 `fn(benchpod, *args, **kwargs)` compiles the function on the pod (once per connection; it is sent
 again if the pod lost it), runs it, applies the fault policy and returns a `SequenceResult`.
-Arguments after `benchpod` are numbers, strings, bytes or lists of those.
+Arguments after `benchpod` are numbers, strings, bytes or lists of those. Pin and supply names
+(`"WAKE"`, `"uart_rx"`, `"supply"`) are resolved on the pod from the connection's wiring profile,
+which the SDK sends with every run; a pin can also be a number (`bp.gpio(5)`) or `"LA5"`.
 
 ```python
 @on_pod(faults={"bus": "warn"}, timeout=10, async_=None)
@@ -101,9 +104,13 @@ available it raises `SequenceSourceError`, which says to use `on_pod_source`.
 
 A sequence is a strict subset of Python: one function whose body has
 
-* calls on `bp` with the same names and arguments as the SDK: `bp.gpio("WAKE").high()`,
-  `.low()`, `.pulse(1 * ms)`, `.release()`, `bp.power_on("3v3")`, `bp.dac_output("5v", volts=1.5)`,
-  `bp.can.write(0x123, b"\x01")`, `bp.adc_read("ext")`
+* calls on `bp` that mirror SDK methods: `bp.gpio("WAKE").high()`, `.low()`, `.pulse(1 * ms)`,
+  `.release()`, `bp.power_on("3v3")`, `bp.dac_output("5v", volts=1.5)`,
+  `bp.can.write(0x123, b"\x01")`, `bp.i2c.write_read(0x48, b"\x00", 2)`, `bp.adc_read("ext")`.
+  Each call becomes exactly one pod command. The full list is the table in
+  `embeddedci/benchpod/sequences/builtins.json` (generated in the firmware, the same table the
+  pod compiles with). The SDK methods that have no call (flashing, `open_uart`, captures, `generate`,
+  `replay`, `wait_for_level`, ...) are listed in its `not_available` with the reason.
 * `sleep(1 * ms)` and `at(5 * ms)` (an absolute time since the start of the body; it must not go
   backwards)
 * `x = expr` with numbers and strings, `check(cond, "message")`, `fail("message")`, one `return`
@@ -116,8 +123,12 @@ calling one outside a sequence raises an error that points to `@on_pod`. (`impor
 import them, so it does not shadow your own `s`, `V` or `check`.)
 
 `if`, `for`, `while`, `import`, `class`, `lambda`, `time.sleep` and a name that is not a parameter
-are compile errors. Every command is run whole at its deadline in this release, and commands that
-cannot be timed (flashing, streams, firmware updates) are refused before anything moves.
+are compile errors. Every command is run whole at its deadline in this release. Before anything
+moves the pod checks every step against the same gates a single command meets (tier, leases,
+analog board, DAC limits). A step the program gets wrong (a bad argument, a name the wiring does
+not have, a call that is only for `setup()` in the timed body) raises `SequenceCompileError` at
+its line; a step a gate would refuse (the pod is leased, no analog board) is a `step_error` fault
+with the gate's own code, and nothing ran.
 
 A compile error points at your file and line, in the traceback and in the pytest report:
 
@@ -135,17 +146,22 @@ tl = pin_pulse.timeline(width=2 * ms)       # planned steps and times
 print(tl)
 ```
 
-`check()` and `timeline()` run the pod's compiler as WebAssembly in your process. They need the
-optional engine: `pip install 'embeddedci[offline]'`. Without it they raise
-`EngineUnavailableError` with that hint. Calling a function on a pod never needs it.
+`check()` and `timeline()` run the pod's compiler as WebAssembly in your process (the SDK carries
+the file, `sequences/sensor_def.wasm`; `sensor_def.wasm.json` beside it records the firmware commit
+it was built from). They need the optional engine: `pip install 'embeddedci[offline]'`. Without it
+they raise `EngineUnavailableError` with that hint. Calling a function on a pod never needs it.
 `timeline(*args, wiring=None, **kwargs)` takes the function's arguments and, optionally, a
-`Wiring` to resolve names against. It returns a `Timeline` (`steps`, `refusals`, `duration`).
+`Wiring` to resolve names against (without one, a name that is not a number is an error). It
+returns a `Timeline` with `steps` (each has `cmd`, the call such as `gpio.high`, `section`,
+`planned` and `request`, the JSON command the pod will send), `duration`, `total` and `refusals`
+(empty today: the planner reports a refusal as an error). It does not run the
+gate checks: those need the pod's state.
 
 ## The result
 
 ```python
 r = pin_pulse(benchpod)
-r.value, r.status           # what the function returned; done, failed, aborted or refused
+r.value, r.status           # what the function returned; done, failed or aborted
 r.verdict                   # passed, failed, error or inconclusive
 r.steps                     # SequenceStep: planned, issued, end, late (seconds), line, cmd, section, data
 r.faults, r.checks          # SequenceFault, SequenceCheck
@@ -186,10 +202,18 @@ policy for the calls inside. `benchpod.sequence(faults=..., timeout=..., async_=
 same options as `@on_pod` and returns a `SequenceRecorder`; its `recording()` says whether the
 current thread is inside the block (calls from other threads are sent as usual).
 
-Do your setup (pins as outputs, a UART, wiring) before the block. A call that has no sequence
-command, or needs a reply halfway, raises `SequenceRecordError` naming the command, and nothing
-runs. A recorded read returns an empty dict that is filled after the block. A step's reply is
-also in `seq.result.steps[i].data`. For anything longer, write a function.
+Do your setup (a bus, wiring) before the block. A call that has no sequence command, or needs a
+reply halfway, raises `SequenceRecordError` naming the command (and the reason, for the calls the
+table lists as not available), and nothing runs. A recorded read returns an empty dict that is
+filled after the block with the step's value: `{"value": 3.3}` for `adc_read` (volts). A step's
+reply is also in `seq.result.steps[i].data`. For anything longer, write a function.
+
+The SDK claims a pin (`benchpod.gpio(3)`: output, starting low) and sets its level in separate
+commands; in the block each is one call (`bp.gpio(3).low()`, then `bp.gpio(3).high()`). A level
+set on a pin claimed before the block is recorded with the pin's mode, which the recorder reads
+from the pod (it is the one command the block sends); claim an open-drain pin inside the block if
+the pod cannot say. A group (`gpio_pins`) becomes one call per pin. A pin read (`read_gpio`) has no
+pin in its command, so write that in an `@on_pod` function.
 
 ## Fault policy
 
@@ -197,7 +221,7 @@ The pod reports every fault of a run; the SDK decides what each one means for th
 
 | Category | Example | Owner | Default |
 |---|---|---|---|
-| `step_error` | the pod refused or failed a step | bench | fail |
+| `step_error` | the pod refused a step before it ran, or failed one (carries the code) | bench | fail |
 | `connection` | the link dropped mid-run (`finally` ran on the pod) | bench | fail |
 | `start_timeout` | a start trigger never came | bench | fail |
 | `unsplit` | a step ran its whole command at its deadline | bench | ignore |

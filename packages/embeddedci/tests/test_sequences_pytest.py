@@ -10,6 +10,7 @@ HERE = Path(__file__).parent
 
 CONFTEST = '''
 import json, sys
+import pytest
 sys.path.insert(0, {here!r})
 from seq_fake import SeqPod
 from embeddedci.benchpod import BenchPod
@@ -33,6 +34,7 @@ def suite(pytester, tests: str, pyproject: str = "") -> None:
 
 
 BASE = '''
+import pytest
 from embeddedci.benchpod import on_pod, sleep, ms
 
 @on_pod

@@ -206,12 +206,17 @@ class PlannedStep:
     planned: Optional[float] = None
     #: A refusal that needs no live pod (a step that cannot be timed, a time that goes backwards).
     refusal: str = ""
+    #: The JSON command the pod will send for the step (``{"cmd": "gpio", "la": 5, ...}``).
+    request: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "PlannedStep":
-        return cls(i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
-                   section=str(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
-                   refusal=str(d.get("refusal", "") or ""))
+        """``cmd`` is the call (``gpio.high``) when the engine names it, else the command's verb."""
+        req = d.get("request")
+        return cls(i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0),
+                   cmd=str(d.get("builtin") or d.get("cmd", "")),
+                   section=str(d.get("section") or d.get("sec") or "body"), planned=_sec(d.get("planned_us")),
+                   refusal=str(d.get("refusal", "") or ""), request=dict(req) if isinstance(req, dict) else {})
 
 
 @dataclass
@@ -220,17 +225,22 @@ class Timeline:
 
     steps: List[PlannedStep] = field(default_factory=list)
     refusals: List[Dict[str, Any]] = field(default_factory=list)
+    #: Where the body ends, seconds (a trailing ``sleep`` counts); None when the engine did not say.
+    total: Optional[float] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, doc: Mapping[str, Any]) -> "Timeline":
         return cls(steps=[PlannedStep.from_json(s) for s in doc.get("steps") or [] if isinstance(s, dict)],
-                   refusals=[r for r in doc.get("refusals") or [] if isinstance(r, dict)], raw=dict(doc))
+                   refusals=[r for r in doc.get("refusals") or [] if isinstance(r, dict)],
+                   total=_sec(doc.get("total_us")), raw=dict(doc))
 
     @property
     def duration(self) -> float:
-        """Planned time of the last step, seconds."""
-        return max((s.planned or 0.0 for s in self.steps), default=0.0)
+        """Planned end of the body, seconds: the engine's total when it gives one, else the time of
+        the last step."""
+        last = max((s.planned or 0.0 for s in self.steps if s.section != "setup"), default=0.0)
+        return max(last, self.total or 0.0)
 
     def __str__(self) -> str:
         rows = [("step", "line", "section", "command", "planned")]

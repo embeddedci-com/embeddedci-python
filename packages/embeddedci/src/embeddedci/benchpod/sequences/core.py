@@ -33,7 +33,7 @@ from . import faults as _faults
 from .engine import load_engine
 from .faults import Resolver
 from .result import SequenceFault, SequenceResult, Timeline
-from .wire import NO_PROGRAM, SequenceWire, WireCompileError, error_name
+from .wire import NO_PROGRAM, SequenceWire, WireCompileError, error_name, gate_refusal, program_failure, wiring_map
 
 __all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceSourceError",
            "SequenceInfo"]
@@ -298,11 +298,15 @@ class OnPodFunction:
         arguments = self._program.bind(args, kwargs)
         w: Dict[str, Any] = {}
         if wiring is not None:
-            from ..wiring import Wiring
-
-            w = Wiring.coerce(wiring).to_dict()
+            w = wiring_map(wiring)
         doc = load_engine().plan(self._program.source, arguments, w)
+        # The planner numbers lines from the start of the source; the user's file starts further down.
+        shift = self._program.line_offset
+        if doc.get("ok") is False and doc.get("line"):
+            doc = {**doc, "line": int(doc["line"]) + shift}
         _raise_if_error(doc, self._program)
+        doc = {**doc, "steps": [{**st, "line": int(st.get("line") or 0) + shift} if st.get("line") else st
+                                for st in doc.get("steps") or [] if isinstance(st, dict)]}
         return Timeline.from_json(doc)
 
     def __repr__(self) -> str:
@@ -438,10 +442,41 @@ def _loaded(bp: Any) -> Optional[str]:
     return getattr(bp, "_sequence_loaded", None)
 
 
+def _require_sequences(bp: Any) -> None:
+    """Refuse ahead when the pod's features table says its firmware has no ``sequence`` command. A pod
+    that reports no table revision is asked instead (its ``BP0002`` is handled by the caller)."""
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if getattr(caps, "features_rev", 0) and not caps.has("sequences"):
+        from ..errors import UnsupportedFeatureError
+
+        fw = getattr(caps, "firmware_version", "") or "unknown"
+        raise UnsupportedFeatureError(
+            f"timed sequences need newer pod firmware (this pod runs {fw}): update it with "
+            "`benchpod flash-self`", cmd="sequence", feature="sequences", firmware_version=fw)
+
+
+def _wiring_of(bp: Any) -> Dict[str, str]:
+    """The connection's active wiring as the names a sequence resolves (empty when it has none)."""
+    w = getattr(bp, "_wiring", None)
+    if w is None:
+        try:
+            w = bp.wiring
+        except Exception:                     # no profile to read: the pod falls back to its default
+            return {}
+    try:
+        return wiring_map(w)
+    except (TypeError, ValueError):
+        return {}
+
+
 def _ensure_compiled(bp: Any, wire: SequenceWire, program: Program, force: bool = False) -> None:
     """Compile on the pod unless this connection already holds this exact program."""
     if not force and _loaded(bp) == program.key:
         return
+    _require_sequences(bp)
     bp._sequence_loaded = None
     try:
         wire.compile(program.source, line_offset=program.line_offset)
@@ -465,15 +500,16 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     """Compile if needed, run, read the result. A lost link or a refusal of the program becomes a
     fault in the result; anything else raises."""
     __tracebackhide__ = True
+    names = _wiring_of(bp)
     try:
         try:
             _ensure_compiled(bp, wire, program)
-            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp))
+            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names)
         except FirmwareError as exc:
             if error_name(exc) != NO_PROGRAM:
                 raise
             _ensure_compiled(bp, wire, program, force=True)       # the pod dropped it: send it again
-            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp))
+            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names)
     except WireCompileError as exc:
         raise_at(compile_error(exc, program), *program.where(exc.line))
         raise
@@ -485,10 +521,20 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
         return _failed(program, "failed", SequenceFault(
             cat="connection", message=f"lost the pod during the run ({exc}); the pod runs `finally` itself"))
     except FirmwareError as exc:
-        # A refused program: the pod names the step and line in the refusal's values.
-        if "line" in (exc.values or {}) or "step" in (exc.values or {}):
-            v = exc.values
-            return _failed(program, "refused", SequenceFault(
+        # The pod checks every step before anything moves. A step the program gets wrong (a bad
+        # argument, an unknown name) is a compile error at its line; a step a gate would refuse (a
+        # lease, a limit, no analog board) is a fault in the result, with the gate's own code.
+        gate = gate_refusal(exc)
+        if gate is not None:
+            return _failed(program, "failed", SequenceFault(
+                cat="step_error", code=gate.code, message=gate.message, step=gate.step, line=gate.line))
+        failure = program_failure(exc)
+        if failure is not None:
+            raise_at(compile_error(failure, program), *program.where(failure.line))
+            raise
+        v = exc.values if isinstance(exc.values, Mapping) else {}
+        if "line" in v or "step" in v:
+            return _failed(program, "failed", SequenceFault(
                 cat="step_error", code=exc.code, message=str(exc), step=v.get("step"), line=v.get("line")))
         raise
     return SequenceResult.from_json(doc, source=program.source)

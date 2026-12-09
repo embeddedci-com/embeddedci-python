@@ -1481,6 +1481,7 @@
     "__fields__": [
       "steps",
       "refusals",
+      "total",
       "raw"
     ],
     "duration": "property",

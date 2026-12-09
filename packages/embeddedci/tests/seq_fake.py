@@ -13,8 +13,10 @@ from typing import Any, Dict, List, Optional
 from embeddedci.benchpod.errors import firmware_error
 
 UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "V": 1.0, "mV": 1e-3}
-NO_PROGRAM = "BP9001"
-COMPILE_ERROR = "BP9000"
+NO_PROGRAM = "BP0106"
+COMPILE_ERROR = "BP0097"
+#: The pod answers a result slice of at most this many bytes.
+RESULT_CHUNK = 600
 
 
 def _chain(node: ast.AST) -> str:
@@ -58,6 +60,9 @@ class SeqPod:
         self.aborted: List[int] = []
         self._polls: Dict[int, int] = {}
         self.step_data: Dict[str, Any] = {}
+        #: The mode la_pins answers for a pin (default output), and what the pod was asked to run with.
+        self.pin_modes: Dict[int, str] = {}
+        self.wirings: List[Any] = []
 
     # -- transport surface --
     def status(self) -> Dict[str, Any]:
@@ -75,6 +80,9 @@ class SeqPod:
             return {"version": "4.1.0", "board": "stm32h563", "analog": True, "nrst_pin": True, "gateware": 70,
                     "sensors_digital": True, "api": 2, "min_client_api": 2, "features_rev": 30,
                     "fpga_image": "loop", "hw": []}
+        if req["cmd"] == "la_pins":
+            return {"pins": [{"la": n, "function": "gpio", "gpio": self.pin_modes.get(n, "output"), "level": 0}
+                             for n in req.get("la") or []]}
         if req["cmd"] != "sequence":
             return {}
         return getattr(self, "op_" + req["op"])(req)
@@ -170,29 +178,29 @@ class SeqPod:
 
             raise ConnectionClosedError("closed")
         self.runs += 1
+        self.wirings.append(req.get("wiring"))
         run_id = self.runs
         self.replies[run_id] = self._result(run_id, req.get("args") or {})
         if req.get("async"):
             self._polls[run_id] = 0
-            return {"started": True, "run_id": run_id}
+            return {"started": True, "run_id": run_id, "status": "running"}
         return self._reply(run_id, 0)
 
     def _reply(self, run_id: int, offset: int) -> Dict[str, Any]:
-        text = json.dumps(self.replies[run_id], separators=(",", ":"))
-        if not self.result_chunk:
-            return self.replies[run_id] if offset == 0 else {"total": len(text), "offset": offset, "data": ""}
-        piece = text[offset:offset + self.result_chunk]
-        return {"run_id": run_id, "total": len(text), "offset": offset, "data": piece}
+        """A slice of the result text, like the pod: a sync run answers with the first one."""
+        doc = self.replies[run_id]
+        text = json.dumps(doc, separators=(",", ":"))
+        piece = text[offset:offset + (self.result_chunk or RESULT_CHUNK)]
+        return {"run_id": run_id, "status": doc["status"], "total": len(text), "offset": offset, "data": piece}
 
     def op_result(self, req: dict) -> Dict[str, Any]:
-        if self.result_chunk:
-            return self._reply(req["run_id"], req["offset"])
-        text = json.dumps(self.replies[req["run_id"]], separators=(",", ":"))
-        return {"total": len(text), "offset": 0, "data": text}
+        return self._reply(req["run_id"], req["offset"])
 
     def op_status(self, req: dict) -> Dict[str, Any]:
         n = self._polls[req["run_id"]] = self._polls.get(req["run_id"], 0) + 1
-        return {"running": n <= self.async_polls, "step": n, "elapsed_us": n * 1000, "done": n > self.async_polls}
+        done = n > self.async_polls
+        return {"program": True, "running": not done, "done": done, "run_id": req["run_id"], "step": n,
+                "status": "done" if done else "running", "elapsed_us": n * 1000}
 
     def op_abort(self, req: dict) -> Dict[str, Any]:
         self.aborted.append(req["run_id"])

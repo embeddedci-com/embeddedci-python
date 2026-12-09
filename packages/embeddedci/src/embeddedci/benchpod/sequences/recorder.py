@@ -34,7 +34,7 @@ __all__ = ["SequenceRecorder", "SequenceRecordError", "RecordedReply"]
 
 _PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: Commands the recorder lets through to the pod untouched: reads the SDK makes for itself.
-_PASSTHROUGH = frozenset({"status", "ping"})
+_PASSTHROUGH = frozenset({"status", "ping", "la_pins"})
 
 
 class SequenceRecordError(BenchPodError, ValueError):
@@ -88,6 +88,8 @@ class SequenceRecorder:
         self._owner: Optional[int] = None
         self._active = False
         self._program: Optional[Program] = None
+        #: Pin modes seen in the block (``{3: "output"}``): a level set after a claim has no mode of its own.
+        self._claims: Dict[int, str] = {}
         self.result: Optional[SequenceResult] = None
 
     # -- the block ------------------------------------------------------------------------
@@ -121,16 +123,73 @@ class SequenceRecorder:
         cmd = req.get("cmd")
         if cmd in _PASSTHROUGH:
             return None
-        m = _builtins.match(req)
-        if m is None:
-            raise SequenceRecordError(
-                f"the command {cmd!r} ({dict(req)}) is not a sequence command, so it cannot be recorded. Do it "
-                f"before the `with benchpod.sequence()` block, or write the sequence as an @on_pod function. "
-                f"Commands a sequence has: {', '.join(sorted(b.name for b in _builtins.table().builtins))}.")
-        reply = RecordedReply() if m.builtin.returns != "none" else None
-        self._entries.append(_Entry(self._section, _builtins.render(m), _call_site(),
-                                    dict(self._step_faults) if self._step_faults else None, reply))
+        reqs = self._gpio_requests(req) if cmd == "gpio" else [dict(req)]
+        site = _call_site()
+        reply: Optional[RecordedReply] = None
+        for one in reqs:
+            m = _builtins.match(one)
+            if m is None:
+                raise self._not_a_step(one)
+            reply = RecordedReply() if m.builtin.returns != "none" else None
+            self._entries.append(_Entry(self._section, _builtins.render(m), site,
+                                        dict(self._step_faults) if self._step_faults else None, reply))
         return reply if reply is not None else {}
+
+    @staticmethod
+    def _not_a_step(req: Mapping[str, Any]) -> "SequenceRecordError":
+        tbl = _builtins.table()
+        hint = ""
+        if req.get("cmd") == "gpio" and not req.get("la"):
+            hint = " A pin read names its pin in a sequence: write an @on_pod function with bp.gpio(pin).read()."
+        for item in tbl.not_available:
+            if item["name"] == req.get("cmd"):
+                hint = f" {item['name']}: {item['reason']}."
+        return SequenceRecordError(
+            f"the command {req.get('cmd')!r} ({dict(req)}) is not a sequence command, so it cannot be "
+            f"recorded.{hint} Do it before the `with benchpod.sequence()` block, or write the sequence as an "
+            f"@on_pod function. Commands a sequence has: {', '.join(sorted(b.name for b in tbl.builtins))}.")
+
+    def _pin_mode(self, la: int) -> str:
+        """The mode of a pin claimed before the block: the pod's own answer."""
+        if la in self._claims:
+            return self._claims[la]
+        try:
+            reply = self._pod.command({"cmd": "la_pins", "la": [la]})
+        except Exception:
+            reply = None
+        pins = reply.get("pins") if isinstance(reply, Mapping) else None
+        mode = next((p.get("gpio") for p in pins or [] if isinstance(p, Mapping) and p.get("la") == la), None)
+        if mode not in ("output", "open_drain"):
+            raise SequenceRecordError(
+                f"cannot tell whether LA{la} is a push-pull or an open-drain output, so a level on it cannot be "
+                f"recorded. Claim the pin inside the block: benchpod.gpio({la}, 'output') or "
+                f"benchpod.gpio({la}, 'open_drain').")
+        return str(mode)
+
+    def _gpio_requests(self, req: Mapping[str, Any]) -> List[Dict[str, Any]]:
+        """The SDK splits a pin into a claim (``mode``, level 0 for an output, released for an
+        open-drain) and later level sets (``level`` only). A sequence call is one request with both:
+        ``bp.gpio(3).high()``. A group (``la`` a list) becomes one request per pin."""
+        las = req.get("la")
+        if las is None:
+            return [dict(req)]
+        out: List[Dict[str, Any]] = []
+        for la in las if isinstance(las, (list, tuple)) else [las]:
+            one: Dict[str, Any] = {k: v for k, v in req.items() if v is not None}
+            one["la"] = la
+            mode, level = one.get("mode"), one.get("level")
+            if mode is None and level is not None and set(one) <= {"cmd", "la", "level"} and isinstance(la, int):
+                mode = self._pin_mode(la)
+            if mode in ("output", "open_drain"):
+                one["mode"] = mode
+                one["level"] = level if level is not None else (0 if mode == "output" else 1)
+            if isinstance(la, int):
+                if mode == "off":
+                    self._claims.pop(la, None)
+                elif mode is not None:
+                    self._claims[la] = str(mode)
+            out.append(one)
+        return out
 
     def sleep(self, seconds: float) -> None:
         """Wait ``seconds`` before the next recorded command: ``seq.sleep(1 * ms)``."""

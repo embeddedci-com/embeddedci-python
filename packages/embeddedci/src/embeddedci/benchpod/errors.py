@@ -695,6 +695,19 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0094": (FirmwareError, _NO_FIELDS),                       # duplicate_json_key {key}
     "BP0095": (FirmwareError, _NO_FIELDS),                       # prog_data_no_pull {la} (informational: a warning_code, not a refusal)
     "BP0096": (FirmwareError, _NO_FIELDS),                       # vref_dut_missing {mv}
+    "BP0097": (FirmwareError, _NO_FIELDS),                   # seq_compile_error
+    "BP0098": (FirmwareError, _NO_FIELDS),                   # seq_unknown_builtin
+    "BP0099": (FirmwareError, _NO_FIELDS),                   # seq_not_supported_yet
+    "BP0100": (FirmwareError, _NO_FIELDS),                   # seq_bad_argument
+    "BP0101": (FirmwareError, _NO_FIELDS),                   # seq_step_not_timed
+    "BP0102": (FirmwareError, _NO_FIELDS),                   # seq_time_backwards
+    "BP0103": (FirmwareError, _NO_FIELDS),                   # seq_too_long
+    "BP0104": (FirmwareError, _NO_FIELDS),                   # seq_too_many_steps
+    "BP0105": (PodBusyError, _NO_FIELDS),                   # seq_running
+    "BP0106": (FirmwareError, _NO_FIELDS),                   # seq_no_program
+    "BP0107": (FirmwareError, _NO_FIELDS),                   # seq_table_mismatch
+    "BP0108": (FirmwareError, _NO_FIELDS),                   # seq_blob_missing
+    "BP0109": (FirmwareError, _NO_FIELDS),                   # seq_result_gone
 }
 
 

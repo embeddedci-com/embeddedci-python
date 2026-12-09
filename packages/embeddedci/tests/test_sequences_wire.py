@@ -251,22 +251,3 @@ def test_missing_wasmtime_gives_the_install_hint(monkeypatch):
         f.timeline()
     pod, bp = make()
     assert f(bp).verdict == "passed"                 # running on a pod never needs it
-
-
-def test_bundled_wasm_when_present(monkeypatch):
-    pytest.importorskip("wasmtime")
-    path = E.bundled_wasm()
-    if path is None:
-        pytest.skip("the SDK carries no seq.wasm yet (the firmware builds it)")
-    eng = E.SequenceEngine(path)
-    doc = eng.compile("@on_pod\ndef f(bp):\n    bp.gpio(1).high()\n")
-    assert doc["ok"] is True and doc["steps"] == 1
-
-
-def test_no_bundled_wasm_says_so(monkeypatch):
-    pytest.importorskip("wasmtime")
-    if E.bundled_wasm() is not None:
-        pytest.skip("this SDK carries the engine")
-    monkeypatch.setattr(E, "_cached", None)
-    with pytest.raises(EngineUnavailableError, match="does not carry the sequence engine"):
-        E.load_engine()

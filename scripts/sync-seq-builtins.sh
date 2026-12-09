@@ -6,8 +6,7 @@
 #
 #   scripts/sync-seq-builtins.sh [path/to/benchpod-firmware]   # default: ../benchpod-firmware
 #
-# Until the firmware generates the file, the SDK ships a hand-written placeholder with the same
-# shape ("placeholder": true); this script replaces it.
+# Run scripts/sync-seq-wasm.sh from the same checkout: the table and the WASM compiler come from one build.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 fw="${1:-$here/../benchpod-firmware}"

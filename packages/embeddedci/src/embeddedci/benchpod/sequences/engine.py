@@ -12,8 +12,9 @@ copies each input into memory from ``sd_alloc``, makes the call, reads the JSON 
     seq_compile(src, src_len, line_offset: i32) -> len
     seq_plan(src, src_len, args, args_len, wiring, wiring_len) -> len
 
-``seq.wasm`` ships in the package once the firmware builds it. Until then :func:`load_engine`
-raises :class:`EngineUnavailableError` with a message that says so.
+``sensor_def.wasm`` ships in this folder (built in benchpod-firmware, the same file the sensor
+engine uses; ``sensor_def.wasm.json`` records the firmware commit and the sha256;
+``scripts/sync-seq-wasm.sh`` copies both). A pod's compiler is the same C code.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from ..errors import BenchPodError
 #: The install hint every missing-engine error carries.
 INSTALL_HINT = "pip install 'embeddedci[offline]'"
 #: File names tried in the package, in order.
-WASM_NAMES = ("seq.wasm", "sensor_def.wasm")
+WASM_NAMES = ("sensor_def.wasm",)
 
 
 class EngineUnavailableError(BenchPodError):
@@ -46,7 +47,7 @@ def _wasmtime() -> Any:
 
 
 def bundled_wasm() -> Optional[Path]:
-    """The WASM file shipped with the SDK, or None while the firmware does not build one."""
+    """The WASM file shipped with the SDK, or None when this install has none."""
     base = resources.files(__package__)
     for name in WASM_NAMES:
         ref = base.joinpath(name)
@@ -136,7 +137,7 @@ def load_engine(wasm: Union[str, bytes, Path, None] = None) -> SequenceEngine:
         path = bundled_wasm()
         if path is None:
             raise EngineUnavailableError(
-                "this SDK does not carry the sequence engine (seq.wasm) yet, so check() and "
+                "this install has no sequence engine file (sensor_def.wasm), so check() and "
                 "timeline() are not available offline; run the function on a pod instead")
         _cached = SequenceEngine(path)
     return _cached

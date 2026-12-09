@@ -163,17 +163,75 @@ def test_connection_lost_is_a_connection_fault():
     assert [f.cat for f in r.faults] == ["connection"] and "finally" in r.faults[0].message
 
 
-def test_refused_program_is_a_step_error():
+def test_a_gate_refusal_is_a_step_error_and_nothing_ran():
+    """The pod reports a gate refusal as BP0100 with the gate's code at the end of the detail."""
     pod, bp = make()
-    pod.run_error = firmware_error("", cmd="sequence", code="BP0099",
-                                   values={"step": 1, "line": pulse.line_offset + 5})
+    pod.run_error = firmware_error("", cmd="sequence", code="BP0100", values={
+        "step": 1, "line": pulse.line_offset + 5,
+        "detail": "step 1 (bp.dac_output) would be refused: this BenchPod has no analog front end BP0046"})
     from embeddedci.benchpod import SequenceBenchError
     with pytest.raises(SequenceBenchError) as ei:
         pulse(bp)
     f = ei.value.faults[0]
-    assert f.cat == "step_error" and f.step == 1 and f.code == "BP0099" and ei.value.result.status == "refused"
+    assert f.cat == "step_error" and f.step == 1 and f.code == "BP0046" and ei.value.result.status == "failed"
+    assert "no analog front end" in f.message
     last = traceback.extract_tb(ei.value.__traceback__)[-1]
     assert last.filename == __file__ and last.lineno == pulse.line_offset + 5
+
+
+@pytest.mark.parametrize("code,values,text", [
+    ("BP0100", {"step": 2, "line": 0, "detail": "step 2: width must be a time"}, "width must be a time"),
+    ("BP0101", {"step": 2, "line": 0, "name": "set_la_voltage"}, "set_la_voltage"),
+    ("BP0102", {"step": 2, "line": 0, "detail": "at(1 * ms) is before 2 ms"}, "is before 2 ms"),
+    ("BP0099", {"line": 0, "detail": "while loops"}, "while loops"),
+])
+def test_a_run_refusal_that_blames_the_program_is_a_compile_error_at_its_line(code, values, text):
+    pod, bp = make()
+    pod.run_error = firmware_error("", cmd="sequence", code=code, values={**values, "line": pulse.line_offset + 4})
+    with pytest.raises(SequenceCompileError, match=text) as ei:
+        pulse(bp)
+    assert ei.value.line == pulse.line_offset + 4 and ei.value.code == code
+    last = traceback.extract_tb(ei.value.__traceback__)[-1]
+    assert last.filename == __file__ and last.lineno == pulse.line_offset + 4
+
+
+def test_a_busy_pod_raises_as_it_is():
+    pod, bp = make()
+    pod.run_error = firmware_error("", cmd="sequence", code="BP0105", values={})
+    with pytest.raises(Exception) as ei:
+        pulse(bp)
+    assert getattr(ei.value, "code", "") == "BP0105"
+
+
+def test_the_run_carries_the_connections_wiring():
+    pod = SeqPod()
+    bp = BenchPod(transport=pod, lease=False, api_key="", api_base="", wiring={
+        "version": 2, "uart_rx": 3, "supply": "3v3",
+        "signals": [{"name": "WAKE", "la": 5, "direction": "output"}]})
+    pulse(bp)
+    assert pod.wirings[-1] == {"uart_rx": "LA3", "WAKE": "LA5", "supply": "3v3"}
+    plain, bp2 = make()
+    pulse(bp2)
+    assert plain.wirings[-1] in (None, {})                      # no profile: the pod uses its default
+
+
+def test_a_pod_without_the_sequences_feature_is_refused_before_anything_is_sent():
+    from embeddedci.benchpod.errors import UnsupportedFeatureError
+
+    pod, bp = make()
+    real = pod.command
+
+    def old_firmware(req):
+        out = real(req)
+        if req["cmd"] == "status":
+            out = {**out, "features_rev": 29}                    # a table revision before sequences
+        return out
+
+    pod.command = old_firmware
+    with pytest.raises(UnsupportedFeatureError, match="newer pod firmware") as ei:
+        pulse(bp)
+    assert ei.value.feature == "sequences"
+    assert not [q for q in pod.requests if q["cmd"] == "sequence"]
 
 
 def test_other_refusals_raise_as_they_are():

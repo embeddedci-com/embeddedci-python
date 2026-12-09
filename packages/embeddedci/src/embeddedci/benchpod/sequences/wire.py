@@ -4,8 +4,9 @@ This is the only module that knows the JSON of the verb (benchpod-firmware ``seq
 five ops::
 
     compile  {offset, total, data_b64, line_offset, dry_run}   upload and compile the source (chunked)
-    run      {args, timeout_s, async}                          run it: the result, or {run_id} when async
-    status   {run_id}                                          {running, step, elapsed_us, done}
+    run      {args, wiring, timeout_s, async}                  run it: the first slice of the result, or
+                                                               {started, run_id} when async
+    status   {run_id}                                          {program, running, done, step, status}
     result   {run_id, offset}                                  the result JSON in chunks {total, offset, data}
     abort    {run_id}                                          stop at the next step, run ``finally``
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional
@@ -46,6 +48,11 @@ POLL_GRACE_S = 15.0
 NO_PROGRAM = "seq_no_program"
 RESULT_GONE = "seq_result_gone"
 RUNNING = "seq_running"
+#: The refusals that say the program itself is wrong (the pod's compiler and prepare step): each
+#: carries the line, and most a message or detail, so they become a compile error at that line.
+PROGRAM_ERRORS = frozenset({
+    "seq_compile_error", "seq_unknown_builtin", "seq_not_supported_yet", "seq_bad_argument",
+    "seq_step_not_timed", "seq_time_backwards", "seq_too_long", "seq_too_many_steps"})
 
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
@@ -86,6 +93,66 @@ def error_name(exc: BaseException) -> str:
         return str(entry.get("name", ""))
     name = exc.values.get("name") if isinstance(exc.values, dict) else ""
     return str(name or "")
+
+
+_GATE_TEXT = re.compile(r"would be refused: (?P<why>.*?)\s*(?P<code>BP\d{4})?\s*$", re.S)
+
+
+@dataclass
+class GateRefusal:
+    """A step the pod's gates would refuse (a lease, no analog board, a DAC limit ...): nothing ran."""
+
+    code: str
+    message: str
+    step: Optional[int] = None
+    line: Optional[int] = None
+
+
+def gate_refusal(exc: BaseException) -> Optional[GateRefusal]:
+    """The gate refusal inside a ``run`` refusal, else None. The pod reports it as ``BP0100`` with
+    the step and line, and puts the gate's own code at the end of the detail text (the one place
+    the SDK reads message text: the pod has no field for it)."""
+    if not isinstance(exc, FirmwareError) or error_name(exc) != "seq_bad_argument":
+        return None
+    v = exc.values if isinstance(exc.values, Mapping) else {}
+    m = _GATE_TEXT.search(str(v.get("detail") or ""))
+    if m is None:
+        return None
+    step, line = v.get("step"), v.get("line")
+    return GateRefusal(code=m.group("code") or exc.code or "", message=str(v.get("detail")),
+                       step=int(step) if isinstance(step, int) else None,
+                       line=int(line) if isinstance(line, int) else None)
+
+
+def program_failure(exc: BaseException) -> Optional["WireCompileError"]:
+    """A :class:`WireCompileError` for a refusal that blames the program (:data:`PROGRAM_ERRORS`:
+    ``BP0097`` to ``BP0104``), else None. Works for a refusal of ``compile`` and of ``run``."""
+    if not isinstance(exc, FirmwareError) or error_name(exc) not in PROGRAM_ERRORS or gate_refusal(exc):
+        return None
+    v = exc.values if isinstance(exc.values, Mapping) else {}
+    try:
+        line, col = int(v.get("line") or 0), int(v.get("col") or 0)
+    except (TypeError, ValueError):
+        line = col = 0
+    text = str(v.get("message") or v.get("detail") or exc)
+    if exc.code != "BP0097" and v.get("name") and str(v["name"]) not in text:
+        text = f"{v['name']}: {text}"
+    return WireCompileError(text, code=exc.code or "", line=line, col=col, fix=str(v.get("fix") or ""))
+
+
+def wiring_map(wiring: Any) -> Dict[str, str]:
+    """The names a sequence can use, as the pod's ``run`` takes them: ``{"WAKE": "LA5",
+    "uart_rx": "LA3", "supply": "3v3"}``. ``wiring`` is a :class:`~embeddedci.benchpod.Wiring`, its
+    dict, or None."""
+    if wiring is None:
+        return {}
+    from ..wiring import Wiring
+
+    w = Wiring.coerce(wiring)
+    out = {name: f"LA{la}" for name, la in w.assignments()}
+    if w.supply:
+        out["supply"] = str(w.supply)
+    return out
 
 
 def _compile_failure(src: Any, code: str = "") -> Optional[WireCompileError]:
@@ -143,7 +210,7 @@ class SequenceWire:
             try:
                 reply = self._send("compile", **{k: v for k, v in req.items()})
             except FirmwareError as exc:
-                failure = _compile_failure(exc.values, exc.code)
+                failure = program_failure(exc) or _compile_failure(exc.values, exc.code)
                 if failure is not None:
                     raise failure from None
                 raise
@@ -155,9 +222,13 @@ class SequenceWire:
                             params=[p for p in d.get("params") or [] if isinstance(p, dict)],
                             steps=int(d.get("steps") or 0), raw=d)
 
-    def start(self, args: Mapping[str, Any], *, timeout_s: Optional[float], async_: bool) -> Dict[str, Any]:
-        """``run``: sync returns the result (or its first chunk), async ``{started, run_id}``."""
+    def start(self, args: Mapping[str, Any], *, timeout_s: Optional[float], async_: bool,
+              wiring: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+        """``run``: sync returns the first slice of the result, async ``{started, run_id}``.
+        ``wiring`` is the :func:`wiring_map` the pod resolves names with."""
         req: Dict[str, Any] = {"args": dict(args), "async": bool(async_)}
+        if wiring:
+            req["wiring"] = dict(wiring)
         if timeout_s is not None:
             req["timeout_s"] = timeout_s
         reply = self._send("run", **req)
@@ -190,6 +261,9 @@ class SequenceWire:
             if not isinstance(data, str):
                 raise BenchPodError(f"sequence result chunk at offset {got} has no data: {dict(chunk)!r}")
             total = int(chunk.get("total") or 0)
+            if not total:
+                raise BenchPodError(f"the pod has no result text for sequence run {run_id} (it ran out of "
+                                    "memory to write it): run the sequence again")
             parts.append(data)
             got += len(data.encode("utf-8"))
             chunk = None
@@ -205,7 +279,7 @@ class SequenceWire:
         return doc
 
     def run(self, args: Mapping[str, Any], *, timeout_s: Optional[float] = None,
-            async_: Optional[bool] = None, cloud: bool = False,
+            async_: Optional[bool] = None, cloud: bool = False, wiring: Optional[Mapping[str, str]] = None,
             on_poll: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
         """Run the loaded program and return its result JSON.
 
@@ -218,13 +292,13 @@ class SequenceWire:
         if async_ is None:
             limit = SYNC_LIMIT_CLOUD_S if cloud else SYNC_LIMIT_LOCAL_S
             async_ = (timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S) > limit
-        reply = self.start(args, timeout_s=timeout_s, async_=async_)
+        reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring)
         run_id = int(reply.get("run_id") or 0)
         if "data" in reply and "total" in reply:          # a sync result, first chunk
             return self.read_result(run_id, reply)
-        if "steps" in reply or reply.get("status") in ("done", "failed", "aborted", "refused"):
+        if "steps" in reply:
             reply.setdefault("run_id", run_id)
-            return dict(reply)                            # a sync result in one piece
+            return dict(reply)                            # a result in one piece
         if not run_id:
             raise BenchPodError(f"sequence run answered neither a result nor a run_id: {reply!r}")
         deadline = _clock() + (timeout_s or DEFAULT_TIMEOUT_S) + POLL_GRACE_S

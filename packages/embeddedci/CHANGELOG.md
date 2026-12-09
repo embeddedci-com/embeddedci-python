@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-Timed sequences (needs pod firmware with the `sequence` command; the SDK side is written
-against its documented messages). See `docs/sequences.md`.
+Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
 
 - `@on_pod`: a Python function that runs on the pod, on the pod's own clock. Calling it compiles it
   on the pod (cached per connection), runs it, applies the fault policy and returns a
@@ -26,8 +25,13 @@ against its documented messages). See `docs/sequences.md`.
   `SequenceBenchError`, `SequenceTimingError`, `BenchPodFaultWarning`, `EngineUnavailableError`,
   `BenchPod.sequence()` and `BenchPod.faults`. The in-sequence names (`sleep`, `at`, `check`, `fail`,
   `setup`, `ms`, `us`, ...) are in `embeddedci.benchpod.pod`.
-- The built-in table the recorder uses (`sequences/builtins.json`) is a placeholder until the firmware's
-  generated table is synced with `scripts/sync-seq-builtins.sh`.
+- The SDK carries the firmware's generated built-in table (`sequences/builtins.json`, which the recorder
+  uses to turn requests back into calls) and the sequence compiler built as WebAssembly
+  (`sequences/sensor_def.wasm` and `sensor_def.wasm.json`: firmware commit and sha256). Update both
+  with `scripts/sync-seq-builtins.sh` and `scripts/sync-seq-wasm.sh`; the error catalog (BP0097 to
+  BP0109) and the features table (revision 30, feature `sequences`) are synced too.
+- A run sends the connection's wiring (names to LA channels and the supply), so pin names in a
+  sequence resolve as they do in the SDK.
 
 ## 4.0.12
 
