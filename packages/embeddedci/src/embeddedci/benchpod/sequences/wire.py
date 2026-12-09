@@ -59,6 +59,8 @@ PROGRAM_ERRORS = frozenset({
 #: The refusals of the schedule check and of ``require``, which the SDK raises as their own classes.
 SCHEDULE_CONFLICT = "seq_schedule_conflict"
 LEVEL_NOT_MET = "seq_level_not_met"
+#: ``BP0113``: a ``wait_for`` step or ``start_on`` cannot use the FPGA's edge latch (step -1 is ``start_on``).
+WAIT_UNAVAILABLE = "seq_wait_unavailable"
 #: The levels ``require`` takes (``"hard"``: every body step must run hard, gateware 70 and later).
 REQUIRE_LEVELS = ("bounded", "hard")
 
@@ -169,11 +171,43 @@ def _pin_option(name: str, value: Any) -> str:
     return f"LA{int(value)}" if isinstance(value, int) else value
 
 
+#: The edges ``start_on`` takes.
+START_EDGES = ("rising", "falling", "edge")
+#: Longest ``start_timeout``, seconds (the pod takes up to 600000 ms).
+MAX_START_TIMEOUT_S = 600.0
+
+
+def start_on_option(value: Any) -> Dict[str, Any]:
+    """The ``start_on`` run option as the pod takes it (``{"la": "LA6", "edge": "rising"}``). ``value`` is
+    ``rising("TRIG")`` (or ``falling``, ``edge``), a bare pin (rising edge) or a dict ``{"la": pin, "edge": ...}``;
+    a pin is an LA channel number, ``"LA6"`` or a wiring name."""
+    from ..pod import _Edge
+
+    if isinstance(value, _Edge):
+        raise ValueError(f"start_on is an edge on a pin: write {value}(\"TRIG\") (a wiring name, an LA channel "
+                         f"number or 'LA6'), not the bare {value}")
+    if isinstance(value, Mapping):
+        pin, edge = value.get("la", value.get("pin")), value.get("edge", "rising")
+    elif isinstance(value, tuple) and len(value) == 2:      # EdgeSpec
+        pin, edge = value
+    else:
+        pin, edge = value, "rising"
+    if edge not in START_EDGES:
+        raise ValueError(f"start_on's edge is 'rising', 'falling' or 'edge', got {edge!r}")
+    try:
+        return {"la": _pin_option("start_on", pin), "edge": str(edge)}
+    except ValueError:
+        raise ValueError(f"start_on is an edge on a pin, such as rising('TRIG') or rising(6): a pin is an LA "
+                         f"channel number, 'LA6' or a wiring name, got {value!r}") from None
+
+
 def run_options(*, require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
-                allow_overlap: Optional[bool] = None) -> Dict[str, Any]:
+                allow_overlap: Optional[bool] = None, start_on: Any = None,
+                start_timeout: Optional[float] = None) -> Dict[str, Any]:
     """The timing options of a ``run`` as the pod takes them (``{"require": "bounded",
     "trigger_out": "LA9"}``); an option left out (None, or ``allow_overlap`` False) is not in the
-    dict. Raises :class:`ValueError` for a value the pod would not take."""
+    dict. ``start_on`` (an edge: ``rising("TRIG")``) and ``start_timeout`` (seconds) become ``start_on``
+    and ``start_timeout_ms``. Raises :class:`ValueError` for a value the pod would not take."""
     out: Dict[str, Any] = {}
     if require is not None:
         if require not in REQUIRE_LEVELS:
@@ -189,6 +223,15 @@ def run_options(*, require: Optional[str] = None, trigger_out: Any = None, mark_
             raise ValueError(f"allow_overlap is True or False, got {allow_overlap!r}")
         if allow_overlap:
             out["allow_overlap"] = True
+    if start_on is not None:
+        out["start_on"] = start_on_option(start_on)
+    if start_timeout is not None:
+        if start_on is None:
+            raise ValueError("start_timeout is how long start_on waits for its edge: set start_on too")
+        if (isinstance(start_timeout, bool) or not isinstance(start_timeout, (int, float))
+                or not 0 < start_timeout <= MAX_START_TIMEOUT_S):
+            raise ValueError(f"start_timeout is 0..{MAX_START_TIMEOUT_S:g} seconds (10 * s), got {start_timeout!r}")
+        out["start_timeout_ms"] = max(1, int(round(start_timeout * 1000)))
     return out
 
 

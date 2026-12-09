@@ -35,7 +35,7 @@ from .engine import load_engine
 from .faults import Resolver
 from .measure import CaptureSpec, SequenceCapture, measure_steps, parse_capture
 from .result import SequenceFault, SequenceResult, Timeline
-from .wire import (LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, SequenceWire, WireCompileError, error_name,
+from .wire import (LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, error_name,
                    gate_refusal, program_failure, run_options, timing_failure, wiring_map)
 
 __all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceScheduleError",
@@ -324,16 +324,16 @@ class OnPodFunction:
     def __init__(self, program: Program, *, faults: Optional[Mapping[str, Any]] = None,
                  timeout: Optional[float] = None, async_: Optional[bool] = None,
                  require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
-                 allow_overlap: Optional[bool] = None, capture: Any = None,
-                 wrapped: Optional[Callable[..., Any]] = None) -> None:
+                 allow_overlap: Optional[bool] = None, capture: Any = None, start_on: Any = None,
+                 start_timeout: Optional[float] = None, wrapped: Optional[Callable[..., Any]] = None) -> None:
         self._program = program
         #: The run's capture (``capture=``): a :class:`~embeddedci.benchpod.sequences.measure.CaptureSpec`
         #: or None.
         self.capture = parse_capture(capture)
         #: The timing options sent with every run (``require``, ``trigger_out``, ``mark_steps``,
-        #: ``allow_overlap``), as the pod takes them; empty when none is set.
+        #: ``allow_overlap``, ``start_on``, ``start_timeout_ms``), as the pod takes them; empty when none is set.
         self.options = run_options(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
-                                   allow_overlap=allow_overlap)
+                                   allow_overlap=allow_overlap, start_on=start_on, start_timeout=start_timeout)
         self.faults = dict(faults or {})
         _faults.parse_faults(self.faults)               # a bad policy fails at import, not mid-test
         if timeout is not None and not 0 < timeout <= 600:
@@ -413,23 +413,31 @@ class OnPodFunction:
 
 
 def _plannable_options(options: Mapping[str, Any], wiring: Mapping[str, str]) -> Dict[str, Any]:
-    """The run options for the offline plan. A ``trigger_out`` or ``mark_steps`` name the wiring
-    does not have (no wiring was given, or it lacks the name) stands in as a free LA channel: the
-    pin only carries the marker, so it changes no planned time, and the pod resolves the name when
-    the function runs."""
+    """The run options for the offline plan. A ``trigger_out``, ``mark_steps`` or ``start_on`` pin name the
+    wiring does not have (no wiring was given, or it lacks the name) stands in as a free LA channel: the
+    pin only carries the marker or the edge, so it changes no planned time, and the pod resolves the name
+    when the function runs."""
     out = dict(options)
     used = {int(str(v)[2:]) for v in wiring.values() if str(v)[:2].upper() == "LA" and str(v)[2:].isdigit()}
-    for key in ("trigger_out", "mark_steps"):
-        v = out.get(key)
+
+    def stand_in(v: Any) -> Any:
         if not isinstance(v, str) or v in wiring:
-            continue
+            return v
         t = v[2:] if v[:2].upper() == "LA" else v
         if t.isdigit():
-            continue
+            return v
         free = [n for n in range(14, 0, -1) if n not in used]
-        if free:
-            out[key] = free[0]
-            used.add(free[0])
+        if not free:
+            return v
+        used.add(free[0])
+        return free[0]
+
+    for key in ("trigger_out", "mark_steps"):
+        if key in out:
+            out[key] = stand_in(out[key])
+    so = out.get("start_on")
+    if isinstance(so, Mapping):
+        out["start_on"] = {**so, "la": stand_in(so.get("la"))}
     return out
 
 
@@ -476,14 +484,15 @@ def on_pod(fn: Callable[..., Any]) -> OnPodFunction: ...
 @overload
 def on_pod(*, faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
            async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
-           mark_steps: Any = None, allow_overlap: Optional[bool] = None, capture: Any = None
+           mark_steps: Any = None, allow_overlap: Optional[bool] = None, capture: Any = None,
+           start_on: Any = None, start_timeout: Optional[float] = None
            ) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
 
 
 def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[str, Any]] = None,
            timeout: Optional[float] = None, async_: Optional[bool] = None, require: Optional[str] = None,
            trigger_out: Any = None, mark_steps: Any = None, allow_overlap: Optional[bool] = None,
-           capture: Any = None) -> Any:
+           capture: Any = None, start_on: Any = None, start_timeout: Optional[float] = None) -> Any:
     """Make a function run on the pod. The first parameter is the pod (``bp``); calling the
     function runs it and returns a :class:`~embeddedci.benchpod.SequenceResult`.
 
@@ -507,6 +516,15 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
       "post": 1 * ms}``: the pod records its own pins during the run; the result has the traces
       (``r.capture``) and each step's ``measured`` time. Needs firmware with ``sequence_capture``.
       See "Measured runs" in the user guide
+    * ``start_on``: ``rising("TRIG")`` (or ``falling(pin)``, ``edge(pin)``; a bare pin means rising): the
+      run is prepared and armed, then t0 is that edge on the pin (a wiring name or LA channel). The first
+      step comes at least 60 us after it (2.06 ms when ``start_timeout`` is over 100 ms). Needs firmware with
+      ``sequence_wait``. See "Waiting for an edge" in the user guide
+    * ``start_timeout``: how long ``start_on`` waits, seconds (default 10, at most 600). No edge in time is a
+      ``start_timeout`` fault (owner bench, fails by default) and nothing ran
+
+    Inside the function ``bp.wait_for(rising("ACK"), timeout=10 * ms)`` waits for an edge on the pod, and the
+    steps after it keep their offsets from that edge.
 
     Examples (more in the user guide, "Timed sequences")::
 
@@ -557,7 +575,8 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
         filename = inspect.getsourcefile(f) or inspect.getfile(f)
         return _build(f.__name__, text, filename, first - 1, inspect.signature(f), faults, timeout, async_, f,
                       dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
-                           allow_overlap=allow_overlap, capture=capture))
+                           allow_overlap=allow_overlap, capture=capture, start_on=start_on,
+                           start_timeout=start_timeout))
 
     return wrap(fn) if fn is not None else wrap
 
@@ -566,7 +585,8 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
                   faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
                   async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
                   mark_steps: Any = None, allow_overlap: Optional[bool] = None,
-                  capture: Any = None) -> OnPodFunction:
+                  capture: Any = None, start_on: Any = None,
+                  start_timeout: Optional[float] = None) -> OnPodFunction:
     """The same as :func:`on_pod` for source text: a string, or a file the web app or CLI saved.
     ``filename`` and ``line_offset`` say where the text lives, so errors point there."""
     text = textwrap.dedent(source)
@@ -576,7 +596,8 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
         raise SequenceSourceError("the source has no function definition")
     return _build(fn.name, text, filename, line_offset, _signature_of_source(text), faults, timeout, async_, None,
                   dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
-                       allow_overlap=allow_overlap, capture=capture))
+                       allow_overlap=allow_overlap, capture=capture, start_on=start_on,
+                       start_timeout=start_timeout))
 
 
 def _build(name: str, text: str, filename: str, line_offset: int, signature: inspect.Signature,
@@ -639,6 +660,18 @@ def _require_timing(bp: Any, options: Mapping[str, Any]) -> None:
         caps = bp.capabilities
     except AttributeError:
         return
+    waits = sorted(k for k in options if k in ("start_on", "start_timeout_ms"))
+    if waits and getattr(caps, "features_rev", 0) and not caps.has("sequence_wait"):
+        from ..errors import UnsupportedFeatureError
+
+        fw = getattr(caps, "firmware_version", "") or "unknown"
+        raise UnsupportedFeatureError(
+            f"start_on needs newer pod firmware (this pod runs {fw}): update it with `benchpod flash-self`, "
+            "or leave start_on out",
+            cmd="sequence", feature="sequence_wait", firmware_version=fw)
+    options = {k: v for k, v in options.items() if k not in ("start_on", "start_timeout_ms")}
+    if not options:
+        return
     if getattr(caps, "features_rev", 0) and not caps.has("sequence_timing"):
         from ..errors import UnsupportedFeatureError
 
@@ -663,6 +696,24 @@ def _require_capture(bp: Any) -> None:
             f"a capture during a run (capture=) needs newer pod firmware (this pod runs {fw}): update it with "
             "`benchpod flash-self`, or leave capture out",
             cmd="sequence", feature="sequence_capture", firmware_version=fw)
+
+
+def _require_waits(bp: Any, program: "Program") -> None:
+    """Refuse ahead when the program has a ``wait_for`` and the pod's features table says its firmware has
+    no edge wait (its compiler would not know the call)."""
+    if "wait_for" not in program.source:
+        return
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if getattr(caps, "features_rev", 0) and not caps.has("sequence_wait"):
+        from ..errors import UnsupportedFeatureError
+
+        fw = getattr(caps, "firmware_version", "") or "unknown"
+        raise UnsupportedFeatureError(
+            f"bp.wait_for needs newer pod firmware (this pod runs {fw}): update it with `benchpod flash-self`",
+            cmd="sequence", feature="sequence_wait", firmware_version=fw)
 
 
 def _wiring_of(bp: Any) -> Dict[str, str]:
@@ -736,7 +787,8 @@ def _plan_steps(program: Program, args: Mapping[str, Any], names: Mapping[str, s
 
 def _driven_channels(plan: List[Dict[str, Any]], names: Mapping[str, str], options: Mapping[str, Any]) -> List[int]:
     """The LA channels a program drives (from its planned requests), plus the wiring's pins of the buses it
-    uses and the ``trigger_out`` and ``mark_steps`` pins."""
+    uses (a ``wait_for`` step's pin is in its request), and the ``trigger_out``, ``mark_steps`` and
+    ``start_on`` pins."""
     chans: set = set()
     buses = set()
     for p in plan:
@@ -764,6 +816,13 @@ def _driven_channels(plan: List[Dict[str, Any]], names: Mapping[str, str], optio
         v = names.get(v, v) if isinstance(v, str) else v
         if isinstance(v, str) and v[:2].upper() == "LA" and v[2:].isdigit():
             chans.add(int(v[2:]))
+    so = options.get("start_on")
+    v = so.get("la") if isinstance(so, Mapping) else None
+    v = names.get(v, v) if isinstance(v, str) else v
+    if isinstance(v, str) and v[:2].upper() == "LA" and v[2:].isdigit():
+        chans.add(int(v[2:]))
+    elif isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 14:
+        chans.add(v)
     return sorted(chans)
 
 
@@ -874,6 +933,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     names = _wiring_of(bp)
     opts = dict(options or {})
     _require_timing(bp, opts)
+    _require_waits(bp, program)
     plan: List[Dict[str, Any]] = []
     if capture is not None:
         _require_capture(bp)
@@ -917,6 +977,13 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
             raise_at(compile_error(failure, program), *program.where(failure.line))
             raise
         v = exc.values if isinstance(exc.values, Mapping) else {}
+        if error_name(exc) == WAIT_UNAVAILABLE and v.get("step") == -1:
+            # start_on is not a step: say so, with the pod's detail and fix
+            fix = str(v.get("fix") or "")
+            return _failed(program, "failed", SequenceFault(
+                cat="step_error", code=exc.code, message=(
+                    f"start_on cannot wait for its edge ({v.get('reason')}): {v.get('detail')}"
+                    + (f"; {fix}" if fix else ""))))
         if "line" in v or "step" in v:
             return _failed(program, "failed", SequenceFault(
                 cat="step_error", code=exc.code, message=str(exc), step=v.get("step"), line=v.get("line")))

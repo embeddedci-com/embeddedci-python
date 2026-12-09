@@ -74,7 +74,7 @@ def test_ready(benchpod):
 ```
 
 A read can be assigned (`v = bp.adc_read("ext")`), used in a `check(...)` condition and returned.
-Waiting for an event on the pod and branching on a read come in a later release.
+Waiting for an edge on a pin is [`bp.wait_for`](#waiting-for-an-edge); branching on a read comes in a later release.
 
 ## Calling a function
 
@@ -303,6 +303,106 @@ failed or ended too late runs bounded at once, late, with `ran_bounded` on the s
 fault. The run still completes, but **these faults fail the test by default**, whatever the tolerance
 and unlike a late bounded step, which only warns. Relax it where you mean to:
 `faults={"timing": "warn"}`, or `timing(max_misses=N)` to let `N` through (see [Fault policy](#fault-policy)).
+
+## Waiting for an edge
+
+A sequence can wait for the DUT: `bp.wait_for(rising("READY"), timeout=10 * ms)` stops the body until
+that pin has the edge, and the steps after it are timed from the edge, on the pod's FPGA clock, not
+from the moment the wait began. Needs pod firmware with the `sequence_wait` feature (features revision 34,
+gateware 70 or later). `rising`, `falling` and `edge` (either edge) come from `embeddedci.benchpod.pod`
+(`rising` and `falling` also from `embeddedci.benchpod`); a pin is a wiring name, an LA channel number
+or `"LA5"`.
+
+```python
+from embeddedci.benchpod import on_pod, sleep, at, ms, us
+from embeddedci.benchpod.pod import rising
+
+@on_pod
+def handshake(bp):
+    try:
+        bp.gpio("WAKE").high()
+        bp.wait_for(rising("READY"), timeout=10 * ms)   # or falling(pin), edge(pin); wait_for("READY", edge="rising", timeout=...)
+        bp.gpio("BOOT0").high()                         # 60 us after ACK's edge (the reaction time)
+        sleep(100 * us)
+        bp.gpio("BOOT0").low()                          # 160 us after the edge
+        at(2 * ms)                                     # at() after a wait counts from its edge
+        bp.gpio("WAKE").low()
+    finally:
+        bp.gpio("WAKE").low()
+```
+
+The timeout is required (above 0, at most 600 s). The FPGA latches the first matching edge after the wait
+starts and timestamps it on its 24 MHz counter (2 to 3 clocks after the pin, the input's synchronizer), and
+the pod polls for it. A step 100 us after the edge happens 100 us after the edge, within the hard bound
+([Hard timing](#hard-timing)), however long the wait took.
+
+**Reaction time.** The first step after the wait comes at least **60 us** after the edge: the pod sees the
+edge within two status reads of the FPGA (about 26 us) and arms the next step (about 24 us for a `gpio`).
+A wait with a timeout over 100 ms lets the pod do other work between polls, so its reaction time is
+**2.06 ms**. A step planned closer to the edge moves to the reaction time and says `after_edge` (the steps
+after it move with it until the next `at()`). A step planned at the same time as the wait (right before it,
+with no `sleep()` between) gets the edge latch set just before it runs, so an edge that answers that step is
+never missed; that step runs bounded or best effort, not hard.
+
+**Result.** The wait is a step with `cmd == "wait_for"` (`r.waits` lists them; `step.is_wait`). It has
+`la`, `edge`, `timeout`, `planned`, `issued` (when the latch was set), `end` (when the pod saw the edge),
+`edge_time` (when the edge happened, seconds since t0), `waited` (from the latch to the edge) and `fpga_ts`
+(the edge on the FPGA counter, the scale of `timing.fpga.t0_ts`; `edge_from_poll` is True instead when the sync
+edges failed and the time is when the pod saw it). `seen_late` is set when the pod saw the edge later than its
+detection time (a step before the wait that raised the pin early in its write): the steps after the wait move
+by that much, so the first one keeps its reaction time. Times of the steps after a wait stay seconds from t0, so
+a step's `planned` is the edge plus its offset. `r.timeline()` shows each wait's edge and `waited` in a `note`
+column.
+
+```python
+r = handshake(bp)
+w = r.waits[0]
+w.edge_time, w.waited, w.fpga_ts      # 0.001204, 0.0012, 28884
+r.steps[2].planned                    # edge_time + 60 us, if BOOT0 was planned right after the wait
+```
+
+**Timeout.** No edge within the timeout is a `wait_timeout` fault (owner: the DUT, fails by default): the wait
+step says `ok=False`, the steps after it do not run and `finally` runs. Relax it with
+`faults={"wait_timeout": "warn"}` where an absent edge is acceptable.
+
+**Start on an edge.** `start_on` makes t0 the external edge: the pod prepares and arms the whole run, then
+waits for the edge, and the body's steps keep their times from it. The first step comes at least the reaction
+time after it (60 us, or 2.06 ms with the default `start_timeout`, which is over 100 ms: pass a
+`start_timeout` of 100 ms or less to get 60 us).
+
+```python
+@on_pod(start_on=rising("READY"), start_timeout=2 * s)
+def after_trigger(bp):
+    bp.gpio("BOOT0").high()
+    sleep(500 * us)
+    bp.gpio("BOOT0").low()
+
+r = after_trigger(bp)
+r.t0_source        # "start_on" ("timer" for a run without it)
+r.start_on         # StartOn(la=6, edge="rising", timeout=2.0, seen=True, waited=0.0034, seen_late=None)
+r.t0_edge_fpga_ts  # the edge on the FPGA counter
+```
+
+`start_on` takes `rising(pin)`, `falling(pin)`, `edge(pin)`, a bare pin (rising) or `{"la": pin, "edge": ...}`;
+`start_timeout` is in seconds (default 10, at most 600). No edge in time is a `start_timeout` fault (owner:
+the bench, fails by default) and nothing in the body ran (`finally` did). The run's `timeout` counts from
+t0's wait start, not the edge. `with benchpod.sequence(start_on=..., start_timeout=...)` takes both too.
+
+**What the pod refuses** (`BP0113` `seq_wait_unavailable`, nothing ran; a `step_error` fault with the pod's
+reason and fix): `gateware` (older than 70), `pin` (the pod drives the pin: an output, a bus or an emulation
+on it, or the run's `trigger_out` or `mark_steps` pin; a step that makes it an output before the wait fails the
+run at the wait), `trigger_out` (`start_on` with `trigger_out`: t0 is the external edge) and `capture`
+(`start_on` with a run's `capture`). A pin must be an input, so give the DUT's signal a pull (or drive it from
+the DUT) rather than from the pod.
+
+**Captures.** `wait_for` works with `capture=`: the window grows by the waits' timeouts. Without a rate the pod
+picks the fastest LA rate that holds that window, but not below 1 MS/s when the body has waits; a longer
+window is truncated (`capture.error` says where), since the edge usually comes long before the timeout. The
+default LA channels of a capture include each wait's pin (and `start_on`'s, where the pod allows it).
+
+**Offline.** `fn.check()` compiles waits; `fn.timeline(wiring=...)` shows each wait's level `wait`, its
+pin, edge and timeout in the `note` column, and the steps after it at their reaction time (`after_edge`),
+without a pod. A `start_on` pin the wiring lacks stands in for a free channel.
 
 ## Checking without a pod
 
@@ -624,6 +724,6 @@ them in the case's `sequence_runs`; the upload sends them with the run, for pass
   at its step's deadline, so its effect lands a few microseconds to a few hundred microseconds
   after its planned time, depending on the command. Read `late` and `level` in the result.
 * While a sequence runs, the pod answers other commands with `busy`; `status` still answers.
-* Straight-line bodies only: no `if`, loops or waits yet.
+* Straight-line bodies only: no `if` or loops yet. A wait stops the body at the edge ([Waiting for an edge](#waiting-for-an-edge)); the body has no way to branch on whether it came.
 * A run's capture holds 65 536 LA samples at 12 MS/s (5.4 ms), 2 097 152 from 3 MS/s down; see
   [Measured runs](#measured-runs).

@@ -19,9 +19,9 @@ Units are plain numbers in base units (seconds, volts, amps, hertz), so ``3 * ms
 
 from __future__ import annotations
 
-from typing import Any, NoReturn, Optional
+from typing import Any, NamedTuple, NoReturn, Optional
 
-__all__ = ["sleep", "at", "check", "fail", "setup",
+__all__ = ["sleep", "at", "check", "fail", "setup", "rising", "falling", "edge", "EdgeSpec",
            "s", "ms", "us", "ns", "V", "mV", "A", "mA", "uA", "Hz", "kHz", "MHz", "UNITS"]
 
 #: Seconds.
@@ -52,6 +52,37 @@ MHz = 1e6
 #: Every unit name the sequence language knows, with its value in base units.
 UNITS = {"s": s, "ms": ms, "us": us, "ns": ns, "V": V, "mV": mV, "A": A, "mA": mA, "uA": uA,
          "Hz": Hz, "kHz": kHz, "MHz": MHz}
+
+
+class EdgeSpec(NamedTuple):
+    """An edge on a pin: ``rising("ACK")`` is ``EdgeSpec("ACK", "rising")``. ``pin`` is a wiring name,
+    an LA channel number or ``"LA5"``; ``edge`` is ``"rising"``, ``"falling"`` or ``"edge"`` (either)."""
+
+    pin: Any
+    edge: str = "rising"
+
+
+class _Edge(str):
+    """``rising``, ``falling`` and ``edge``. Called with a pin they make an :class:`EdgeSpec`: in an
+    ``@on_pod`` body ``bp.wait_for(rising("ACK"), timeout=10 * ms)`` waits for that edge (the body is
+    compiled on the pod, Python never runs the call), and ``@on_pod(start_on=rising("TRIG"))`` starts
+    the run on one. They are also the plain strings ``"rising"``, ``"falling"`` and ``"edge"``, which
+    is how checks such as ``result.responds_within("READY", rising, within=1 * ms)`` take an edge."""
+
+    __slots__ = ()
+
+    def __call__(self, pin: Any) -> EdgeSpec:
+        if isinstance(pin, bool) or not isinstance(pin, (int, str)) or pin == "":
+            raise ValueError(f"{self}() takes a pin: a wiring name, an LA channel number or 'LA5', got {pin!r}")
+        return EdgeSpec(pin, str(self))
+
+
+#: ``rising(pin)``: the pin goes low to high.
+rising = _Edge("rising")
+#: ``falling(pin)``: the pin goes high to low.
+falling = _Edge("falling")
+#: ``edge(pin)``: either edge, whichever comes first.
+edge = _Edge("edge")
 
 
 def _only_on_the_pod(name: str) -> NoReturn:
