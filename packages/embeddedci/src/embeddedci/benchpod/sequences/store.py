@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Mapping
 from ..errors import BenchPodError
 from .checks import CheckResult
 from .measure import SequenceCapture
-from .result import (SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming, TriggerOut)
+from .result import (SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming, FpgaTiming, TriggerOut)
 
 __all__ = ["save_result", "load_result", "dump_result", "FORMAT", "VERSION"]
 
@@ -28,7 +28,8 @@ VERSION = 1
 
 
 def _plain(obj: Any) -> Dict[str, Any]:
-    return {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.name != "raw"}
+    out = {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.name != "raw"}
+    return {k: _plain(v) if dataclasses.is_dataclass(v) and not isinstance(v, type) else v for k, v in out.items()}
 
 
 def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]:
@@ -71,6 +72,16 @@ def save_result(r: SequenceResult, path: Any) -> str:
     return p
 
 
+def _build_timing(d: Mapping[str, Any]) -> SequenceTiming:
+    names = {f.name for f in dataclasses.fields(SequenceTiming) if f.init}
+    t = SequenceTiming(**{k: v for k, v in d.items() if k in names and k != "fpga"})
+    fpga = d.get("fpga")
+    if isinstance(fpga, Mapping):                    # older files have none
+        fn = {f.name for f in dataclasses.fields(FpgaTiming) if f.init}
+        t.fpga = FpgaTiming(**{k: v for k, v in fpga.items() if k in fn})
+    return t
+
+
 def _build(doc: Mapping[str, Any]) -> SequenceResult:
     def build(cls: Any, d: Mapping[str, Any]) -> Any:
         names = {f.name for f in dataclasses.fields(cls) if f.init}
@@ -83,7 +94,7 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
         steps=[build(SequenceStep, s) for s in doc.get("steps") or []],
         faults=[build(SequenceFault, f) for f in doc.get("faults") or []],
         checks=[build(SequenceCheck, c) for c in doc.get("checks") or []],
-        timing=build(SequenceTiming, doc["timing"]) if doc.get("timing") else None,
+        timing=_build_timing(doc["timing"]) if doc.get("timing") else None,
         trigger_out=build(TriggerOut, doc["trigger_out"]) if doc.get("trigger_out") else None,
         capture=SequenceCapture.from_saved(doc["capture"]) if doc.get("capture") else None,
         check_results=[build(CheckResult, c) for c in doc.get("check_results") or []])

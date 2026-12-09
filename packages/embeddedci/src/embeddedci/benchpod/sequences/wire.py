@@ -59,7 +59,7 @@ PROGRAM_ERRORS = frozenset({
 #: The refusals of the schedule check and of ``require``, which the SDK raises as their own classes.
 SCHEDULE_CONFLICT = "seq_schedule_conflict"
 LEVEL_NOT_MET = "seq_level_not_met"
-#: The levels ``require`` takes (``"hard"`` is refused by the pod until hardware-timed steps exist).
+#: The levels ``require`` takes (``"hard"``: every body step must run hard, gateware 70 and later).
 REQUIRE_LEVELS = ("bounded", "hard")
 
 _sleep: Callable[[float], None] = time.sleep
@@ -178,7 +178,7 @@ def run_options(*, require: Optional[str] = None, trigger_out: Any = None, mark_
     if require is not None:
         if require not in REQUIRE_LEVELS:
             raise ValueError(f"require must be 'bounded' (the pod refuses a step that would run best "
-                             f"effort), got {require!r}")
+                             f"effort) or 'hard' (it refuses a step that would run below hard), got {require!r}")
         out["require"] = require
     if trigger_out is not None:
         out["trigger_out"] = _pin_option("trigger_out", trigger_out)

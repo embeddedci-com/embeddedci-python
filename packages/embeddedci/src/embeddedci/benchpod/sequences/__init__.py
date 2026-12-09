@@ -12,12 +12,12 @@ from .faults import (Action, BenchPodFaultWarning, FaultPolicy, SequenceBenchErr
 from .measure import CaptureSpec, SequenceCapture
 from .recorder import RecordedReply, SequenceRecorder, SequenceRecordError
 from .result import (PlannedStep, SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
-                     SequenceTimingError, Timeline, TriggerOut)
+                     FpgaTiming, SequenceTimingError, Timeline, TriggerOut)
 
 __all__ = [
     "on_pod", "on_pod_source", "OnPodFunction", "SequenceInfo", "SequenceResult", "SequenceStep",
     "SequenceFault", "SequenceCheck", "SequenceTimingError", "SequenceCompileError", "SequenceSourceError",
-    "SequenceScheduleError", "SequenceLevelError", "SequenceTiming", "TriggerOut",
+    "SequenceScheduleError", "SequenceLevelError", "SequenceTiming", "FpgaTiming", "TriggerOut",
     "SequenceFaultError", "SequenceBenchError", "BenchPodFaultWarning", "FaultPolicy", "Action", "retry",
     "SequenceRecorder", "SequenceRecordError", "RecordedReply", "Timeline", "PlannedStep",
     "EngineUnavailableError", "SequenceEngine", "load_engine",

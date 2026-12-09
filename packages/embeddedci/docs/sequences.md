@@ -148,10 +148,11 @@ test_wake.py:12:5: time.sleep runs on the PC; use sleep(1 * ms) here
 
 ## Timing levels
 
-Every step of the timed body runs at one of two levels, and the result says which:
+Every step of the timed body runs at one of three levels, and the result says which:
 
 | Level | What happens at the step's deadline | The step starts within |
 |---|---|---|
+| `hard` | nothing on the CPU: a timer edge applies the FPGA frames armed before it (see [Hard timing](#hard-timing); gateware 70 and later) | one FPGA clock (41.7 ns), checked on the FPGA's timestamp |
 | `bounded` | only an FPGA write the pod built before the run, with interrupts masked | 2 us of its planned time |
 | `best_effort` | the step's whole command, as a single command would run | the command's own time (tens of us to ms) |
 
@@ -213,7 +214,7 @@ def test_wake_edge(benchpod):
 
 | Option | Value | Effect |
 |---|---|---|
-| `require` | `"bounded"` | refuse the run with `SequenceLevelError` (`BP0111`) at the first body step that would run best effort; nothing ran. `"hard"` comes with hardware-timed steps and is refused the same way (`required` is `"hard"`) until then. |
+| `require` | `"bounded"` | refuse the run with `SequenceLevelError` (`BP0111`) at the first body step that would run best effort; nothing ran. `"hard"` refuses it at the first body step that would run below hard (bounded or best effort; `required` is `"hard"`, `level` is what the step would run at). Hard needs gateware 70 and later and enough room between steps, see [Hard timing](#hard-timing). |
 | `trigger_out` | a pin | a 1 us high pulse on the pin at t0 (the first step of the body), for a scope or logic analyzer. When the first bounded step is within about 23 us of t0 the pulse rides in that step's write (the result's `trigger_out.with_step`) and lands a few us before t0 |
 | `mark_steps` | a pin | driven low before t0, then toggled with every body step: in the same write as a bounded step, as the step starts for a best-effort one, and driven low again when the body ends (done, failed or aborted). The mark edge of a bounded step comes about 7 us after the step's own edge |
 | `allow_overlap` | `True` | steps that collide on one resource run anyway and the later one is marked (`conflict_with`) instead of the run being refused. A write that would hold interrupts off over 60 us is always refused |
@@ -234,18 +235,74 @@ pod refuses it in `setup()` and `finally`. In a `with benchpod.sequence()` block
 
 ```python
 step = r.steps[0]
-step.level, step.resource               # "bounded", "fpga"
+step.level, step.resource               # "hard" or "bounded", "fpga"
 step.effect                             # seconds from t0 until the change reached the pin
 step.masked, step.late_ns               # how long interrupts were off; how late the write started
 step.conflict_with, step.trigger        # an allow_overlap pair; a trigger_out step
 step.chained                            # moved after the previous step (no sleep or at before it)
-t = r.timing                            # bounded_steps, max_late, max_late_step, max_masked, max_post
+step.fpga_ts, step.ran_bounded         # hard steps: the effect on the FPGA counter; arm failed, ran bounded
+step.guarantee_broken                   # a hard step off its plan by more than one FPGA clock
+t = r.timing                            # bounded_steps, hard_steps, max_late, max_late_step, max_masked, max_post
+t.fpga                                  # clk_hz, t0_ts, ppm, arm_ns, status_ns, slack_ns, prep_ns, check_ns, gap_ns
 p = r.trigger_out                       # the trigger_out option's pulse: la, issued, effect, late_ns, with_step
 ```
 
 `print(r.timeline())` has a `level` column. A bounded step that starts more than 2 us after its
 planned time adds a fault of category `timing`. Its default action is `warn`: the step ran, and
 `status` and the verdict do not change. Set `faults={"timing": "fail"}` to fail the test on it.
+
+## Hard timing
+
+With gateware 70 or later (every image has it) a bounded step whose write goes to the FPGA (`gpio`,
+`la_step`, `trigger_out`, `dac_output`, `adc_read`, `spi.xfer`, `i2c.write`, the sensor faults) runs
+`hard` when there is room for its arm. Before the deadline the pod writes the step's FPGA frames into the
+gateware's arm buffer over SPI, with interrupts on. At the deadline a timer compare raises a spare line
+to the FPGA through DMA; the FPGA applies the armed frames on that edge and timestamps it on its own
+24 MHz counter. Nothing is masked and the CPU is not involved at the deadline. Measured on the bench,
+hard steps land within +-0.05 us of their plan and bounded steps within 0.2 us.
+
+Before t0 the pod measures the FPGA clock against the sequence clock (the result's `timing.fpga.ppm`)
+and places every edge on the FPGA counter, so the drift between the two clocks does not add up over a
+long body.
+
+**Spacing.** The arm (about 8.3 us plus 2 us per frame byte) and the status read after it (about 15 us)
+need the FPGA link free. `gpio` steps about 41 us or more apart all run hard; closer steps alternate
+hard and bounded or stay bounded. Steps on I2C (power) or CAN, `setup()` and `finally` steps never
+run hard. On older gateware every step stays bounded. `require="hard"` refuses a run with a step
+that would not run hard, and names the step; `fn.timeline()` and `fn.check()` show the levels offline.
+
+```python
+@on_pod(require="hard")
+def strobe(bp):
+    bp.gpio("WAKE").high()
+    sleep(100 * us)
+    bp.gpio("WAKE").low()
+    sleep(100 * us)
+    bp.gpio("WAKE").high()
+
+r = strobe(bp)
+r.steps[0].level, r.steps[0].late_ns        # "hard", 30 (from the FPGA timestamp)
+r.timing.hard_steps, r.timing.fpga.ppm      # 3, 39.2
+```
+
+What the result says about a hard step: `level="hard"`, `late_ns` from the FPGA timestamp (the edge
+against the plan), `effect` (the plan plus `late_ns`), `fpga_ts` (the effect on the FPGA counter, in
+24 MHz clocks, on the same scale as `timing.fpga.t0_ts`) and `masked` of 0. `r.timing` adds
+`hard_steps` (`bounded_steps` counts the bounded ones only) and `fpga`, an `FpgaTiming` with `clk_hz`,
+`t0_ts`, `ppm` and the executor's own times over the hard steps, in nanoseconds: the longest arm
+(`arm_ns`) and status read (`status_ns`), the least time left between an arm's end and its edge
+(`slack_ns`), the longest preparation of a step (`prep_ns`) and its checks (`check_ns`), and the
+least time between a status read and the next arm (`gap_ns`). `timing.fpga` is `None` when the sync
+edges failed; the hard steps then ran bounded.
+
+**The guarantee.** A hard step whose timestamp is off its plan by more than 84 ns (one FPGA clock plus
+the counter's sync and the ratio's uncertainty), that was deferred because another frame was on the
+link, that collided with another step, was replaced, or was not applied as armed, adds a `timing` fault
+with `guarantee_broken` (`fault.guarantee_broken`, and the step says so too). A hard step whose arm
+failed or ended too late runs bounded at once, late, with `ran_bounded` on the step, and has the same
+fault. The run still completes, but **these faults fail the test by default**, whatever the tolerance
+and unlike a late bounded step, which only warns. Relax it where you mean to:
+`faults={"timing": "warn"}`, or `timing(max_misses=N)` to let `N` through (see [Fault policy](#fault-policy)).
 
 ## Checking without a pod
 
@@ -340,7 +397,7 @@ The pod reports every fault of a run; the SDK decides what each one means for th
 | `step_error` | the pod refused a step before it ran, or failed one (carries the code) | bench | fail |
 | `connection` | the link dropped mid-run (`finally` ran on the pod) | bench | fail |
 | `start_timeout` | a start trigger never came | bench | fail |
-| `timing` | a bounded step started more than 2 us after its planned time; a step outside a tolerance you gave | bench | warn (fail for a tolerance you gave) |
+| `timing` | a bounded step started more than 2 us after its planned time; a step outside a tolerance you gave; a hard step that broke its guarantee | bench | warn (fail for a tolerance you gave, and for a broken hard guarantee) |
 | `capture` | the run's capture failed or could not be read back | bench | warn |
 | `unsplit` | a step ran its whole command at its deadline | bench | ignore |
 | `expect` | a `check` or `fail` in the sequence | DUT | fail |
@@ -379,6 +436,9 @@ ERROR instead of FAILED, because the device under test is not to blame. `warn` r
 `BenchPodFaultWarning` (so `-W error::BenchPodFaultWarning` also works), as does each retried
 attempt. A run that stopped early with no failing fault has the verdict `inconclusive` and warns.
 
+A `timing` fault with `guarantee_broken` (a hard step that missed its guarantee, see
+[Hard timing](#hard-timing)) fails by default, whatever the tolerance; name `timing="warn"` or
+`timing(max_misses=N)` at the step, function, test, session or project level to allow it.
 A `timing` fault from a bounded step that started late is a warning by default (the step ran);
 `bench="fail"` or `timing="fail"` makes it fail the test. A `timing` fault from a tolerance you gave
 (`sleep(..., tol=)`, `assert_timing(tol=)`) fails by default. `timing(max_misses=N)` as the action
@@ -559,7 +619,8 @@ them in the case's `sequence_runs`; the upload sends them with the run, for pass
 ## Limits in this release
 
 * At most 16 KB of source and 512 steps; the body may run up to 60 s (`timeout` up to 600 s).
-* Only the commands in [Timing levels](#timing-levels) run bounded. Every other command runs whole
+* Only the commands in [Timing levels](#timing-levels) run bounded, and the ones that write the FPGA run
+  hard when the steps are about 41 us or more apart ([Hard timing](#hard-timing)). Every other command runs whole
   at its step's deadline, so its effect lands a few microseconds to a few hundred microseconds
   after its planned time, depending on the command. Read `late` and `level` in the result.
 * While a sequence runs, the pod answers other commands with `busy`; `status` still answers.

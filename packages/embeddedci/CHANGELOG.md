@@ -60,6 +60,23 @@ revision 31). See "Timing levels" in `docs/sequences.md`.
 - Synced from the firmware: builtins table (`trigger_out`), WebAssembly compiler, error catalog (`BP0110`,
   `BP0111`, `gate_code`), features table revision 31. The offline engine's `plan()` takes the run options.
 
+Timed sequences, phase 4: hard timing (needs pod firmware with the `sequence_hard` feature, features
+revision 33, and gateware 70 or later). See "Hard timing" in `docs/sequences.md`.
+
+- A step whose write goes to the FPGA runs `hard` when there is room for its arm (steps about 41 us or more
+  apart): the FPGA applies frames armed before the deadline on a timer edge, within one FPGA clock (84 ns
+  with the counter's sync), checked on its timestamp. Steps get `fpga_ts`, `ran_bounded`, `guarantee_broken`
+  and `hard`; `late_ns` comes from the FPGA timestamp.
+- `result.timing` has `hard_steps` and `fpga` (`FpgaTiming`: `clk_hz`, `t0_ts`, `ppm`, `arm_ns`, `status_ns`,
+  `slack_ns`, `prep_ns`, `check_ns`, `gap_ns`); `bounded_steps` counts the bounded steps only.
+- `require="hard"` (`BP0111`) refuses a run with a body step that would run below hard.
+- A `timing` fault with `guarantee_broken` (a hard step off its plan by more than one FPGA clock, deferred,
+  collided, replaced, not applied, or ran bounded) fails the test by default, whatever the tolerance; allow it
+  with `faults={"timing": "warn"}` or `timing(max_misses=N)`.
+- `fn.timeline()` and `fn.check()` plan hard steps offline. Synced from firmware 1ca9c35a: WebAssembly
+  compiler, error catalog, features table revision 33. Saved runs keep the new fields (files from before
+  load as before).
+
 ## 4.0.12
 
 Update the SDK and the MCP server together. Needs firmware 4.0.12 for the new features (BenchPod v4 only;

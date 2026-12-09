@@ -1,6 +1,6 @@
 {
   "file": "sensor_def.wasm",
-  "bytes": 321490,
-  "sha256": "19229fa6fe8b3e31655b000d71cbfc04a48712391244af86f0d78bd05cdd93a0",
-  "firmware_commit": "baa17d4b30b7a346bf8ef735a3c9501087fa2dd7"
+  "bytes": 323926,
+  "sha256": "5f62d332e633b9c1b01f53e752822c72305b4c5734543f5890a641c7adc64e99",
+  "firmware_commit": "1ca9c35a593f255caada5c869c1d99038c07ec29"
 }
