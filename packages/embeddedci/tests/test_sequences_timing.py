@@ -244,12 +244,13 @@ def test_a_schedule_conflict_is_a_program_error_at_the_steps_line():
 
 def test_a_level_refusal_is_a_program_error_at_the_steps_line():
     pod, bp = make()
-    pod.run_error = refusal("BP0111", step=2, line=blip.line_offset + 4, level="best_effort", required="bounded")
+    pod.run_error = refusal("BP0111", step=2, line=blip.line_offset + 4, level="best_effort", required="bounded",
+                            detail="adc_read is not split")
     with pytest.raises(SequenceLevelError) as ei:
         blip(bp)
     e = ei.value
     assert e.code == "BP0111" and (e.step, e.level, e.required) == (2, "best_effort", "bounded")
-    assert e.line == blip.line_offset + 4 and "would run best_effort" in str(e)
+    assert e.line == blip.line_offset + 4 and "would run best_effort" in str(e) and "adc_read is not split" in str(e)
     assert "drop require" in str(e)
 
 
@@ -317,11 +318,12 @@ def test_the_timeline_shows_level_resource_and_effect():
     assert [(s.cmd, s.level, s.resource) for s in tl.steps] == [
         ("gpio.high", "bounded", "fpga"), ("gpio.low", "bounded", "fpga"),
         ("trigger_out", "bounded", "stepper"), ("adc_read", "best_effort", "")]
-    assert tl.steps[0].effect == pytest.approx(6.5e-6) and tl.steps[3].effect is None
+    assert tl.steps[0].effect == pytest.approx(0.0, abs=1e-6) and tl.steps[3].effect is None
+    assert tl.steps[1].effect == pytest.approx(1e-3, abs=2e-6)       # the change reaches the pin at the planned time
     text = str(tl)
     head = text.splitlines()[0].split()
     assert head == ["step", "line", "section", "command", "level", "resource", "planned", "effect"]
-    assert "bounded" in text and "best_effort" in text and "6.5 us" in text
+    assert "bounded" in text and "best_effort" in text and "1.00" in text
 
 
 @needs_engine
@@ -329,22 +331,38 @@ def test_the_timeline_reports_a_schedule_conflict_at_its_line():
     @on_pod
     def tight(bp):
         bp.gpio("A").high()
+        sleep(1 * us)
         bp.gpio("B").low()
 
     with pytest.raises(SequenceScheduleError) as ei:
         tight.timeline(wiring=WIRING)
     e = ei.value
-    assert (e.step, e.other, e.resource) == (1, 0, "fpga") and e.line == tight.line_offset + 4
+    assert (e.step, e.other, e.resource) == (2, 0, "fpga") and e.line == tight.line_offset + 5
     assert e.filename == __file__ and "collides with step 0 on fpga" in str(e) and e.code == "BP0110"
-    assert traceback.extract_tb(e.__traceback__)[-1].lineno == tight.line_offset + 4
+    assert traceback.extract_tb(e.__traceback__)[-1].lineno == tight.line_offset + 5
 
     @on_pod(allow_overlap=True)
     def tight_ok(bp):
         bp.gpio("A").high()
+        sleep(1 * us)
         bp.gpio("B").low()
 
     tl = tight_ok.timeline(wiring=WIRING)
     assert [s.conflict_with for s in tl.steps] == [None, 0]
+
+
+@needs_engine
+def test_steps_with_nothing_between_them_chain_instead_of_conflicting():
+    @on_pod
+    def strobe(bp):
+        bp.gpio("A").high()
+        bp.gpio("A").low()
+
+    tl = strobe.timeline(wiring=WIRING)
+    a, b = tl.steps
+    assert a.chained is False and b.chained is True and a.planned == 0.0
+    assert 5e-6 < b.planned < 25e-6                         # moved after the first write plus the guard
+    assert "chained" not in str(tl) and b.level == "bounded"
 
 
 @needs_engine
@@ -354,7 +372,8 @@ def test_require_bounded_names_the_first_best_effort_step():
     with pytest.raises(SequenceLevelError) as ei:
         strict.timeline(wiring=WIRING)
     e = ei.value
-    assert e.code == "BP0111" and e.level == "best_effort" and e.required == "bounded" and e.step == 6   # sleeps count as steps
+    assert e.code == "BP0111" and e.level == "best_effort" and e.required == "bounded"
+    assert e.step == 6                                      # sleeps count as steps
     assert "adc_read" in open(__file__).read().splitlines()[e.line - 1]
 
     @on_pod(require="bounded")
@@ -378,8 +397,9 @@ def test_options_reach_the_plan_and_hard_is_not_available_yet():
     assert len(tl.steps) == 2 and all(s.level == "bounded" for s in tl.steps)
 
     hard = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", require="hard")
-    with pytest.raises(SequenceCompileError, match="phase 4"):
+    with pytest.raises(SequenceLevelError) as ei:
         hard.timeline()
+    assert ei.value.required == "hard" and "not available" in str(ei.value)
 
 
 @needs_engine

@@ -82,14 +82,16 @@ class SequenceStep:
     conflict_with: Optional[int] = None
     #: True for a ``trigger_out`` step.
     trigger: bool = False
+    #: True when the step had no ``sleep`` or ``at`` before it and the pod moved it after the previous
+    #: step on its resource (``planned`` is the moved time).
+    chained: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceStep":
         late_ns = _opt_int(d.get("late_ns"))
-        late = _sec(d.get("late_us"))
-        if late is None and late_ns is not None:
-            late = late_ns / 1e9
+        # late_us is whole microseconds; late_ns (bounded steps) is finer
+        late = late_ns / 1e9 if late_ns is not None else _sec(d.get("late_us"))
         return cls(i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
                    section=str(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
                    issued=_sec(d.get("issued_us")), end=_sec(d.get("end_us")),
@@ -98,7 +100,7 @@ class SequenceStep:
                    resource=str(d.get("resource", "") or ""), effect=_sec(d.get("effect_us")),
                    masked=_ns(d.get("masked_ns")), late_ns=late_ns,
                    conflict_with=_opt_int(d.get("conflict_with")), trigger=bool(d.get("trigger", False)),
-                   raw=dict(d))
+                   chained=bool(d.get("chained", False)), raw=dict(d))
 
     @property
     def bounded(self) -> bool:
@@ -184,13 +186,16 @@ class SequenceTiming:
     max_late_step: Optional[int] = None
     #: The longest the pod kept interrupts off for one bounded step's write.
     max_masked: Optional[float] = None
+    #: The longest stretch the pod spent recording steps' state between writes (it does that only when no
+    #: masked window is due within 50 us), when it reports it.
+    max_post: Optional[float] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceTiming":
         return cls(bounded_steps=int(d.get("bounded_steps", 0) or 0), max_late=_sec(d.get("max_late_us")),
                    max_late_step=_opt_int(d.get("max_late_step")), max_masked=_ns(d.get("max_masked_ns")),
-                   raw=dict(d))
+                   max_post=_ns(d.get("max_post_ns")), raw=dict(d))
 
 
 @dataclass
@@ -331,6 +336,9 @@ class PlannedStep:
     effect: Optional[float] = None
     #: With ``allow_overlap``: the step this one collides with.
     conflict_with: Optional[int] = None
+    #: True when the step has no ``sleep`` or ``at`` before it and the pod moved it after the previous
+    #: step on its resource (``planned`` is the moved time).
+    chained: bool = False
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "PlannedStep":
@@ -341,7 +349,8 @@ class PlannedStep:
                    section=str(d.get("section") or d.get("sec") or "body"), planned=_sec(d.get("planned_us")),
                    refusal=str(d.get("refusal", "") or ""), request=dict(req) if isinstance(req, dict) else {},
                    level=str(d.get("level", "") or ""), resource=str(d.get("resource", "") or ""),
-                   effect=_sec(d.get("effect_us")), conflict_with=_opt_int(d.get("conflict_with")))
+                   effect=_sec(d.get("effect_us")), conflict_with=_opt_int(d.get("conflict_with")),
+                   chained=bool(d.get("chained", False)))
 
 
 @dataclass

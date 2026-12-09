@@ -38,7 +38,7 @@ revision 31). See "Timing levels" in `docs/sequences.md`.
 
 - Every body step runs `bounded` (only a prepared FPGA write at its deadline, within 2 us) or `best_effort`.
   Today `gpio` on one pin, `gpio.pulse` / `la_step` and the new `trigger_out` run bounded.
-  `SequenceStep` has `level`, `resource`, `effect`, `masked`, `late_ns`, `conflict_with` and `trigger`;
+  `SequenceStep` has `level`, `resource`, `effect`, `masked`, `late_ns`, `conflict_with`, `trigger` and `chained`;
   `SequenceResult` has `timing` (`SequenceTiming`) and `trigger_out` (`TriggerOut`); the text timelines
   have a `level` column.
 - `@on_pod(require="bounded", trigger_out=pin, mark_steps=pin, allow_overlap=True)`, the same on
@@ -52,6 +52,8 @@ revision 31). See "Timing levels" in `docs/sequences.md`.
 - A late bounded step adds a fault of category `timing`; its default action is `warn`.
 - A gate refusal at prepare uses the `gate_code` the pod now sends with `BP0100` (the detail-text parse is
   the fallback for older firmware).
+- Steps with no `sleep` or `at` between them chain (the pod moves the later one after the earlier one's write):
+  `chained` on the step and on the planned step.
 - Synced from the firmware: builtins table (`trigger_out`), WebAssembly compiler, error catalog (`BP0110`,
   `BP0111`, `gate_code`), features table revision 31. The offline engine's `plan()` takes the run options.
 

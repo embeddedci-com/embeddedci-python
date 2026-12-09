@@ -1357,6 +1357,7 @@
       "late_ns",
       "conflict_with",
       "trigger",
+      "chained",
       "raw"
     ],
     "bounded": "property",
@@ -1368,6 +1369,7 @@
       "max_late",
       "max_late_step",
       "max_masked",
+      "max_post",
       "raw"
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceTiming'\""

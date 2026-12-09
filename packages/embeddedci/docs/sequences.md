@@ -171,12 +171,18 @@ The commands that run `bounded` today:
 
 Every other command (power, DAC, CAN, I2C, SPI, ADC reads, ...) runs best effort for now.
 
-Before the run the pod checks the schedule. Two bounded writes closer than the first one's write
-plus a guard (about 7 us per pin on the FPGA link, 13 us for a step train), a step train that
-starts while another still runs, or a write that would hold interrupts off for more than 60 us
-is refused with `SequenceScheduleError` (`BP0110`) at the later step's line, and nothing ran. It
-names both steps and the shared `resource`; steps on different resources may overlap.
-`fn.timeline()` runs the same check offline.
+Steps with nothing between them (no `sleep` or `at`) chain: such a step runs as soon as the
+previous step on its resource is done, and every later step moves with it until the next `at`.
+`bp.gpio("STROBE").high()` directly followed by `bp.gpio("STROBE").low()` is a strobe about 12 us
+wide. The result marks a moved step `chained` with its moved `planned` time.
+
+Before the run the pod checks the schedule. Only a gap the program asks for (a `sleep` or `at`) that
+is shorter than the resource needs is a conflict: two bounded writes closer than the first one's
+write plus a guard (about 7 us per pin on the FPGA link, 13 us for a step train), or a step train
+that starts while another still runs. It is refused with `SequenceScheduleError` (`BP0110`) at the
+later step's line, and nothing ran, as is a write that would hold interrupts off for more than 60
+us. The error names both steps and the shared `resource`; steps on different resources may
+overlap. `fn.timeline()` runs the same check offline.
 
 ```python
 from embeddedci.benchpod import on_pod, sleep, ms, us
@@ -199,9 +205,9 @@ def test_wake_edge(benchpod):
 
 | Option | Value | Effect |
 |---|---|---|
-| `require` | `"bounded"` | refuse the run with `SequenceLevelError` (`BP0111`) at the first body step that would run best effort; nothing ran. (`"hard"` comes with hardware-timed steps and is refused until then.) |
+| `require` | `"bounded"` | refuse the run with `SequenceLevelError` (`BP0111`) at the first body step that would run best effort; nothing ran. `"hard"` comes with hardware-timed steps and is refused the same way (`required` is `"hard"`) until then. |
 | `trigger_out` | a pin | a 1 us high pulse on the pin at t0 (the first step of the body), for a scope or logic analyzer. When the first bounded step is within about 23 us of t0 the pulse rides in that step's write (the result's `trigger_out.with_step`) and lands a few us before t0 |
-| `mark_steps` | a pin | driven low before t0, then toggled with every body step: in the same write as a bounded step, as the step starts for a best-effort one. The mark edge of a bounded step comes about 7 us after the step's own edge |
+| `mark_steps` | a pin | driven low before t0, then toggled with every body step: in the same write as a bounded step, as the step starts for a best-effort one, and driven low again when the body ends (done, failed or aborted). The mark edge of a bounded step comes about 7 us after the step's own edge |
 | `allow_overlap` | `True` | steps that collide on one resource run anyway and the later one is marked (`conflict_with`) instead of the run being refused. A write that would hold interrupts off over 60 us is always refused |
 
 A pin option is an LA channel number, `"LA9"` or a wiring name. The options go on `@on_pod(...)`,
@@ -224,7 +230,8 @@ step.level, step.resource               # "bounded", "fpga"
 step.effect                             # seconds from t0 until the change reached the pin
 step.masked, step.late_ns               # how long interrupts were off; how late the write started
 step.conflict_with, step.trigger        # an allow_overlap pair; a trigger_out step
-t = r.timing                            # bounded_steps, max_late, max_late_step, max_masked
+step.chained                            # moved after the previous step (no sleep or at before it)
+t = r.timing                            # bounded_steps, max_late, max_late_step, max_masked, max_post
 p = r.trigger_out                       # the trigger_out option's pulse: la, issued, effect, late_ns, with_step
 ```
 
