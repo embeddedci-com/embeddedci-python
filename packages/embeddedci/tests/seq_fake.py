@@ -41,7 +41,7 @@ class SeqPod:
     """``bp = BenchPod(transport=SeqPod(), lease=False, api_key="", api_base="")``."""
 
     def __init__(self, *, late_us: int = 3, result_chunk: int = 0, async_polls: int = 2,
-                 features_rev: int = 31) -> None:
+                 features_rev: int = 32) -> None:
         self.features_rev = features_rev
         #: Extra keys for a step by command name (timing level fields), and for the whole result.
         self.step_extra: Dict[str, Dict[str, Any]] = {}
@@ -68,6 +68,15 @@ class SeqPod:
         #: The mode la_pins answers for a pin (default output), and what the pod was asked to run with.
         self.pin_modes: Dict[int, str] = {}
         self.wirings: List[Any] = []
+        #: Per step index: extra keys for that step (``effect_us``, ``level``).
+        self.step_overrides: Dict[int, Dict[str, Any]] = {}
+        #: A run with a ``capture`` option answers with this ``capture`` object (None: a default one), and
+        #: ``capture_read`` streams ``capture_words`` (LA words) and ``capture_counts`` (ADC counts).
+        self.capture_report: Optional[Dict[str, Any]] = None
+        self.capture_words: List[int] = []
+        self.capture_counts: List[int] = []
+        self.capture_requests: List[Dict[str, Any]] = []
+        self.capture_read_error: Optional[Exception] = None
 
     # -- transport surface --
     def status(self) -> Dict[str, Any]:
@@ -152,6 +161,8 @@ class SeqPod:
                     steps[-1]["data"] = self.step_data[name]
                 if name in self.step_extra:
                     steps[-1].update(self.step_extra[name])
+                if len(steps) - 1 in self.step_overrides:
+                    steps[-1].update(self.step_overrides[len(steps) - 1])
         return steps
 
     def _flatten(self, body: List[ast.stmt]) -> List[List[Any]]:
@@ -172,8 +183,9 @@ class SeqPod:
         steps = self._walk(args)
         faults = list(self.inject)
         status = self.status_override or ("failed" if faults else "done")
-        return {"ok": True, "run_id": run_id, "status": status, "t0_clock": "tim5", "value": 3.71,
-                "steps": steps, "faults": faults, "checks": list(self.checks), **self.result_extra}
+        doc = {"ok": True, "run_id": run_id, "status": status, "t0_clock": "tim5", "value": 3.71,
+               "steps": steps, "faults": faults, "checks": list(self.checks), **self.result_extra}
+        return doc
 
     def op_run(self, req: dict) -> Dict[str, Any]:
         if self.run_error is not None:
@@ -188,6 +200,13 @@ class SeqPod:
         self.wirings.append(req.get("wiring"))
         run_id = self.runs
         self.replies[run_id] = self._result(run_id, req.get("args") or {})
+        if "capture" in req:
+            self.capture_requests.append(req["capture"])
+            if self.capture_report is not None:
+                self.replies[run_id]["capture"] = dict(self.capture_report)
+                err = self.capture_report.get("error")
+                if err:
+                    self.replies[run_id]["faults"].append({"cat": "capture", "message": err.get("message", "")})
         if req.get("async"):
             self._polls[run_id] = 0
             return {"started": True, "run_id": run_id, "status": "running"}
@@ -212,3 +231,25 @@ class SeqPod:
     def op_abort(self, req: dict) -> Dict[str, Any]:
         self.aborted.append(req["run_id"])
         return {}
+
+    # -- capture_read ------------------------------------------------------------------------
+    def stream_chunks(self, req: dict):
+        assert req["cmd"] == "capture_read" and req["offset"] == 0
+        if self.capture_read_error is not None:
+            raise self.capture_read_error
+        rep = self.capture_report or {}
+        counts = list(self.capture_counts)
+        first = {"status": "ok", "bits": 16, "adc_sample_rate_hz": rep.get("adc_rate_hz") or 0,
+                 "la_sample_rate_hz": rep.get("la_rate_hz") or 0, "data": counts[:100], "more": True}
+        yield first
+        for i in range(100, len(counts), 100):
+            yield {"status": "chunk", "data": counts[i:i + 100], "more": True}
+        edges, prev = [], None
+        for i, w in enumerate(self.capture_words):
+            if w != prev:
+                edges.append([i, w])
+                prev = w
+        for i in range(0, max(len(edges), 1), 50):
+            yield {"status": "chunk", "la": True, "la_edges": edges[i:i + 50],
+                   "la_upto": len(self.capture_words), "more": True}
+        yield {"status": "chunk", "data": [], "more": False}

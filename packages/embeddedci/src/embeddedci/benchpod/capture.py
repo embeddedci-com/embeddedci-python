@@ -333,12 +333,21 @@ def capture_correlated(transport: Any, caps: Capabilities, *, adc_samples: int =
     if stop_us > 0:
         req["stop_dac_after_us"] = stop_us
     _apply_trigger(req, trigger, trigger_timeout)
+    return _collect_dual(transport.stream_chunks(req), caps, adc_samples, la_samples,
+                         adc_sample_rate_hz, la_sample_rate_hz, trigger)
+
+
+def _collect_dual(chunks: Any, caps: Capabilities, adc_samples: int, la_samples: int,
+                  adc_sample_rate_hz: Optional[float], la_sample_rate_hz: Optional[float],
+                  trigger: Optional[Trigger]) -> CorrelatedCapture:
+    """Assemble the chunks of a ``capture_dual`` or ``capture_read`` stream: ADC counts first, then
+    the LA region as RLE ``la_edges`` frames."""
     adc_counts: List[int] = []
     la_edges: List[List[int]] = []
     la_upto = 0
     la_dense: List[int] = []
     adc_rate = la_rate = 0.0
-    for chunk in transport.stream_chunks(req):
+    for chunk in chunks:
         if chunk.get("adc_sample_rate_hz"):
             adc_rate = float(chunk["adc_sample_rate_hz"])
         if chunk.get("la_sample_rate_hz"):
@@ -369,3 +378,13 @@ def capture_correlated(transport: Any, caps: Capabilities, *, adc_samples: int =
     la = LaCapture(words=la_words, sample_rate_hz=_rate_hz(la_rate, la_sample_rate_hz),
                    trigger=trigger)
     return CorrelatedCapture(adc=adc, la=la)
+
+
+def read_run_capture(transport: Any, caps: Capabilities, *, adc_samples: int, la_samples: int,
+                     adc_rate_hz: Optional[float] = None, la_rate_hz: Optional[float] = None) -> CorrelatedCapture:
+    """Read back the capture a sequence run took (``capture_read`` from offset 0): the samples the
+    run's ``capture`` result counts. Needs a streaming transport."""
+    if getattr(transport, "stream_chunks", None) is None:
+        raise BenchPodError("reading a run's capture needs a streaming transport (TCP, serial or cloud)")
+    return _collect_dual(transport.stream_chunks({"cmd": "capture_read", "offset": 0}), caps,
+                         int(adc_samples), int(la_samples), adc_rate_hz, la_rate_hz, None)

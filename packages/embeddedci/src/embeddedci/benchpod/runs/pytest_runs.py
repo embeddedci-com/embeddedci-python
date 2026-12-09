@@ -352,7 +352,8 @@ class RunsPlugin:
             message=message if outcome in ("failed", "error", "xfailed") else "",
             skip_reason=reason, attempt=1, trace=trace,
             log=_captured_output(reports) if outcome in ("failed", "error") else "",
-            measurements=run.measurements(nodeid)[:MEASUREMENTS_PER_CASE], calls=calls))
+            measurements=run.measurements(nodeid)[:MEASUREMENTS_PER_CASE], calls=calls,
+            sequence_runs=run.sequence_runs(nodeid)))
         self._exit_if_stopped()
 
     def _exit_if_stopped(self) -> None:

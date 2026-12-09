@@ -123,6 +123,8 @@ class _CaseState:
     trace_rel: str = ""
     bytes: int = 0
     att: List[Tuple[str, int]] = field(default_factory=list)
+    #: Saved sequence runs of the case (``seq/...seq.json.gz``), kept whatever the case's outcome.
+    seq: List[str] = field(default_factory=list)
 
 
 class RunRecording:
@@ -228,6 +230,35 @@ class RunRecording:
                 self._drop_files(state)
             self._snapshot_wiring()
             return state.trace_rel, dict(state.calls)
+
+    def add_sequence_run(self, case_id: str, name: str, data: bytes) -> str:
+        """Keep one saved sequence run (:meth:`SequenceResult.save` bytes) for ``case_id`` as
+        ``seq/<n>-<name>.seq.json.gz`` in the run folder; it goes up with the run whatever the case's
+        outcome (timing drift between runs needs the passing ones too). Returns the relative path."""
+        with self._lock:
+            state = self._cases.get(case_id)
+            if state is None:
+                state = _CaseState(case_id)
+                self._cases[case_id] = state
+            seq_dir = self.run_dir / "seq"
+            seq_dir.mkdir(parents=True, exist_ok=True)
+            safe = case_slug_simple(name)
+            while True:
+                self._att_n += 1
+                rel = f"seq/{self._att_n:04d}-{safe}.seq.json.gz"
+                try:
+                    with open(self.run_dir / rel, "xb") as f:
+                        f.write(data)
+                    break
+                except FileExistsError:
+                    continue
+            state.seq.append(rel)
+            return rel
+
+    def sequence_runs(self, case_id: str) -> List[str]:
+        """The saved sequence runs of a case (relative paths)."""
+        state = self._cases.get(case_id)
+        return list(state.seq) if state is not None else []
 
     def current_case(self) -> Optional[str]:
         state = self._current

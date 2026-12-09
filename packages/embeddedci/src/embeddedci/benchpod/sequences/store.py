@@ -1,0 +1,124 @@
+"""Saved runs: one gzip-compressed JSON file with everything a run knew, so its checks can run again
+offline (``SequenceResult.save`` / ``SequenceResult.load``) and the cloud can show it.
+
+The file holds ``format`` (``"embeddedci-sequence-run"``) and ``version`` (1), the program's source,
+name and arguments, the wiring names and profile, the run options, the pod's firmware version, the
+planned steps (each step's request, so steps can be matched to the capture without the offline
+engine), the steps with their measured fields, the faults (with the action the policy gave them), the
+checks, the capture (its report and its samples) and the earlier attempts of a retried run.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import gzip
+import json
+import os
+from typing import Any, Dict, List, Mapping
+
+from ..errors import BenchPodError
+from .checks import CheckResult
+from .measure import SequenceCapture
+from .result import (SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming, TriggerOut)
+
+__all__ = ["save_result", "load_result", "dump_result", "FORMAT", "VERSION"]
+
+FORMAT = "embeddedci-sequence-run"
+VERSION = 1
+
+
+def _plain(obj: Any) -> Dict[str, Any]:
+    return {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.name != "raw"}
+
+
+def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]:
+    doc: Dict[str, Any] = {
+        "status": r.status, "value": r.value, "verdict": r.verdict, "verdict_reason": r.verdict_reason,
+        "attempt": r.attempt, "run_id": r.run_id, "mark_steps": r.mark_steps,
+        "steps": [_plain(s) for s in r.steps], "faults": [_plain(f) for f in r.faults],
+        "checks": [_plain(c) for c in r.checks],
+        "check_results": [{k: v for k, v in _plain(c).items() if k != "fault"} for c in r.check_results],
+        "timing": _plain(r.timing) if r.timing else None,
+        "trigger_out": _plain(r.trigger_out) if r.trigger_out else None,
+        "capture": r.capture.to_saved() if r.capture is not None else None,
+    }
+    if with_attempts:
+        doc["attempts"] = [_result_doc(a, False) for a in r.attempts]
+    return doc
+
+
+def dump_result(r: SequenceResult) -> Dict[str, Any]:
+    """The saved document of a result (what :func:`save_result` compresses)."""
+    from ... import __version__ as sdk_version  # type: ignore[attr-defined]
+
+    doc = {"format": FORMAT, "version": VERSION, "sdk": str(sdk_version),
+           "program": {"name": r.name, "source": r.source, "filename": r.filename, "line_offset": r.line_offset},
+           "arguments": r.args, "wiring_names": r.wiring_names, "wiring_profile": r.wiring_profile,
+           "options": r.options, "firmware": r.firmware, "plan": r.plan}
+    doc.update(_result_doc(r))
+    return doc
+
+
+def save_result(r: SequenceResult, path: Any) -> str:
+    """Write ``r`` to ``path`` (a ``.seq.json.gz`` name is the convention); returns the path."""
+    data = json.dumps(dump_result(r), separators=(",", ":"), default=str).encode("utf-8")
+    p = os.fspath(path)
+    tmp = p + ".tmp"
+    with open(tmp, "wb") as raw:
+        with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz:
+            gz.write(data)
+    os.replace(tmp, p)
+    return p
+
+
+def _build(doc: Mapping[str, Any]) -> SequenceResult:
+    def build(cls: Any, d: Mapping[str, Any]) -> Any:
+        names = {f.name for f in dataclasses.fields(cls) if f.init}
+        return cls(**{k: v for k, v in d.items() if k in names})
+
+    r = SequenceResult(
+        status=str(doc.get("status", "done")), value=doc.get("value"), verdict=str(doc.get("verdict", "passed")),
+        verdict_reason=str(doc.get("verdict_reason") or ""), attempt=int(doc.get("attempt", 1) or 1),
+        run_id=int(doc.get("run_id", 0) or 0), mark_steps=doc.get("mark_steps"),
+        steps=[build(SequenceStep, s) for s in doc.get("steps") or []],
+        faults=[build(SequenceFault, f) for f in doc.get("faults") or []],
+        checks=[build(SequenceCheck, c) for c in doc.get("checks") or []],
+        timing=build(SequenceTiming, doc["timing"]) if doc.get("timing") else None,
+        trigger_out=build(TriggerOut, doc["trigger_out"]) if doc.get("trigger_out") else None,
+        capture=SequenceCapture.from_saved(doc["capture"]) if doc.get("capture") else None,
+        check_results=[build(CheckResult, c) for c in doc.get("check_results") or []])
+    return r
+
+
+def load_result(path: Any) -> SequenceResult:
+    """Read a saved run (:func:`save_result`). The result is marked ``reevaluated``."""
+    try:
+        with gzip.open(os.fspath(path), "rb") as f:
+            doc = json.loads(f.read().decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BenchPodError(f"{path}: not a saved sequence run ({exc})") from exc
+    if not isinstance(doc, dict) or doc.get("format") != FORMAT:
+        raise BenchPodError(f"{path}: not a saved sequence run (format {doc.get('format') if isinstance(doc, dict) else None!r})")
+    if int(doc.get("version", 0) or 0) > VERSION:
+        raise BenchPodError(f"{path}: saved by a newer SDK (file version {doc.get('version')}); update embeddedci")
+    r = _build(doc)
+    prog = doc.get("program") or {}
+    r.name, r.source = str(prog.get("name") or ""), str(prog.get("source") or "")
+    r.filename, r.line_offset = str(prog.get("filename") or ""), int(prog.get("line_offset") or 0)
+    r.args = dict(doc.get("arguments") or {})
+    r.wiring_names = dict(doc.get("wiring_names") or {})
+    r.wiring_profile = dict(doc.get("wiring_profile") or {})
+    r.options = dict(doc.get("options") or {})
+    r.firmware = str(doc.get("firmware") or "")
+    r.plan = list(doc.get("plan") or [])
+    attempts: List[SequenceResult] = []
+    for a in doc.get("attempts") or []:
+        ar = _build(a)
+        ar.source, ar.plan, ar.wiring_names = r.source, r.plan, r.wiring_names
+        ar.reevaluated = True
+        attempts.append(ar)
+    r.attempts = attempts
+    r.reevaluated = True
+    for c in r.check_results:
+        c.reevaluated = False       # as they were when saved; checks run now are marked
+    return r

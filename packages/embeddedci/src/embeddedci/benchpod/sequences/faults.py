@@ -2,7 +2,7 @@
 
 The pod reports every fault of a run; the SDK applies the policy. A fault has a **category**
 (``step_error``, ``expect``, ``bus``, ``power``, ``connection``, ``timing``, ``unsplit``,
-``wait_timeout``, ``start_timeout``; ``capture`` comes in a later release), an owner (the **bench**:
+``wait_timeout``, ``start_timeout``, ``capture``), an owner (the **bench**:
 the pod or SDK side, or the **dut**) and sometimes a BP code. A policy maps them to an action:
 
 * ``"fail"``: the test fails (verdict ``failed`` for a DUT fault, ``error`` for a bench fault,
@@ -43,10 +43,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from ..errors import BenchPodError, BenchPodWarning
-from .result import FAULT_OWNERS, SequenceFault, SequenceResult
+from .checks import CheckResult
+from .result import FAULT_OWNERS, SequenceFault, SequenceResult, SequenceTimingError
 
 __all__ = ["BenchPodFaultWarning", "SequenceFaultError", "SequenceBenchError", "FaultPolicy", "Action",
-           "retry", "DEFAULTS", "CATEGORIES", "parse_faults", "parse_faults_option"]
+           "retry", "timing", "DEFAULTS", "CATEGORIES", "parse_faults", "parse_faults_option"]
 
 
 class BenchPodFaultWarning(BenchPodWarning):
@@ -73,15 +74,16 @@ class SequenceBenchError(SequenceFaultError):
 #: Categories reported in this release, with their default action.
 DEFAULTS: Dict[str, str] = {
     "step_error": "fail", "expect": "fail", "bus": "fail", "power": "fail", "connection": "fail",
-    "wait_timeout": "fail", "start_timeout": "fail", "timing": "warn", "unsplit": "ignore",
+    "wait_timeout": "fail", "start_timeout": "fail", "timing": "warn", "unsplit": "ignore", "capture": "warn",
 }
 #: The categories you can set, in the order the docs list them.
 CATEGORIES: Tuple[str, ...] = tuple(DEFAULTS)
 #: Categories that exist but are not reported yet: setting one is an error, not a silent no-op.
-_LATER = {"capture": "capture faults arrive with captures"}
+_LATER: Dict[str, str] = {}
 _OWNERS = ("bench", "dut")
 _CODE = re.compile(r"^BP\d{4}$")
 _RETRY = re.compile(r"^retry\(\s*(\d+)\s*\)$")
+_MISSES = re.compile(r"^timing\(\s*max_misses\s*=\s*(\d+)\s*\)$")
 
 
 @dataclass(frozen=True)
@@ -91,9 +93,21 @@ class Action:
 
     kind: str
     retries: int = 0
+    #: ``timing(max_misses=N)``: the first N faults of the category are warnings, the rest fail.
+    max_misses: Optional[int] = None
 
     def __str__(self) -> str:
+        if self.max_misses is not None:
+            return f"timing(max_misses={self.max_misses})"
         return f"retry({self.retries})" if self.kind == "retry" else self.kind
+
+
+def timing(max_misses: int) -> Action:
+    """The action ``timing(max_misses=N)`` for the ``timing`` category: up to ``N`` timing faults in a
+    run are warnings, the rest fail the test (``faults={"timing": timing(max_misses=2)}``)."""
+    if isinstance(max_misses, bool) or not isinstance(max_misses, int) or max_misses < 0:
+        raise ValueError(f"timing(max_misses=N) takes a count of 0 or more, got {max_misses!r}")
+    return Action("fail", 0, max_misses)
 
 
 def retry(n: int) -> Action:
@@ -113,6 +127,9 @@ def parse_action(value: Any) -> Action:
     m = _RETRY.match(text)
     if m:
         return retry(int(m.group(1)))
+    m = _MISSES.match(text)
+    if m:
+        return timing(int(m.group(1)))
     raise ValueError(f"unknown fault action {value!r}: use 'fail', 'warn', 'ignore' or 'retry(n)'")
 
 
@@ -135,6 +152,8 @@ def parse_faults(mapping: Optional[Mapping[str, Any]]) -> Dict[str, Action]:
         if action.kind == "retry" and (k == "dut" or FAULT_OWNERS.get(k) == "dut"):
             raise ValueError(f"{k}={action}: only bench faults can be retried (a DUT fault is a "
                              "result, not flakiness); use 'fail', 'warn' or 'ignore'")
+        if action.max_misses is not None and k != "timing":
+            raise ValueError(f"{k}={action}: timing(max_misses=N) is an action of the 'timing' category only")
         out[k] = action
     return out
 
@@ -241,6 +260,8 @@ class Resolver:
         if self._session is not None:
             yield self._session
         yield from _project
+        if f.cat == "timing" and f.tol is not None:      # a tolerance the test gave: it fails by default
+            yield _Layer("tolerance", {"timing": Action("fail")})
         yield self._defaults
 
     def resolve(self, f: SequenceFault) -> Action:
@@ -296,8 +317,16 @@ def apply(result: SequenceResult, resolver: Resolver) -> Outcome:
     failing: List[SequenceFault] = []
     warned: List[SequenceFault] = []
     retries = 0
+    misses = 0
     for f in result.faults:
         a = resolver.resolve(f)
+        if a.max_misses is not None:
+            misses += 1
+            if misses <= a.max_misses:
+                f.action = f"warn ({misses} of {a.max_misses} allowed timing misses)"
+                warned.append(f)
+                continue
+            f.action = f"fail (more than {a.max_misses} timing misses)"
         if a.kind == "fail":
             failing.append(f)
         elif a.kind == "warn":
@@ -329,9 +358,60 @@ def finish(result: SequenceResult, outcome: Outcome, *, stacklevel: int = 3) -> 
         return err
     if result.status != "done":
         result.verdict = "inconclusive"
-        warnings.warn(BenchPodFaultWarning(
-            f"sequence inconclusive: it ended {result.status} with no failing fault; the steps after the "
-            f"stop did not run"), stacklevel=stacklevel)
+        result.verdict_reason = (f"it ended {result.status} with no failing fault; the steps after the "
+                                 f"stop did not run")
+        warnings.warn(BenchPodFaultWarning(f"sequence inconclusive: {result.verdict_reason}"),
+                      stacklevel=stacklevel)
+        return None
+    if result.verdict_reason:
+        result.verdict = "inconclusive"
+        warnings.warn(BenchPodFaultWarning(f"sequence inconclusive: {result.verdict_reason}"),
+                      stacklevel=stacklevel)
         return None
     result.verdict = "passed"
     return None
+
+
+class SequenceTimingFault(SequenceBenchError, SequenceTimingError):
+    """``assert_timing`` failed: steps were off their plan by more than the tolerance. A bench fault
+    (pytest reports ERROR) and a :class:`SequenceTimingError`."""
+
+
+def apply_check(result: SequenceResult, cr: CheckResult, *, stacklevel: int = 3) -> CheckResult:
+    """Record a check's result on ``result`` and apply the fault policy to a failure: the fault is added
+    to ``result.faults``; ``fail`` raises (:class:`SequenceFaultError`, a DUT fault, or
+    :class:`SequenceBenchError`), ``warn`` warns, ``ignore`` keeps the fault quietly. An inconclusive check
+    adds a ``capture`` fault and makes the verdict ``inconclusive``."""
+    __tracebackhide__ = True
+    cr.reevaluated = result.reevaluated
+    result.check_results.append(cr)
+    if cr.status == "passed":
+        return cr
+    resolver = result._resolver or Resolver(None)
+    if cr.status == "inconclusive":
+        f = SequenceFault(cat="capture", message=f"{cr.name}({cr.signal}): {cr.message}" if cr.signal
+                          else f"{cr.name}: {cr.message}")
+        reason = f.message
+    else:
+        f = SequenceFault(cat=cr.cat, message=cr.message, tol=cr.tol)
+        reason = ""
+    cr.fault = f
+    result.faults.append(f)
+    action = resolver.resolve(f)
+    if cr.status == "inconclusive":
+        if result.verdict not in ("failed", "error"):
+            result.verdict = "inconclusive"
+            result.verdict_reason = result.verdict_reason or reason
+        warnings.warn(BenchPodFaultWarning(f"sequence inconclusive: {reason}"), stacklevel=stacklevel)
+        if action.kind != "fail":
+            return cr
+    elif action.kind == "warn":
+        warnings.warn(BenchPodFaultWarning(f"sequence fault (warn): {f}"), stacklevel=stacklevel)
+        return cr
+    elif action.kind == "ignore":
+        return cr
+    bench = f.owner == "bench"
+    result.verdict = "error" if bench else "failed"
+    text = (f"sequence {result.verdict}: {f}  [{f.owner}, {f.action} from {f.level}]")
+    cls = SequenceTimingFault if cr.cat == "timing" else (SequenceBenchError if bench else SequenceFaultError)
+    raise cls(text, result, [f])
