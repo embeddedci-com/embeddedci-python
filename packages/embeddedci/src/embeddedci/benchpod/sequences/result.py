@@ -9,10 +9,10 @@ from .measure import SequenceCapture
 from .checks import CheckResult
 
 __all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
-           "SequenceTiming", "TriggerOut", "Timeline", "PlannedStep"]
+           "SequenceTiming", "FpgaTiming", "TriggerOut", "Timeline", "PlannedStep"]
 
-#: The two timing levels a body step runs at (``level`` on a step).
-LEVELS = ("bounded", "best_effort")
+#: The timing levels a body step runs at (``level`` on a step), best timing first.
+LEVELS = ("hard", "bounded", "best_effort")
 
 
 def _sec(us: Any) -> Optional[float]:
@@ -67,9 +67,10 @@ class SequenceStep:
     data: Any = None
     #: True when the pod ran the whole command at the step's deadline (a best-effort step).
     unsplit: bool = False
-    #: The timing level of a body step: ``"bounded"`` (only a write the pod built before the run
-    #: happens at the deadline) or ``"best_effort"``; ``""`` for setup and ``finally`` steps and
-    #: for results of firmware without timing levels.
+    #: The timing level of a body step: ``"hard"`` (the FPGA applies frames armed before the deadline,
+    #: gateware 70 and later), ``"bounded"`` (only a write the pod built before the run happens at the
+    #: deadline) or ``"best_effort"``; ``""`` for setup and ``finally`` steps and for results of
+    #: firmware without timing levels.
     level: str = ""
     #: The pod resource the step uses (``"fpga"``, ``"stepper"``, ...); ``""`` when not reported.
     resource: str = ""
@@ -81,6 +82,15 @@ class SequenceStep:
     #: Bounded steps: how late the write started, nanoseconds (``late`` is the same in seconds,
     #: at the resolution of ``late_us``).
     late_ns: Optional[int] = None
+    #: Hard steps: when the effect happened on the FPGA's counter, in 24 MHz clocks, on the same scale as
+    #: ``timing.fpga.t0_ts``; None for other steps (and for a hard step that ran bounded).
+    fpga_ts: Optional[int] = None
+    #: A hard step whose arm failed or came too late: it ran bounded instead, late (``level`` stays
+    #: ``"hard"``). The run has a ``timing`` fault with ``guarantee_broken`` for it.
+    ran_bounded: bool = False
+    #: A hard step that landed off its plan by more than one FPGA clock (84 ns with the counter's sync),
+    #: was deferred by a frame on the link, or was not applied as armed.
+    guarantee_broken: bool = False
     #: With ``allow_overlap``: the step this one collides with (a schedule conflict that ran anyway).
     conflict_with: Optional[int] = None
     #: True for a ``trigger_out`` step.
@@ -117,7 +127,8 @@ class SequenceStep:
                    late=late, ok=d.get("ok", True) is not False, data=d.get("data"),
                    unsplit=bool(d.get("unsplit", False)), level=str(d.get("level", "") or ""),
                    resource=str(d.get("resource", "") or ""), effect=_sec(d.get("effect_us")),
-                   masked=_ns(d.get("masked_ns")), late_ns=late_ns,
+                   masked=_ns(d.get("masked_ns")), late_ns=late_ns, fpga_ts=_opt_int(d.get("fpga_ts")),
+                   ran_bounded=d.get("ran_bounded") is True, guarantee_broken=d.get("guarantee_broken") is True,
                    conflict_with=_opt_int(d.get("conflict_with")), trigger=bool(d.get("trigger", False)),
                    chained=bool(d.get("chained", False)), raw=dict(d))
 
@@ -125,6 +136,11 @@ class SequenceStep:
     def bounded(self) -> bool:
         """True when the step ran at the ``bounded`` level."""
         return self.level == "bounded"
+
+    @property
+    def hard(self) -> bool:
+        """True when the step was planned at the ``hard`` level (see also :attr:`ran_bounded`)."""
+        return self.level == "hard"
 
 
 #: Who owns each fault category (bench = the BenchPod or the SDK side, dut = the device under
@@ -154,6 +170,9 @@ class SequenceFault:
     #: A ``timing`` fault from a tolerance the test gave (``sleep(tol=)``, ``assert_timing(tol=)``):
     #: it fails by default, where a bounded step's plain lateness only warns.
     tol: Optional[float] = None
+    #: A hard step missed its guarantee (off its plan by more than one FPGA clock, deferred, collided,
+    #: replaced, not applied, or ran bounded). Fails by default, whatever the tolerance.
+    guarantee_broken: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @property
@@ -166,7 +185,8 @@ class SequenceFault:
         step, line = d.get("step"), d.get("line")
         return cls(cat=str(d.get("cat", "step_error")), message=str(d.get("message", "") or ""),
                    step=None if step is None else int(step), line=None if line is None else int(line),
-                   code=str(d.get("code", "") or ""), raw=dict(d))
+                   code=str(d.get("code", "") or ""), guarantee_broken=d.get("guarantee_broken") is True,
+                   raw=dict(d))
 
     def __str__(self) -> str:
         where = []
@@ -198,12 +218,48 @@ class SequenceTimingError(AssertionError):
 
 
 @dataclass
-class SequenceTiming:
-    """The run's timing summary (``result.timing``): how the bounded steps did. Times in seconds."""
+class FpgaTiming:
+    """``result.timing.fpga``: the FPGA clock of a run with hard steps. ``clk_hz`` is its rate (24 MHz),
+    ``t0_ts`` where t0 falls on its counter (the scale of a step's ``fpga_ts``), ``ppm`` its rate
+    against the sequence clock. The ``*_ns`` fields are the executor's own times over the hard steps,
+    in nanoseconds: the longest arm (``arm_ns``) and status read (``status_ns``), the least time left
+    between an arm's end and its edge (``slack_ns``), the longest preparation of a step (``prep_ns``)
+    and its checks alone (``check_ns``), and the least time between a hard step's status read and the
+    next hard step's arm (``gap_ns``). None when the pod did not report one."""
 
-    #: How many body steps ran at the ``bounded`` level.
+    clk_hz: int = 24_000_000
+    t0_ts: Optional[int] = None
+    ppm: Optional[float] = None
+    arm_ns: Optional[int] = None
+    status_ns: Optional[int] = None
+    slack_ns: Optional[int] = None
+    prep_ns: Optional[int] = None
+    check_ns: Optional[int] = None
+    gap_ns: Optional[int] = None
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "FpgaTiming":
+        ppm = d.get("ppm")
+        return cls(clk_hz=int(d.get("clk_hz", 24_000_000) or 24_000_000), t0_ts=_opt_int(d.get("t0_ts")),
+                   ppm=None if ppm is None or isinstance(ppm, bool) else float(ppm),
+                   arm_ns=_opt_int(d.get("arm_ns")), status_ns=_opt_int(d.get("status_ns")),
+                   slack_ns=_opt_int(d.get("slack_ns")), prep_ns=_opt_int(d.get("prep_ns")),
+                   check_ns=_opt_int(d.get("check_ns")), gap_ns=_opt_int(d.get("gap_ns")), raw=dict(d))
+
+
+@dataclass
+class SequenceTiming:
+    """The run's timing summary (``result.timing``): how the bounded and hard steps did. Times in seconds."""
+
+    #: How many body steps ran at the ``bounded`` level (the hard ones are counted in ``hard_steps``).
     bounded_steps: int = 0
-    #: The latest start of a bounded step after its planned time, and which step it was.
+    #: How many body steps ran at the ``hard`` level.
+    hard_steps: int = 0
+    #: The FPGA clock summary of a run with hard steps (:class:`FpgaTiming`); None without hard steps,
+    #: and when the pod could not sync the FPGA clock (the hard steps then ran bounded).
+    fpga: Optional["FpgaTiming"] = None
+    #: The latest start of a bounded or hard step after its planned time, and which step it was.
     max_late: Optional[float] = None
     max_late_step: Optional[int] = None
     #: The longest the pod kept interrupts off for one bounded step's write.
@@ -215,7 +271,10 @@ class SequenceTiming:
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceTiming":
-        return cls(bounded_steps=int(d.get("bounded_steps", 0) or 0), max_late=_sec(d.get("max_late_us")),
+        fpga = d.get("fpga")
+        return cls(bounded_steps=int(d.get("bounded_steps", 0) or 0), hard_steps=int(d.get("hard_steps", 0) or 0),
+                   fpga=FpgaTiming.from_json(fpga) if isinstance(fpga, dict) else None,
+                   max_late=_sec(d.get("max_late_us")),
                    max_late_step=_opt_int(d.get("max_late_step")), max_masked=_ns(d.get("max_masked_ns")),
                    max_post=_ns(d.get("max_post_ns")), raw=dict(d))
 
@@ -258,7 +317,7 @@ class SequenceResult:
     ``attempts`` holds the earlier results of a retried run (``retry(n)`` policy); ``attempt`` is
     this one's number (1 for no retry).
 
-    ``timing`` summarizes the bounded steps (None when the pod reports none), ``trigger_out`` is the
+    ``timing`` summarizes the bounded and hard steps (None when the pod reports none), ``trigger_out`` is the
     pulse of the ``trigger_out`` run option (None without it).
     """
 

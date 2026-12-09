@@ -497,7 +497,8 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     * ``async_``: ``True`` runs it as a start-and-poll run, ``False`` waits for one reply, ``None``
       (default) picks by ``timeout``: async over 5 s on the cloud or 60 s elsewhere
     * ``require``: ``"bounded"`` refuses the run (``BP0111``, :class:`SequenceLevelError`, at the
-      step's line) when a body step would run best effort. See "Timing levels" in the user guide
+      step's line) when a body step would run best effort; ``"hard"`` when one would run below
+      hard (gateware 70 and later). See "Timing levels" and "Hard timing" in the user guide
     * ``trigger_out``: a pin that gets a 1 us pulse at t0, for a scope or logic analyzer
     * ``mark_steps``: a pin that toggles with every timed body step
     * ``allow_overlap``: ``True`` runs steps that collide on one resource (``BP0110``,

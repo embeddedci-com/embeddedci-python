@@ -399,7 +399,7 @@ def measure_steps(result: Any, wiring: Any = None) -> int:
         ctx.cur_i = int(p.get("i") or 0)
         req = p.get("request") or {}
         e = s.effect if s.effect is not None else (s.issued if s.issued is not None else s.planned)
-        before, after = (max(BOUNDED_WINDOW, 8 / (cap.la_rate_hz or 1e6), 2 * cap.tolerance),) * 2 if s.bounded \
+        before, after = (max(BOUNDED_WINDOW, 8 / (cap.la_rate_hz or 1e6), 2 * cap.tolerance),) * 2 if (s.bounded or s.hard) \
             else (BEST_EFFORT_BEFORE, BEST_EFFORT_AFTER)
         lo, hi = e - before, e + after
         s.measured = s.measured_width = s.measured_end = s.error = None

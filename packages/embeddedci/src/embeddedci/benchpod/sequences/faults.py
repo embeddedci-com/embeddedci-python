@@ -28,7 +28,11 @@ deadline, true of every best-effort step): name it to change it.
 
 ``timing`` is a bounded step that started more than 2 us after its planned time. It is a bench
 fault whose default action is ``warn`` (the step ran; the run's status does not change): set
-``timing="fail"`` to make a late bounded step fail the test.
+``timing="fail"`` to make a late bounded step fail the test. A ``timing`` fault with
+``guarantee_broken`` (a hard step that landed off its plan by more than one FPGA clock, was deferred,
+collided, replaced, not applied, or ran bounded) fails by default, with or without a tolerance;
+name ``timing="warn"`` (or ``timing(max_misses=N)``) at the step, function, test, session or project level
+to allow it.
 
 Whatever the action, every fault and every attempt is kept in the result: ``ignore`` only means
 "not shown", and a retried pass keeps its failed attempts, so flakiness stays visible.
@@ -262,6 +266,8 @@ class Resolver:
         yield from _project
         if f.cat == "timing" and f.tol is not None:      # a tolerance the test gave: it fails by default
             yield _Layer("tolerance", {"timing": Action("fail")})
+        if f.cat == "timing" and f.guarantee_broken:     # a hard step missed its guarantee: fails by default
+            yield _Layer("guarantee", {"timing": Action("fail")})
         yield self._defaults
 
     def resolve(self, f: SequenceFault) -> Action:

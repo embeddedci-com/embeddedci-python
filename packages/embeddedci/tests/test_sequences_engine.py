@@ -124,7 +124,7 @@ def test_the_recorders_text_round_trips_through_the_real_compiler(engine, req, t
         # the plan shows the command the pod sends (a one-step la_step, or a gpio level): the trigger
         # entry is the step's `builtin`, and the step is marked a trigger
         step = plan["steps"][0]
-        assert step["builtin"] == want.builtin.name and step["trigger"] is True and step["level"] == "bounded"
+        assert step["builtin"] == want.builtin.name and step["trigger"] is True and step["level"] in ("bounded", "hard")
         assert step["request"]["la"] == req["la"]
         return
     sent = B.match(plan["steps"][0]["request"])      # bytes come back as base64url text: compare as values

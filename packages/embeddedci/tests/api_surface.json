@@ -708,6 +708,21 @@
     ],
     "from_reply": "(cls, reply: 'Any') -> \"'FpgaImageInfo'\""
   },
+  "FpgaTiming": {
+    "__fields__": [
+      "clk_hz",
+      "t0_ts",
+      "ppm",
+      "arm_ns",
+      "status_ns",
+      "slack_ns",
+      "prep_ns",
+      "check_ns",
+      "gap_ns",
+      "raw"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'FpgaTiming'\""
+  },
   "GpioMode": "Literal['input', 'output', 'open_drain']",
   "GpioPin": {
     "__init__": "(self, pod: \"'BenchPod'\", la: 'int', *, signal: \"Optional['Signal']\" = None) -> 'None'",
@@ -1341,6 +1356,7 @@
       "level",
       "attempt",
       "tol",
+      "guarantee_broken",
       "raw"
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceFault'\"",
@@ -1434,6 +1450,9 @@
       "effect",
       "masked",
       "late_ns",
+      "fpga_ts",
+      "ran_bounded",
+      "guarantee_broken",
       "conflict_with",
       "trigger",
       "chained",
@@ -1447,11 +1466,14 @@
       "raw"
     ],
     "bounded": "property",
-    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceStep'\""
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceStep'\"",
+    "hard": "property"
   },
   "SequenceTiming": {
     "__fields__": [
       "bounded_steps",
+      "hard_steps",
+      "fpga",
       "max_late",
       "max_late_step",
       "max_masked",
@@ -2081,6 +2103,7 @@
     "FlashResult",
     "FpgaImage",
     "FpgaImageInfo",
+    "FpgaTiming",
     "GpioMode",
     "GpioPin",
     "GpioSend",

@@ -316,14 +316,14 @@ def spaced(bp):
 def test_the_timeline_shows_level_resource_and_effect():
     tl = spaced.timeline(wiring=WIRING)
     assert [(s.cmd, s.level, s.resource) for s in tl.steps] == [
-        ("gpio.high", "bounded", "fpga"), ("gpio.low", "bounded", "fpga"),
-        ("trigger_out", "bounded", "stepper"), ("power_status", "best_effort", "")]
+        ("gpio.high", "hard", "fpga"), ("gpio.low", "hard", "fpga"),
+        ("trigger_out", "hard", "stepper"), ("power_status", "best_effort", "")]
     assert tl.steps[0].effect == pytest.approx(0.0, abs=1e-6) and tl.steps[3].effect is None
     assert tl.steps[1].effect == pytest.approx(1e-3, abs=2e-6)       # the change reaches the pin at the planned time
     text = str(tl)
     head = text.splitlines()[0].split()
     assert head == ["step", "line", "section", "command", "level", "resource", "planned", "effect"]
-    assert "bounded" in text and "best_effort" in text and "1.00" in text
+    assert "hard" in text and "best_effort" in text and "1.00" in text
 
 
 @needs_engine
@@ -383,11 +383,11 @@ def test_require_bounded_names_the_first_best_effort_step():
         sleep(1 * ms)
         bp.gpio("A").low()
 
-    assert [s.level for s in all_bounded.timeline(wiring=WIRING).steps] == ["bounded", "bounded"]
+    assert [s.level for s in all_bounded.timeline(wiring=WIRING).steps] == ["hard", "hard"]
 
 
 @needs_engine
-def test_options_reach_the_plan_and_hard_is_not_available_yet():
+def test_options_reach_the_plan_and_require_hard_checks_the_spacing():
     @on_pod(trigger_out="SCOPE", mark_steps=7)
     def marked(bp):
         bp.gpio("A").high()
@@ -395,16 +395,21 @@ def test_options_reach_the_plan_and_hard_is_not_available_yet():
         bp.gpio("A").low()
 
     tl = marked.timeline(wiring=WIRING)
-    assert len(tl.steps) == 2 and all(s.level == "bounded" for s in tl.steps)
+    assert len(tl.steps) == 2 and all(s.level == "hard" for s in tl.steps)
 
-    hard = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", require="hard")
+    # gpio steps 41 us or more apart plan hard; closer ones stay bounded and are refused by require="hard"
+    ok = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n    sleep(100 * us)\n    bp.gpio(1).low()\n",
+                       require="hard")
+    assert [s.level for s in ok.timeline(wiring=WIRING).steps] == ["hard", "hard"]
+    close = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n    sleep(20 * us)\n    bp.gpio(1).low()\n",
+                          require="hard")
     with pytest.raises(SequenceLevelError) as ei:
-        hard.timeline()
-    assert ei.value.required == "hard" and "not available" in str(ei.value)
+        close.timeline(wiring=WIRING)
+    assert ei.value.required == "hard" and ei.value.level == "bounded" and ei.value.step == 0
 
 
 @needs_engine
-def test_trigger_out_in_an_on_pod_body_plans_as_a_bounded_trigger():
+def test_trigger_out_in_an_on_pod_body_plans_as_a_timed_trigger():
     @on_pod
     def trig(bp):
         bp.trigger_out("SCOPE")
@@ -413,7 +418,7 @@ def test_trigger_out_in_an_on_pod_body_plans_as_a_bounded_trigger():
 
     tl = trig.timeline(wiring=WIRING)
     assert [s.cmd for s in tl.steps] == ["trigger_out", "trigger_out"]
-    assert all(s.level == "bounded" for s in tl.steps)
+    assert all(s.level == "hard" for s in tl.steps)          # a step 1 ms from the last arms in between
     assert tl.raw["steps"][0]["trigger"] is True
 
 
@@ -431,7 +436,123 @@ def test_run_option_names_the_wiring_lacks_do_not_block_the_offline_plan():
                 strobe.timeline()                           # the body's own name is still checked
             assert "mark_steps" not in str(ei.value) and "trigger_out" not in str(ei.value)
         else:
-            assert [s.level for s in strobe.timeline(wiring=w).steps] == ["bounded", "bounded"]
+            assert [s.level for s in strobe.timeline(wiring=w).steps] == ["hard", "hard"]
     named = Wiring.coerce({"version": 2, "supply": "3v3", "signals": [
         {"name": "A", "la": 3, "direction": "output"}, {"name": "SENSOR_SPI_MISO", "la": 9, "direction": "input"}]})
     assert len(strobe.timeline(wiring=named).steps) == 2
+
+
+# -- hard timing (phase 4) -------------------------------------------------------------------
+
+def test_hard_step_fields_and_the_fpga_timing_in_the_result():
+    pod, bp = make()
+    pod.step_extra = {
+        "gpio.high": {"level": "hard", "resource": "fpga", "effect_us": 1000.03, "masked_ns": 0,
+                      "late_ns": 30, "fpga_ts": 24000720},
+        "gpio.low": {"level": "hard", "resource": "fpga", "effect_us": 2000.0, "masked_ns": 0, "late_ns": 0,
+                     "fpga_ts": 48000720},
+    }
+    fpga = {"clk_hz": 24000000, "t0_ts": 720, "ppm": 39.2, "arm_ns": 9000, "status_ns": 15000, "slack_ns": 3000,
+            "prep_ns": 2000, "check_ns": 500, "gap_ns": 8000}
+    pod.result_extra = {"timing": {"bounded_steps": 0, "hard_steps": 2, "max_late_us": 0.03, "max_late_step": 0,
+                                   "max_masked_ns": 0, "fpga": fpga}}
+    r = blip(bp)
+    a, b = r.steps
+    assert a.level == "hard" and a.hard and not a.bounded and a.fpga_ts == 24000720 and b.fpga_ts == 48000720
+    assert a.late_ns == 30 and a.masked == 0 and not a.ran_bounded and not a.guarantee_broken
+    t = r.timing
+    assert t.hard_steps == 2 and t.bounded_steps == 0 and t.fpga.clk_hz == 24000000 and t.fpga.t0_ts == 720
+    assert t.fpga.ppm == pytest.approx(39.2) and t.fpga.arm_ns == 9000 and t.fpga.slack_ns == 3000
+    assert t.fpga.gap_ns == 8000 and t.fpga.check_ns == 500 and t.fpga.prep_ns == 2000 and t.fpga.status_ns == 15000
+    assert "hard" in r.timeline().splitlines()[2]
+
+
+def test_a_run_whose_fpga_sync_failed_has_no_fpga_timing():
+    r = SequenceResult.from_json({"timing": {"bounded_steps": 2, "hard_steps": 0, "fpga": None}})
+    assert r.timing.fpga is None and r.timing.hard_steps == 0
+    old = SequenceResult.from_json({"timing": {"bounded_steps": 2, "max_late_us": 0.4}})
+    assert old.timing.hard_steps == 0 and old.timing.fpga is None
+
+
+def broken_fault(**kw):
+    return {"cat": "timing", "step": 0, "line": 3, "guarantee_broken": True,
+            "message": "hard step 0 landed 120 ns off its plan (the FPGA timestamp); the guarantee is 84 ns", **kw}
+
+
+def test_a_broken_hard_guarantee_fails_by_default():
+    pod, bp = make()
+    pod.inject = [broken_fault()]
+    pod.status_override = "done"
+    pod.step_extra = {"gpio.high": {"level": "hard", "late_ns": 120, "fpga_ts": 5, "guarantee_broken": True,
+                                    "effect_us": 1000.1, "masked_ns": 0}}
+    with pytest.raises(SequenceFaultError) as ei:
+        blip(bp)
+    f = ei.value.faults[0]
+    assert f.cat == "timing" and f.guarantee_broken and f.owner == "bench" and f.action == "fail"
+    assert f.level == "guarantee"
+
+
+def test_a_broken_guarantee_fails_whatever_the_tolerance_and_a_plain_late_fault_still_warns():
+    pod, bp = make()
+    pod.status_override = "done"
+    pod.inject = [broken_fault(), {"cat": "timing", "step": 1, "line": 4, "message": "step 1 ran 3 us late"}]
+    seen = []
+    with pytest.warns(BenchPodFaultWarning, match="ran 3 us late"):
+        with pytest.raises(SequenceFaultError) as ei:
+            blip(bp)
+    seen = ei.value.faults
+    assert [f.action for f in seen] == ["fail"] and seen[0].guarantee_broken
+    pod.inject = [{"cat": "timing", "step": 1, "line": 4, "message": "step 1 ran 3 us late", "x": 1}]
+    with pytest.warns(BenchPodFaultWarning) as w:
+        r = blip(bp)
+    assert r.faults[0].action == "warn" and not r.faults[0].guarantee_broken
+
+
+def test_the_policy_can_still_relax_a_broken_guarantee():
+    pod, bp = make()
+    pod.status_override = "done"
+    pod.inject = [broken_fault()]
+    allow = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", faults={"timing": "warn"})
+    with pytest.warns(BenchPodFaultWarning, match="timing"):
+        r = allow(bp)
+    assert r.faults[0].action == "warn" and r.faults[0].level == "function"
+    some = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", faults={"timing": F.timing(max_misses=1)})
+    pod.inject = [broken_fault(), broken_fault(step=1)]
+    with pytest.raises(SequenceFaultError):
+        some(bp)
+
+
+def test_a_hard_step_that_ran_bounded_says_so():
+    d = {"i": 0, "line": 2, "cmd": "gpio", "level": "hard", "ran_bounded": True, "guarantee_broken": True,
+         "late_ns": 5200, "effect_us": 1005.2, "masked_ns": 9000}
+    from embeddedci.benchpod.sequences.result import SequenceStep
+    s = SequenceStep.from_json(d)
+    assert s.hard and s.ran_bounded and s.guarantee_broken and s.fpga_ts is None
+
+
+def test_require_hard_is_sent_to_the_pod():
+    assert run_options(require="hard") == {"require": "hard"}
+    with pytest.raises(ValueError, match="hard"):
+        run_options(require="fast")
+    pod, bp = make()
+    on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", require="hard")(bp)
+    assert run_req(pod)["require"] == "hard"
+
+
+def test_a_saved_run_keeps_the_hard_fields(tmp_path):
+    doc = {"status": "done", "steps": [
+        {"i": 0, "line": 2, "cmd": "gpio", "sec": "body", "planned_us": 0, "level": "hard", "late_ns": 120,
+         "fpga_ts": 720, "guarantee_broken": True, "effect_us": 0.12, "masked_ns": 0},
+        {"i": 1, "line": 3, "cmd": "gpio", "sec": "body", "planned_us": 100, "level": "hard", "ran_bounded": True,
+         "guarantee_broken": True, "late_ns": 3200, "effect_us": 103.2, "masked_ns": 9000}],
+        "faults": [broken_fault()],
+        "timing": {"bounded_steps": 0, "hard_steps": 2, "fpga": {"clk_hz": 24000000, "t0_ts": 720, "ppm": 39.2,
+                                                                  "arm_ns": 9000, "gap_ns": 8000}}}
+    r = SequenceResult.from_json(doc)
+    path = r.save(tmp_path / "hard.seq.json.gz")
+    back = SequenceResult.load(path)
+    a, b = back.steps
+    assert a.fpga_ts == 720 and a.guarantee_broken and a.hard and b.ran_bounded and b.fpga_ts is None
+    assert back.faults[0].guarantee_broken
+    assert back.timing.hard_steps == 2 and back.timing.fpga.t0_ts == 720 and back.timing.fpga.gap_ns == 8000
+    assert back.timing.fpga.ppm == pytest.approx(39.2)
