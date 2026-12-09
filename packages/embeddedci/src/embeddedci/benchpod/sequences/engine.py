@@ -1,0 +1,142 @@
+"""The offline engine: the pod's sequence compiler built as WebAssembly, run with ``wasmtime``.
+
+``fn.check()`` and ``fn.timeline()`` use it to compile a function and plan its times without a
+pod, with the same code the pod runs. It is optional: ``pip install 'embeddedci[offline]'``.
+Calling a function on a pod never needs it.
+
+The calling convention is the sensor engine's (benchpod-firmware ``stm32h563/wasm/``): the host
+copies each input into memory from ``sd_alloc``, makes the call, reads the JSON the call wrote at
+``out_ptr()`` (the call returns its length), then frees the inputs. Exports used::
+
+    sd_alloc(n) -> ptr          sd_free(ptr)           out_ptr() -> ptr
+    seq_compile(src, src_len, line_offset: i32) -> len
+    seq_plan(src, src_len, args, args_len, wiring, wiring_len) -> len
+
+``seq.wasm`` ships in the package once the firmware builds it. Until then :func:`load_engine`
+raises :class:`EngineUnavailableError` with a message that says so.
+"""
+
+from __future__ import annotations
+
+import json
+from importlib import resources
+from pathlib import Path
+from typing import Any, Dict, Mapping, Optional, Union
+
+from ..errors import BenchPodError
+
+#: The install hint every missing-engine error carries.
+INSTALL_HINT = "pip install 'embeddedci[offline]'"
+#: File names tried in the package, in order.
+WASM_NAMES = ("seq.wasm", "sensor_def.wasm")
+
+
+class EngineUnavailableError(BenchPodError):
+    """The offline engine cannot be used: wasmtime is not installed, or this SDK has no WASM file."""
+
+
+def _wasmtime() -> Any:
+    try:
+        import wasmtime  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise EngineUnavailableError(
+            f"this needs the offline engine, which runs on wasmtime: {INSTALL_HINT}. "
+            "Calling the function on a pod does not need it.") from exc
+    return wasmtime
+
+
+def bundled_wasm() -> Optional[Path]:
+    """The WASM file shipped with the SDK, or None while the firmware does not build one."""
+    base = resources.files(__package__)
+    for name in WASM_NAMES:
+        ref = base.joinpath(name)
+        try:
+            if ref.is_file():
+                return Path(str(ref))
+        except OSError:
+            continue
+    return None
+
+
+class SequenceEngine:
+    """One WASM instance: ``compile`` and ``plan`` return the parsed JSON document. Not thread safe;
+    :func:`load_engine` gives each caller its own."""
+
+    def __init__(self, wasm: Union[str, bytes, Path]) -> None:
+        wt = _wasmtime()
+        engine = wt.Engine()
+        if isinstance(wasm, Path) or (isinstance(wasm, str) and not wasm.lstrip().startswith("(")):
+            module = wt.Module.from_file(engine, str(wasm))
+        else:                                     # WAT text or wasm bytes (tests)
+            module = wt.Module(engine, wasm)
+        self._store = wt.Store(engine)
+        instance = wt.Instance(self._store, module, [])
+        ex = instance.exports(self._store)
+        for name in ("memory", "sd_alloc", "sd_free", "out_ptr"):
+            if name not in ex:
+                raise EngineUnavailableError(f"the WASM file has no export {name!r}: not a sequence engine")
+        self._ex = ex
+        self._mem = ex["memory"]
+
+    def _put(self, data: bytes) -> int:
+        if not data:
+            return 0
+        ptr = self._ex["sd_alloc"](self._store, len(data))
+        if not ptr:
+            raise EngineUnavailableError("the engine is out of memory")
+        self._mem.write(self._store, data, ptr)
+        return int(ptr)
+
+    def _call(self, name: str, inputs: "list[bytes]", *extra: int) -> Dict[str, Any]:
+        if name not in self._ex:
+            raise EngineUnavailableError(f"the WASM file has no export {name!r}: it is too old for this SDK")
+        ptrs = [self._put(b) for b in inputs]
+        try:
+            argv = []
+            for ptr, data in zip(ptrs, inputs):
+                argv += [ptr, len(data)]
+            n = int(self._ex[name](self._store, *argv, *extra))
+            out = int(self._ex["out_ptr"](self._store))
+            raw = bytes(self._mem.read(self._store, out, out + n))
+        finally:
+            for ptr in ptrs:
+                if ptr:
+                    self._ex["sd_free"](self._store, ptr)
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except ValueError as exc:
+            raise BenchPodError(f"the engine's {name} answer is not JSON ({exc})") from exc
+        if not isinstance(doc, dict):
+            raise BenchPodError(f"the engine's {name} answer is not a JSON object")
+        return doc
+
+    def compile(self, source: str, line_offset: int = 0) -> Dict[str, Any]:
+        """``seq_compile``: ``{"ok": true, "params": [...], "steps": n}`` or a compile error
+        (``ok`` false with ``line``, ``col``, ``message``, ``fix``)."""
+        return self._call("seq_compile", [source.encode("utf-8")], int(line_offset))
+
+    def plan(self, source: str, args: Optional[Mapping[str, Any]] = None,
+             wiring: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+        """``seq_plan``: planned times and the step list, plus the refusals that need no live pod."""
+        return self._call("seq_plan", [source.encode("utf-8"), json.dumps(dict(args or {})).encode("utf-8"),
+                                       json.dumps(dict(wiring or {})).encode("utf-8")])
+
+
+_cached: Optional[SequenceEngine] = None
+
+
+def load_engine(wasm: Union[str, bytes, Path, None] = None) -> SequenceEngine:
+    """The shared engine (loaded on first use). ``wasm`` loads another file or WAT text and is not
+    cached."""
+    global _cached
+    if wasm is not None:
+        return SequenceEngine(wasm)
+    if _cached is None:
+        _wasmtime()                              # the install hint first
+        path = bundled_wasm()
+        if path is None:
+            raise EngineUnavailableError(
+                "this SDK does not carry the sequence engine (seq.wasm) yet, so check() and "
+                "timeline() are not available offline; run the function on a pod instead")
+        _cached = SequenceEngine(path)
+    return _cached

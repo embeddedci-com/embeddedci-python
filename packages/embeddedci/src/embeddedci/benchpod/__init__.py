@@ -159,6 +159,29 @@ from .errors import (
     XipUnavailableError,
 )
 from .detect import DetectFinding, DetectResult
+from . import pod
+from .pod import A, Hz, MHz, V, at, check, fail, kHz, mA, mV, ms, ns, s, setup, sleep, uA, us  # noqa: F401
+from .sequences import (
+    BenchPodFaultWarning,
+    EngineUnavailableError,
+    FaultPolicy,
+    SequenceBenchError,
+    SequenceCheck,
+    SequenceCompileError,
+    SequenceFault,
+    SequenceFaultError,
+    SequenceInfo,
+    SequenceRecorder,
+    SequenceRecordError,
+    SequenceResult,
+    SequenceSourceError,
+    SequenceStep,
+    SequenceTimingError,
+    Timeline,
+    on_pod,
+    on_pod_source,
+    retry,
+)
 from .flash import FlashResult
 from .prog import ProgDeviceError, ProgFlashError, ProgLockedError, ProgNoAnswerError, ProgVerifyError
 from .current_monitor import CurrentReading, MonitorProfileSession, MonitorStatus
@@ -472,6 +495,29 @@ __all__ = [
     "UsbHidCapture",
     # device lease
     "DeviceLease",
+    # timed sequences (the in-sequence names sleep, at, check, fail, setup and the units are in
+    # embeddedci.benchpod.pod and importable from here; they are kept out of __all__ so that
+    # `import *` does not shadow s, V, A or check)
+    "on_pod",
+    "on_pod_source",
+    "pod",
+    "retry",
+    "FaultPolicy",
+    "SequenceRecorder",
+    "SequenceResult",
+    "SequenceStep",
+    "SequenceFault",
+    "SequenceCheck",
+    "SequenceInfo",
+    "Timeline",
+    "SequenceCompileError",
+    "SequenceSourceError",
+    "SequenceRecordError",
+    "SequenceFaultError",
+    "SequenceBenchError",
+    "SequenceTimingError",
+    "BenchPodFaultWarning",
+    "EngineUnavailableError",
     # CI build reporting
     "BuildReporter",
     "NoopBuildReporter",

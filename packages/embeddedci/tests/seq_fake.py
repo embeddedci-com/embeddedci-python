@@ -1,0 +1,199 @@
+"""A fake pod that speaks the ``sequence`` verb (spec: phase 1, sections 3.5 and 3.6), for the SDK's
+unit tests. It "compiles" with Python's ``ast`` (straight-line bodies, ``while`` and ``time.sleep``
+refused like the real compiler) and "runs" by walking the body: a step per call, ``sleep`` advancing
+the planned time."""
+
+from __future__ import annotations
+
+import ast
+import base64
+import json
+from typing import Any, Dict, List, Optional
+
+from embeddedci.benchpod.errors import firmware_error
+
+UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "V": 1.0, "mV": 1e-3}
+NO_PROGRAM = "BP9001"
+COMPILE_ERROR = "BP9000"
+
+
+def _chain(node: ast.AST) -> str:
+    """``bp.gpio("W").high`` -> ``gpio.high``; ``bp.adc_read`` -> ``adc_read``."""
+    parts: List[str] = []
+    while True:
+        if isinstance(node, ast.Call):
+            node = node.func
+        elif isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        elif isinstance(node, ast.Name):
+            if node.id != "bp":
+                parts.append(node.id)
+            break
+        else:
+            break
+    return ".".join(reversed(parts))
+
+
+class SeqPod:
+    """``bp = BenchPod(transport=SeqPod(), lease=False, api_key="", api_base="")``."""
+
+    def __init__(self, *, late_us: int = 3, result_chunk: int = 0, async_polls: int = 2) -> None:
+        self.requests: List[dict] = []
+        self.timeout = 30.0
+        self.late_us = late_us
+        self.result_chunk = result_chunk
+        self.async_polls = async_polls
+        self.compiles = 0
+        self.runs = 0
+        self.source: Optional[str] = None
+        self.line_offset = 0
+        self._chunks: Dict[int, bytes] = {}
+        self.inject: List[Dict[str, Any]] = []      # faults to put in the next result
+        self.checks: List[Dict[str, Any]] = []
+        self.status_override: Optional[str] = None
+        self.lose_link_on_run = False
+        self.replies: Dict[int, Dict[str, Any]] = {}
+        self.run_error: Optional[Exception] = None
+        self.aborted: List[int] = []
+        self._polls: Dict[int, int] = {}
+        self.step_data: Dict[str, Any] = {}
+
+    # -- transport surface --
+    def status(self) -> Dict[str, Any]:
+        return self.command({"cmd": "status"})
+
+    def ping(self) -> Any:
+        return "pong"
+
+    def close(self) -> None:
+        pass
+
+    def command(self, req: dict) -> Any:
+        self.requests.append(dict(req))
+        if req["cmd"] == "status":
+            return {"version": "4.1.0", "board": "stm32h563", "analog": True, "nrst_pin": True, "gateware": 70,
+                    "sensors_digital": True, "api": 2, "min_client_api": 2, "features_rev": 30,
+                    "fpga_image": "loop", "hw": []}
+        if req["cmd"] != "sequence":
+            return {}
+        return getattr(self, "op_" + req["op"])(req)
+
+    # -- the verb --
+    def op_compile(self, req: dict) -> Dict[str, Any]:
+        assert len(json.dumps(req)) <= 1152, "a compile chunk must fit the 1280 B cloud cap"
+        self._chunks[req["offset"]] = base64.b64decode(req["data_b64"])
+        got = sum(len(c) for c in self._chunks.values())
+        if got < req["total"]:
+            return {"received": got}
+        data = b"".join(self._chunks[k] for k in sorted(self._chunks))
+        self._chunks = {}
+        text = data.decode()
+        self.line_offset = req.get("line_offset", 0)
+        tree = ast.parse(text)
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef))
+        for node in ast.walk(fn):
+            bad = None
+            if isinstance(node, (ast.While, ast.For, ast.If, ast.Import, ast.ImportFrom, ast.Lambda, ast.ClassDef)):
+                bad = ("not supported in sequences yet", "if, for and while come in a later release")
+            if isinstance(node, ast.Call) and _chain(node) == "time.sleep":
+                bad = ("time.sleep runs on the PC; use sleep(1 * ms) here", "use sleep(...) from embeddedci.benchpod")
+            if bad:
+                raise firmware_error("", cmd="sequence", code=COMPILE_ERROR, values={
+                    "line": node.lineno + self.line_offset, "col": node.col_offset + 1,
+                    "message": bad[0], "fix": bad[1]})
+        self.source = text
+        self.compiles += 1
+        params = [{"name": a.arg, "type": "number", "default": None} for a in fn.args.args[1:]]
+        return {"ok": True, "prog_bytes": len(data), "params": params, "steps": len(fn.body)}
+
+    def _walk(self, args: Dict[str, Any]) -> List[Dict[str, Any]]:
+        fn = next(n for n in ast.parse(self.source or "").body if isinstance(n, ast.FunctionDef))
+        env = dict(UNITS)
+        for a, d in zip(reversed(fn.args.args), reversed(fn.args.defaults)):
+            env[a.arg] = eval(compile(ast.Expression(d), "<d>", "eval"), {}, dict(UNITS))
+        env.update(args)
+        steps: List[Dict[str, Any]] = []
+        t = 0.0
+        for node in self._flatten(fn.body):
+            for stmt, sec in node:
+                call = stmt.value if isinstance(stmt, (ast.Expr, ast.Assign)) else None
+                if not isinstance(call, ast.Call):
+                    continue
+                name = _chain(call)
+                if name == "sleep":
+                    v = eval(compile(ast.Expression(call.args[0]), "<a>", "eval"), {}, env)
+                    t += v if isinstance(v, (int, float)) else 0.0
+                    continue
+                if name == "at":
+                    t = eval(compile(ast.Expression(call.args[0]), "<a>", "eval"), {}, env)
+                    continue
+                if name in ("check", "fail"):
+                    continue
+                steps.append({"i": len(steps), "line": stmt.lineno + self.line_offset, "cmd": name, "sec": sec,
+                              "ok": True, "unsplit": True,
+                              **({"planned_us": round(t * 1e6), "issued_us": round(t * 1e6) + self.late_us,
+                                  "end_us": round(t * 1e6) + self.late_us + 40, "late_us": self.late_us}
+                                 if sec != "setup" else {})})
+                if name in self.step_data:
+                    steps[-1]["data"] = self.step_data[name]
+        return steps
+
+    def _flatten(self, body: List[ast.stmt]) -> List[List[Any]]:
+        out: List[Any] = []
+        setup, main, fin = [], [], []
+        for st in body:
+            if isinstance(st, ast.With):
+                setup += [(s, "setup") for s in st.body]
+            elif isinstance(st, ast.Try):
+                main += [(s, "body") for s in st.body]
+                fin += [(s, "finally") for s in st.finalbody]
+            else:
+                main.append((st, "body"))
+        out.append(setup + main + fin)
+        return out
+
+    def _result(self, run_id: int, args: Dict[str, Any]) -> Dict[str, Any]:
+        steps = self._walk(args)
+        faults = list(self.inject)
+        status = self.status_override or ("failed" if faults else "done")
+        return {"ok": True, "run_id": run_id, "status": status, "t0_clock": "tim5", "value": 3.71,
+                "steps": steps, "faults": faults, "checks": list(self.checks)}
+
+    def op_run(self, req: dict) -> Dict[str, Any]:
+        if self.run_error is not None:
+            raise self.run_error
+        if self.source is None:
+            raise firmware_error("", cmd="sequence", code=NO_PROGRAM, values={"name": "seq_no_program"})
+        if self.lose_link_on_run:
+            from embeddedci.benchpod.errors import ConnectionClosedError
+
+            raise ConnectionClosedError("closed")
+        self.runs += 1
+        run_id = self.runs
+        self.replies[run_id] = self._result(run_id, req.get("args") or {})
+        if req.get("async"):
+            self._polls[run_id] = 0
+            return {"started": True, "run_id": run_id}
+        return self._reply(run_id, 0)
+
+    def _reply(self, run_id: int, offset: int) -> Dict[str, Any]:
+        text = json.dumps(self.replies[run_id], separators=(",", ":"))
+        if not self.result_chunk:
+            return self.replies[run_id] if offset == 0 else {"total": len(text), "offset": offset, "data": ""}
+        piece = text[offset:offset + self.result_chunk]
+        return {"run_id": run_id, "total": len(text), "offset": offset, "data": piece}
+
+    def op_result(self, req: dict) -> Dict[str, Any]:
+        if self.result_chunk:
+            return self._reply(req["run_id"], req["offset"])
+        text = json.dumps(self.replies[req["run_id"]], separators=(",", ":"))
+        return {"total": len(text), "offset": 0, "data": text}
+
+    def op_status(self, req: dict) -> Dict[str, Any]:
+        n = self._polls[req["run_id"]] = self._polls.get(req["run_id"], 0) + 1
+        return {"running": n <= self.async_polls, "step": n, "elapsed_us": n * 1000, "done": n > self.async_polls}
+
+    def op_abort(self, req: dict) -> Dict[str, Any]:
+        self.aborted.append(req["run_id"])
+        return {}

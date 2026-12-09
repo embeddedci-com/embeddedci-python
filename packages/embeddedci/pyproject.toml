@@ -31,7 +31,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0", "websocket-client>=1.6", "numpy>=1.21", "pyyaml>=6.0"]
+dev = ["pytest>=7.0", "websocket-client>=1.6", "numpy>=1.21", "pyyaml>=6.0", "wasmtime>=25"]
 # The pytest plugin (fixtures + --benchpod-* options) registers automatically; this extra just
 # installs pytest alongside the SDK.
 pytest = ["pytest>=7.0"]
@@ -42,6 +42,9 @@ cloud = ["websocket-client>=1.6"]
 # AI Vision boards, AIVision("discover")).
 # Kept optional so headless CI (cloud/explicit path, multicast often blocked) stays lean.
 discovery = ["zeroconf>=0.131"]
+# Offline checks of timed sequences (`fn.check()`, `fn.timeline()`): the pod's compiler built as
+# WebAssembly, run in this process. Calling a sequence on a pod never needs it.
+offline = ["wasmtime>=25"]
 # YAML sensor definitions read by PyYAML (with the YAML 1.2 rules); without it a built-in reader
 # covers what definitions use.
 yaml = ["pyyaml>=6.0"]
