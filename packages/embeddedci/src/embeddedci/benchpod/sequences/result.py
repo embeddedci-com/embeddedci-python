@@ -9,7 +9,7 @@ from .measure import SequenceCapture
 from .checks import CheckResult
 
 __all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
-           "SequenceTiming", "FpgaTiming", "TriggerOut", "Timeline", "PlannedStep"]
+           "SequenceTiming", "FpgaTiming", "TriggerOut", "StartOn", "Timeline", "PlannedStep"]
 
 #: The timing levels a body step runs at (``level`` on a step), best timing first.
 LEVELS = ("hard", "bounded", "best_effort")
@@ -112,6 +112,24 @@ class SequenceStep:
     error: Optional[float] = None
     #: The step's tolerance from ``sleep(..., tol=)``, seconds.
     tol: Optional[float] = None
+    #: A ``bp.wait_for`` step (``cmd == "wait_for"``): the LA channel it watched, the edge it waited for
+    #: (``"rising"``, ``"falling"`` or ``"edge"``) and its timeout, seconds.
+    la: Optional[int] = None
+    edge: str = ""
+    timeout: Optional[float] = None
+    #: A wait that saw its edge: when the edge happened, seconds since t0 (on the FPGA's clock when
+    #: ``fpga_ts`` is set), and how long the wait took from setting the edge latch, seconds.
+    edge_time: Optional[float] = None
+    waited: Optional[float] = None
+    #: A wait whose edge the pod saw later than its detection time (a step before the wait raised the pin
+    #: early in its write): the steps after the wait moved by this much, seconds.
+    seen_late: Optional[float] = None
+    #: A wait whose edge time is when the pod saw the edge, because the FPGA sync edges failed
+    #: (``fpga_ts`` is None).
+    edge_from_poll: bool = False
+    #: The first step after a wait (or after ``start_on``'s edge) that was planned closer than the reaction
+    #: time and moved to it (``planned`` is the moved time).
+    after_edge: bool = False
     #: The call that made the step (``"gpio.high"``), from the plan; set in measured runs, else "".
     call: str = ""
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
@@ -121,11 +139,18 @@ class SequenceStep:
         late_ns = _opt_int(d.get("late_ns"))
         # late_us is whole microseconds; late_ns (bounded steps) is finer
         late = late_ns / 1e9 if late_ns is not None else _sec(d.get("late_us"))
-        return cls(i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
+        wait = str(d.get("cmd", "")) == "wait_for"
+        waitkw: Dict[str, Any] = {}
+        if wait:
+            waitkw = dict(la=_opt_int(d.get("la")), edge=str(d.get("edge", "") or ""),
+                          timeout=_sec(d.get("timeout_us")), edge_time=_sec(d.get("measured_us")),
+                          waited=_sec(d.get("waited_us")), seen_late=_sec(d.get("seen_late_us")),
+                          edge_from_poll=d.get("edge_from_poll") is True)
+        return cls(**waitkw, after_edge=d.get("after_edge") is True, i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
                    section=str(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
                    issued=_sec(d.get("issued_us")), end=_sec(d.get("end_us")),
                    late=late, ok=d.get("ok", True) is not False, data=d.get("data"),
-                   unsplit=bool(d.get("unsplit", False)), level=str(d.get("level", "") or ""),
+                   unsplit=bool(d.get("unsplit", False)), level="wait" if wait else str(d.get("level", "") or ""),
                    resource=str(d.get("resource", "") or ""), effect=_sec(d.get("effect_us")),
                    masked=_ns(d.get("masked_ns")), late_ns=late_ns, fpga_ts=_opt_int(d.get("fpga_ts")),
                    ran_bounded=d.get("ran_bounded") is True, guarantee_broken=d.get("guarantee_broken") is True,
@@ -141,6 +166,16 @@ class SequenceStep:
     def hard(self) -> bool:
         """True when the step was planned at the ``hard`` level (see also :attr:`ran_bounded`)."""
         return self.level == "hard"
+
+    @property
+    def is_wait(self) -> bool:
+        """True for a ``bp.wait_for`` step."""
+        return self.cmd == "wait_for"
+
+    @property
+    def _edge_seen(self) -> bool:
+        """True for a wait that saw its edge."""
+        return self.is_wait and self.ok and self.edge_time is not None
 
 
 #: Who owns each fault category (bench = the BenchPod or the SDK side, dut = the device under
@@ -304,6 +339,29 @@ class TriggerOut:
 
 
 @dataclass
+class StartOn:
+    """The ``start_on`` run option as it ran (``result.start_on``): t0 was an edge on an LA channel. ``seen``
+    is False when no edge came within the timeout (a ``start_timeout`` fault; nothing in the body ran).
+    ``waited`` is how long the pod waited for the edge, seconds (None without one) and ``seen_late`` how much
+    later than its detection time the pod saw it (t0 moved by that much)."""
+
+    la: Optional[int] = None
+    edge: str = "rising"
+    #: The run option's timeout, seconds.
+    timeout: Optional[float] = None
+    seen: bool = False
+    waited: Optional[float] = None
+    seen_late: Optional[float] = None
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "StartOn":
+        return cls(la=_opt_int(d.get("la")), edge=str(d.get("edge", "rising") or "rising"),
+                   timeout=_sec(d.get("timeout_us")), seen=d.get("seen") is True, waited=_sec(d.get("waited_us")),
+                   seen_late=_sec(d.get("seen_late_us")), raw=dict(d))
+
+
+@dataclass
 class SequenceResult:
     """The outcome of calling an ``@on_pod`` function or leaving a ``with bp.sequence()`` block.
 
@@ -335,6 +393,12 @@ class SequenceResult:
     trigger_out: Optional[TriggerOut] = None
     #: The LA channel the ``mark_steps`` run option toggled, when it was set.
     mark_steps: Optional[int] = None
+    #: What t0 was: ``"timer"`` (the run started when the pod was ready) or ``"start_on"`` (an edge on a pin).
+    t0_source: str = "timer"
+    #: The ``start_on`` run option as it ran (None without it).
+    start_on: Optional["StartOn"] = None
+    #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ts``), for a ``start_on`` run that saw it.
+    t0_edge_fpga_ts: Optional[int] = None
     #: Measured runs: the capture the pod took during the run (traces with t0), None without ``capture=``.
     capture: Optional["SequenceCapture"] = None
     #: Why the verdict is ``inconclusive`` (empty otherwise).
@@ -363,8 +427,10 @@ class SequenceResult:
     @classmethod
     def from_json(cls, doc: Mapping[str, Any], *, source: str = "") -> "SequenceResult":
         timing, trig, mark = doc.get("timing"), doc.get("trigger_out"), doc.get("mark_steps")
-        cap = doc.get("capture")
-        return cls(capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
+        cap, so = doc.get("capture"), doc.get("start_on")
+        return cls(t0_source=str(doc.get("t0_source", "timer") or "timer"),
+                   start_on=StartOn.from_json(so) if isinstance(so, dict) else None,
+                   t0_edge_fpga_ts=_opt_int(doc.get("t0_edge_fpga_ts")), capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
                    timing=SequenceTiming.from_json(timing) if isinstance(timing, dict) else None,
                    trigger_out=TriggerOut.from_json(trig) if isinstance(trig, dict) else None,
                    mark_steps=_opt_int(mark.get("la")) if isinstance(mark, dict) else None,
@@ -379,20 +445,42 @@ class SequenceResult:
         """True when the verdict is ``"passed"``."""
         return self.verdict == "passed"
 
+    @property
+    def waits(self) -> List[SequenceStep]:
+        """The ``bp.wait_for`` steps, in order."""
+        return [s for s in self.steps if s.is_wait]
+
     def timeline(self) -> str:
         """The steps as a text table: the timing level, planned, issued and end times and how late
-        each started."""
+        each started. A wait shows the edge it saw and how long it waited in a ``note`` column; a run
+        started by ``start_on`` says so in a line above the table."""
         measured = any(s.measured is not None for s in self.steps)
+        notes = [_step_note(s) for s in self.steps]
+        noted = any(notes)
         head = ("step", "line", "section", "command", "level", "planned", "issued", "late", "end", "ok")
-        rows = [head + (("measured", "error") if measured else ())]
-        for s in self.steps:
+        rows = [head + (("measured", "error") if measured else ()) + (("note",) if noted else ())]
+        for s, note in zip(self.steps, notes):
             row = (str(s.i), str(s.line), s.section, s.cmd, _level_text(s.level, s.unsplit),
                    _fmt_time(s.planned), _fmt_time(s.issued), _fmt_time(s.late), _fmt_time(s.end),
                    "yes" if s.ok else "NO")
             if measured:
                 row += (_fmt_time(s.measured), _fmt_time(s.error))
+            if noted:
+                row += (note,)
             rows.append(row)
-        return _table(rows, right=(0, 1, 5, 6, 7, 8) + ((10, 11) if measured else ()))
+        text = _table(rows, right=(0, 1, 5, 6, 7, 8) + ((10, 11) if measured else ()))
+        return (self._t0_line() + "\n" + text) if self.start_on is not None else text
+
+    def _t0_line(self) -> str:
+        """One line on what t0 was: ``t0: timer`` or ``t0: rising edge on LA6 after waiting 1.234 ms``."""
+        so = self.start_on
+        if so is None:
+            return f"t0: {self.t0_source}"
+        edge = {"edge": "either edge"}.get(so.edge, f"{so.edge} edge")
+        if not so.seen:
+            return f"t0: {edge} on LA{so.la}: none within {_fmt_time(so.timeout)}"
+        late = f", seen {_fmt_time(so.seen_late)} late" if so.seen_late else ""
+        return f"t0: {edge} on LA{so.la} after waiting {_fmt_time(so.waited)}{late}"
 
     # -- checks on the capture ------------------------------------------------------------------
 
@@ -467,6 +555,18 @@ class SequenceResult:
         return load_result(path)
 
 
+def _step_note(s: "SequenceStep") -> str:
+    if s.is_wait:
+        if s._edge_seen:
+            how = " (pod's poll time)" if s.edge_from_poll else ""
+            late = f", seen {_fmt_time(s.seen_late)} late" if s.seen_late else ""
+            return f"{s.edge} edge on LA{s.la} at {_fmt_time(s.edge_time)}{how}, waited {_fmt_time(s.waited)}{late}"
+        if s.ok is False and s.end is not None:
+            return f"no {s.edge} edge on LA{s.la} within {_fmt_time(s.timeout)}"
+        return ""
+    return "after the edge" if s.after_edge else ""
+
+
 def _table(rows: List[Tuple[str, ...]], right: Tuple[int, ...] = (0, 1, 4, 5, 6, 7)) -> str:
     widths = [max(len(r[c]) for r in rows) for c in range(len(rows[0]))]
     out = []
@@ -476,6 +576,14 @@ def _table(rows: List[Tuple[str, ...]], right: Tuple[int, ...] = (0, 1, 4, 5, 6,
         if n == 0:
             out.append("  ".join("-" * w for w in widths))
     return "\n".join(out)
+
+
+def _plan_note(s: "PlannedStep") -> str:
+    if s.wait:
+        edge = {"edge": "either edge"}.get(str(s.wait.get("edge")), f"{s.wait.get('edge')} edge")
+        t = s.wait.get("timeout_us")
+        return f"waits for a {edge} on LA{s.wait.get('la')}" + (f", up to {_fmt_time(_sec(t))}" if t else "")
+    return "after the edge, at its reaction time" if s.after_edge else ""
 
 
 @dataclass
@@ -504,6 +612,12 @@ class PlannedStep:
     #: True when the step has no ``sleep`` or ``at`` before it and the pod moved it after the previous
     #: step on its resource (``planned`` is the moved time).
     chained: bool = False
+    #: A ``bp.wait_for`` step (``level == "wait"``): its pin, edge and timeout (``{"la": 2, "edge": "rising",
+    #: "timeout_us": 10000}``). Times after it are offsets from the edge.
+    wait: Dict[str, Any] = field(default_factory=dict)
+    #: The first step after a wait (or after ``start_on``'s edge) was planned closer than the reaction time
+    #: (60 us, or 2.06 ms when the wait's timeout is over 100 ms) and moved to it; ``planned`` is the moved time.
+    after_edge: bool = False
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "PlannedStep":
@@ -515,7 +629,9 @@ class PlannedStep:
                    refusal=str(d.get("refusal", "") or ""), request=dict(req) if isinstance(req, dict) else {},
                    level=str(d.get("level", "") or ""), resource=str(d.get("resource", "") or ""),
                    effect=_sec(d.get("effect_us")), conflict_with=_opt_int(d.get("conflict_with")),
-                   chained=bool(d.get("chained", False)))
+                   chained=bool(d.get("chained", False)),
+                   wait=dict(d["wait"]) if isinstance(d.get("wait"), dict) else {},
+                   after_edge=d.get("after_edge") is True)
 
 
 @dataclass
@@ -543,9 +659,15 @@ class Timeline:
 
     def __str__(self) -> str:
         rows = [("step", "line", "section", "command", "level", "resource", "planned", "effect")]
+        noted = any(s.wait or s.after_edge for s in self.steps)
+        if noted:
+            rows[0] += ("note",)
         for s in self.steps:
-            rows.append((str(s.i), str(s.line), s.section, s.cmd, _level_text(s.level), s.resource or "-",
-                         _fmt_time(s.planned), _fmt_effect(s.effect)))
+            row = (str(s.i), str(s.line), s.section, s.cmd, _level_text(s.level), s.resource or "-",
+                   _fmt_time(s.planned), _fmt_effect(s.effect))
+            if noted:
+                row += (_plan_note(s),)
+            rows.append(row)
         text = _table(rows, right=(0, 1, 6, 7))
         for r in self.refusals:
             text += f"\nrefused: line {r.get('line', '?')}: {r.get('message', '')}"

@@ -182,7 +182,7 @@
     "save_capture_as_recording": "(self, capture: 'Capture', name: 'str', *, full_scale_v: 'Optional[float]' = None) -> \"'Waveform'\"",
     "save_wiring": "(self, wiring: 'Union[Wiring, Mapping[str, Any], str, None]' = None, *, name: 'Optional[str]' = None) -> 'Wiring'",
     "sensors": "property",
-    "sequence": "(self, *, faults: 'Optional[Dict[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Union[Pin, int, str, None]' = None, mark_steps: 'Union[Pin, int, str, None]' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None) -> \"'SequenceRecorder'\"",
+    "sequence": "(self, *, faults: 'Optional[Dict[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Union[Pin, int, str, None]' = None, mark_steps: 'Union[Pin, int, str, None]' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None) -> \"'SequenceRecorder'\"",
     "server_api": "property",
     "set_default_wiring": "(self, name: 'str') -> 'str'",
     "set_gpio": "(self, la: 'Union[Pin, int, str, Sequence[Union[Pin, int, str]]]', level: 'Union[int, Sequence[int]]') -> 'None'",
@@ -1377,7 +1377,7 @@
   },
   "SequenceRecordError": {},
   "SequenceRecorder": {
-    "__init__": "(self, pod: 'Any', *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None) -> 'None'",
+    "__init__": "(self, pod: 'Any', *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None) -> 'None'",
     "at": "(self, seconds: 'float') -> 'None'",
     "finally_": "(self) -> 'Iterator[None]'",
     "record": "(self, req: 'Mapping[str, Any]') -> 'Any'",
@@ -1402,6 +1402,9 @@
       "timing",
       "trigger_out",
       "mark_steps",
+      "t0_source",
+      "start_on",
+      "t0_edge_fpga_ts",
       "capture",
       "verdict_reason",
       "check_results",
@@ -1426,7 +1429,8 @@
     "save": "(self, path: 'Any') -> 'str'",
     "settles_within": "(self, signal: 'Any', target: 'float', *, tol: 'float', within: 'float', after: 'Any' = None) -> \"'CheckResult'\"",
     "stays_in": "(self, signal: 'Any', lo: 'float', hi: 'float', *, during: 'Optional[Tuple[float, float]]' = None, strictness: 'float' = 1.0) -> \"'CheckResult'\"",
-    "timeline": "(self) -> 'str'"
+    "timeline": "(self) -> 'str'",
+    "waits": "property"
   },
   "SequenceScheduleError": {
     "__init__": "(self, message: 'str', *, step: 'int' = -1, other: 'int' = -1, resource: 'str' = '', **kw: 'Any') -> 'None'"
@@ -1462,12 +1466,21 @@
       "measured_ok",
       "error",
       "tol",
+      "la",
+      "edge",
+      "timeout",
+      "edge_time",
+      "waited",
+      "seen_late",
+      "edge_from_poll",
+      "after_edge",
       "call",
       "raw"
     ],
     "bounded": "property",
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceStep'\"",
-    "hard": "property"
+    "hard": "property",
+    "is_wait": "property"
   },
   "SequenceTiming": {
     "__fields__": [
@@ -1587,6 +1600,18 @@
       "sent",
       "seconds"
     ]
+  },
+  "StartOn": {
+    "__fields__": [
+      "la",
+      "edge",
+      "timeout",
+      "seen",
+      "waited",
+      "seen_late",
+      "raw"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'StartOn'\""
   },
   "SupplyPower": {
     "__fields__": [
@@ -2213,6 +2238,7 @@
     "SpiSend",
     "SpiSession",
     "SpiStreamResult",
+    "StartOn",
     "SupplyPower",
     "SupplyState",
     "TargetStatus",
@@ -2313,8 +2339,8 @@
   "load_stimulus": "(source: 'DefinitionSource', *, library: \"Optional['SensorLibrary']\" = None, base_dir: \"Union[str, 'os.PathLike[str]', None]\" = None) -> 'Dict[str, Any]'",
   "make_build_reporter": "(*, api_base: 'Optional[str]' = None, audience: 'Optional[str]' = None, target: 'str' = '', name: 'str' = '') -> 'Any'",
   "motor_emulator": "module",
-  "on_pod": "(fn: 'Optional[Callable[..., Any]]' = None, *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None) -> 'Any'",
-  "on_pod_source": "(source: 'str', *, filename: 'str' = '<sequence>', line_offset: 'int' = 0, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None) -> 'OnPodFunction'",
+  "on_pod": "(fn: 'Optional[Callable[..., Any]]' = None, *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None) -> 'Any'",
+  "on_pod_source": "(source: 'str', *, filename: 'str' = '<sequence>', line_offset: 'int' = 0, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None) -> 'OnPodFunction'",
   "parse_connection": "(raw: 'str') -> 'ConnSpec'",
   "pod": "module",
   "resolve_connection": "(connection: \"'str | None'\" = None) -> 'ConnSpec'",

@@ -19,11 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-__all__ = ["CheckResult", "StepRef", "step", "line", "rising", "falling"]
+from ..pod import falling, rising  # the strings "rising" and "falling", callable with a pin inside a sequence
 
-#: Edge directions for ``responds_within``.
-rising = "rising"
-falling = "falling"
+__all__ = ["CheckResult", "StepRef", "step", "line", "rising", "falling"]
 
 
 @dataclass(frozen=True)

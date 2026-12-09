@@ -77,6 +77,28 @@ revision 33, and gateware 70 or later). See "Hard timing" in `docs/sequences.md`
   compiler, error catalog, features table revision 33. Saved runs keep the new fields (files from before
   load as before).
 
+Timed sequences, phase 4, part 2: waiting for an edge (needs pod firmware with the `sequence_wait` feature,
+features revision 34, and gateware 70 or later). See "Waiting for an edge" in `docs/sequences.md`.
+
+- `bp.wait_for(rising("ACK"), timeout=10 * ms)` in an `@on_pod` body stops it until that pin has the edge
+  (`falling`, `edge` for either; also `bp.wait_for(pin, edge="rising", timeout=...)`). The steps after it are
+  timed from the edge on the FPGA clock: the first comes at least 60 us after it (2.06 ms when the timeout is
+  over 100 ms; a closer step moves and says `after_edge`). No edge in time is a `wait_timeout` fault (owner DUT,
+  fails by default). `rising`, `falling` and `edge` are in `embeddedci.benchpod.pod`; `rising` and `falling`
+  stay the strings `"rising"` and `"falling"` that `responds_within` takes.
+- `@on_pod(start_on=rising("TRIG"), start_timeout=10 * s)` (also on `on_pod_source` and `benchpod.sequence()`)
+  starts the run on an edge: t0 is the edge. No edge in time is a `start_timeout` fault (owner bench, fails by
+  default) and nothing ran.
+- Result: `result.waits` and, per wait step, `la`, `edge`, `timeout`, `edge_time`, `waited`, `seen_late`,
+  `edge_from_poll` and `fpga_ts`; `step.after_edge`; `result.t0_source`, `result.start_on` (`StartOn`) and
+  `result.t0_edge_fpga_ts`. `result.timeline()` shows each wait's edge and a `t0:` line for `start_on`. Saved
+  runs keep the new fields.
+- Refusal `BP0113` (`seq_wait_unavailable`: gateware, pin, `start_on` with `trigger_out` or with a capture) is a
+  `step_error` fault with the pod's reason and fix. A pod without `sequence_wait` is refused before the run.
+- The default LA list of a capture includes `start_on`'s pin; a wait's pin was already in it.
+- `fn.check()` and `fn.timeline()` handle waits offline (level `wait`, `after_edge`). Synced from firmware
+  d9c1eebe: WebAssembly compiler, builtins table, error catalog (`BP0113`), features table revision 34.
+
 ## 4.0.12
 
 Update the SDK and the MCP server together. Needs firmware 4.0.12 for the new features (BenchPod v4 only;

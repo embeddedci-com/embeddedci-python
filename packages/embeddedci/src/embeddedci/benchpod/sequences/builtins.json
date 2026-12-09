@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "table_hash": "0x9AD1C405",
+ "table_hash": "0xFFE58098",
  "builtins": [
   {
    "name": "gpio.high",
@@ -236,6 +236,39 @@
    "class": "F",
    "returns": "none",
    "sdk": "BenchPod.trigger_out"
+  },
+  {
+   "name": "wait_for",
+   "verb": "sequence",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    },
+    {
+     "name": "edge",
+     "kind": "string",
+     "values": [
+      "rising",
+      "falling",
+      "edge"
+     ],
+     "default": "rising"
+    },
+    {
+     "name": "timeout",
+     "kind": "seconds"
+    }
+   ],
+   "request": {
+    "op": "wait_for",
+    "la": "$pin",
+    "edge": "$edge",
+    "timeout_us": "$timeout|us"
+   },
+   "class": "W",
+   "returns": "none",
+   "sdk": "BenchPod.wait_for"
   },
   {
    "name": "pull",
@@ -1083,7 +1116,7 @@
   },
   {
    "name": "wait_for_level",
-   "reason": "the SDK polls this from the host; waiting on the pod comes with control flow in a later release"
+   "reason": "the SDK polls this from the host; on the pod use bp.wait_for(rising(pin), timeout=...)"
   },
   {
    "name": "set_wiring",
