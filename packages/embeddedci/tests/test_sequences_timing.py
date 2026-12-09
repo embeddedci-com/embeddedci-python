@@ -250,7 +250,7 @@ def test_a_level_refusal_is_a_program_error_at_the_steps_line():
         blip(bp)
     e = ei.value
     assert e.code == "BP0111" and (e.step, e.level, e.required) == (2, "best_effort", "bounded")
-    assert e.line == blip.line_offset + 4 and "would run best_effort" in str(e) and "adc_read is not split" in str(e)
+    assert e.line == blip.line_offset + 4 and "would run best effort" in str(e) and "best_effort" not in str(e) and "adc_read is not split" in str(e)
     assert "drop require" in str(e)
 
 
@@ -374,6 +374,7 @@ def test_require_bounded_names_the_first_best_effort_step():
     e = ei.value
     assert e.code == "BP0111" and e.level == "best_effort" and e.required == "bounded"
     assert e.step == 6                                      # sleeps count as steps
+    assert "would run best effort, the program requires bounded" in str(e) and "best_effort" not in str(e)
     assert "adc_read" in open(__file__).read().splitlines()[e.line - 1]
 
     @on_pod(require="bounded")
@@ -414,3 +415,23 @@ def test_trigger_out_in_an_on_pod_body_plans_as_a_bounded_trigger():
     assert [s.cmd for s in tl.steps] == ["trigger_out", "trigger_out"]
     assert all(s.level == "bounded" for s in tl.steps)
     assert tl.raw["steps"][0]["trigger"] is True
+
+
+@needs_engine
+def test_run_option_names_the_wiring_lacks_do_not_block_the_offline_plan():
+    @on_pod(mark_steps="SENSOR_SPI_MISO", trigger_out="TRIG", require="bounded")
+    def strobe(bp):
+        bp.gpio("A").high()
+        sleep(1 * ms)
+        bp.gpio("A").low()
+
+    for w in (None, WIRING):
+        if w is None:
+            with pytest.raises(SequenceCompileError) as ei:
+                strobe.timeline()                           # the body's own name is still checked
+            assert "mark_steps" not in str(ei.value) and "trigger_out" not in str(ei.value)
+        else:
+            assert [s.level for s in strobe.timeline(wiring=w).steps] == ["bounded", "bounded"]
+    named = Wiring.coerce({"version": 2, "supply": "3v3", "signals": [
+        {"name": "A", "la": 3, "direction": "output"}, {"name": "SENSOR_SPI_MISO", "la": 9, "direction": "input"}]})
+    assert len(strobe.timeline(wiring=named).steps) == 2

@@ -335,7 +335,7 @@ class OnPodFunction:
         w: Dict[str, Any] = {}
         if wiring is not None:
             w = wiring_map(wiring)
-        doc = load_engine().plan(self._program.source, arguments, w, self.options)
+        doc = load_engine().plan(self._program.source, arguments, w, _plannable_options(self.options, w))
         # The planner numbers lines from the start of the source; the user's file starts further down.
         shift = self._program.line_offset
         if doc.get("ok") is False and doc.get("line"):
@@ -349,6 +349,27 @@ class OnPodFunction:
         return f"<on_pod {self._program.name} ({self._program.filename}:{self._program.line_offset + 1})>"
 
 
+def _plannable_options(options: Mapping[str, Any], wiring: Mapping[str, str]) -> Dict[str, Any]:
+    """The run options for the offline plan. A ``trigger_out`` or ``mark_steps`` name the wiring
+    does not have (no wiring was given, or it lacks the name) stands in as a free LA channel: the
+    pin only carries the marker, so it changes no planned time, and the pod resolves the name when
+    the function runs."""
+    out = dict(options)
+    used = {int(str(v)[2:]) for v in wiring.values() if str(v)[:2].upper() == "LA" and str(v)[2:].isdigit()}
+    for key in ("trigger_out", "mark_steps"):
+        v = out.get(key)
+        if not isinstance(v, str) or v in wiring:
+            continue
+        t = v[2:] if v[:2].upper() == "LA" else v
+        if t.isdigit():
+            continue
+        free = [n for n in range(14, 0, -1) if n not in used]
+        if free:
+            out[key] = free[0]
+            used.add(free[0])
+    return out
+
+
 def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
     __tracebackhide__ = True
     if doc.get("ok") is False:
@@ -357,8 +378,8 @@ def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
         if name in (SCHEDULE_CONFLICT, LEVEL_NOT_MET):
             values = {k: v for k, v in doc.items() if k not in ("ok", "code", "message", "fix")}
             values.setdefault("detail", str(doc.get("message") or ""))
-            # The plan names neither level nor requirement (the pod's refusal does): only
-            # require="bounded" refuses a step in a plan, and it is a best-effort step it refuses.
+            # The plan carries level and required (firmware ac3ef03a on); older engines did not:
+            # only require="bounded" refused a step in a plan, and it is a best-effort step it refused.
             values.setdefault("level", "best_effort")
             values.setdefault("required", "bounded")
             failure = timing_failure(name, values, line=line)

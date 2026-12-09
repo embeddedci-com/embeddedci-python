@@ -204,8 +204,10 @@ def timing_failure(name: str, values: Mapping[str, Any], *, line: int = 0, code:
     entry = codes.get(code, {})
     v = dict(values)
     v.setdefault("line", line)
-    text = _fill(str(entry.get("message") or name), v)
-    fix = _fill(str((entry.get("fix") or {}).get("sdk") or ""), v)
+    # The values keep the level identifiers (``best_effort``); the text says "best effort".
+    said = {**v, **{k: str(v[k]).replace("_", " ") for k in ("level", "required") if v.get(k)}}
+    text = _fill(str(entry.get("message") or name), said)
+    fix = _fill(str((entry.get("fix") or {}).get("sdk") or ""), said)
     return WireCompileError(text, code=code, line=line, col=0, fix=fix, name=name, values=v)
 
 
