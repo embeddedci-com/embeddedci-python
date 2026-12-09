@@ -9,6 +9,9 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   `SequenceResult` with the steps (`planned`, `issued`, `late`), faults, checks and a text
   `timeline()`; `assert_timing(tol=...)` checks how late steps started. `on_pod_source(text)` is the
   same for text built at run time.
+- Bounded timing now also covers `dac_output` levels, `power_on`/`power_off` (`5v`, `external`), `can.write`,
+  `adc_read`, `spi.xfer`, `i2c.write`, `sensor.fault` and `sensor.fault_clear`, with the resources
+  `power_i2c`, `can1`, `adc` and `bus`; conditions in `docs/sequences.md`.
 - Compile errors raise `SequenceCompileError` and point at your file and line, in the traceback and
   in the pytest report.
 - `fn.check()` and `fn.timeline()` compile and plan without a pod, through the pod's compiler built as

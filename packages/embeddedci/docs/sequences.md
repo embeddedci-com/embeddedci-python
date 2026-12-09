@@ -168,8 +168,15 @@ The commands that run `bounded` today:
 | `bp.gpio(pin).high()`, `.low()`, `.set()`, `.open_drain()`, `.input()`, `.release()` | one pin; in 5 V mode the step does not change the pin's pull-up | `fpga` |
 | `bp.gpio(pin).pulse(width, count)`, `bp.la_step(...)` | no step train started before the run is still running | `stepper` (and `fpga`) |
 | `bp.trigger_out(pin, pulse, polarity, level)` | always (it is refused anywhere else) | `stepper` for a pulse, `fpga` for a level |
+| `bp.dac_output(path, volts=...)` | with a level; analog module v3r2 or later; the path is already routed (an earlier `dac_output` or the state before the run, no other analog command in between); no DAC waveform plays | `fpga` |
+| `bp.power_on(...)`, `bp.power_off()` | the `5v` or `external` supply, no delay, and no delayed power change pending (before the run or earlier in it); `3v3` and `1v8` run best effort; power steps need 0.6 ms between them | `power_i2c` |
+| `bp.can.write(id, data)` | at most 32 data bytes | `can1` |
+| `bp.spi.xfer(...)` | at most 12 bytes; CS not held by an earlier transfer; an SPI session open (before the run, or `spi.start` earlier in the program) | `bus` |
+| `bp.i2c.write(addr, data)` | 1 to 6 bytes; an I2C session open (before the run, or `i2c.start` earlier in the program) | `bus` |
+| `bp.adc_read(source)` | no `range`; the source has been routed for 20 ms (before the run, or by an earlier step such as `dac_output("cal1")` for `cal1`), no other analog command in between; reads need 0.2 ms between them | `adc` |
+| `bp.sensor.fault(...)` with `no_response` or `bus_stuck`, `bp.sensor.fault_clear(...)` | an I2C or SPI sensor emulation running before the run (`bus_stuck`: I2C only); no other fault on it (or one with a duration); no stimulus switching its faults; no other sensor step or `fpga_image` earlier in the program | `fpga` |
 
-Every other command (power, DAC, CAN, I2C, SPI, ADC reads, ...) runs best effort for now.
+Every other command (`pull`, `la_dir`, I2C reads, bus starts and stops, ...) runs best effort for now.
 
 Steps with nothing between them (no `sleep` or `at`) chain: such a step runs as soon as the
 previous step on its resource is done, and every later step moves with it until the next `at`.

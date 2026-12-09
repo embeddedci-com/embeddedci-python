@@ -309,7 +309,7 @@ def spaced(bp):
     sleep(1 * ms)
     bp.trigger_out("B", 10 * us)
     sleep(1 * ms)
-    bp.adc_read("ext")
+    bp.power_status()
 
 
 @needs_engine
@@ -317,7 +317,7 @@ def test_the_timeline_shows_level_resource_and_effect():
     tl = spaced.timeline(wiring=WIRING)
     assert [(s.cmd, s.level, s.resource) for s in tl.steps] == [
         ("gpio.high", "bounded", "fpga"), ("gpio.low", "bounded", "fpga"),
-        ("trigger_out", "bounded", "stepper"), ("adc_read", "best_effort", "")]
+        ("trigger_out", "bounded", "stepper"), ("power_status", "best_effort", "")]
     assert tl.steps[0].effect == pytest.approx(0.0, abs=1e-6) and tl.steps[3].effect is None
     assert tl.steps[1].effect == pytest.approx(1e-3, abs=2e-6)       # the change reaches the pin at the planned time
     text = str(tl)
@@ -375,7 +375,7 @@ def test_require_bounded_names_the_first_best_effort_step():
     assert e.code == "BP0111" and e.level == "best_effort" and e.required == "bounded"
     assert e.step == 6                                      # sleeps count as steps
     assert "would run best effort, the program requires bounded" in str(e) and "best_effort" not in str(e)
-    assert "adc_read" in open(__file__).read().splitlines()[e.line - 1]
+    assert "power_status" in open(__file__).read().splitlines()[e.line - 1]
 
     @on_pod(require="bounded")
     def all_bounded(bp):
