@@ -226,6 +226,16 @@ def pytest_addoption(parser: "pytest.Parser") -> None:
         "only safe when you know no other run will use the same device).",
     )
     group.addoption(
+        "--benchpod-faults",
+        action="store",
+        default=None,
+        dest="benchpod_faults",
+        help="Fault policy for timed sequences, as key=action pairs: --benchpod-faults "
+        "bench=retry(2),dut=fail,bus=warn. Keys: a category (step_error, expect, bus, power, "
+        "connection, unsplit, wait_timeout, start_timeout), bench, dut, or a BP code. Actions: fail, "
+        "warn, ignore, retry(n). Overrides [tool.benchpod.faults] in pyproject.toml.",
+    )
+    group.addoption(
         "--benchpod-sensor-library",
         action="store",
         default=None,
@@ -254,6 +264,12 @@ def pytest_configure(config: "pytest.Config") -> None:
     )
     config.addinivalue_line(
         "markers",
+        "benchpod_faults(**faults): fault policy of timed sequences for this test, e.g. "
+        "benchpod_faults(bus='warn', bench='retry(2)'). Wins over bench.faults.set(), "
+        "--benchpod-faults and pyproject.toml; loses to @on_pod(faults=) and step-level faults.",
+    )
+    config.addinivalue_line(
+        "markers",
         "benchpod_capability(name): skip the test unless the connected device advertises the "
         "given capability (e.g. 'scope', 'analyzer', 'dac_replay'); 'dac_control_loop' and "
         "'dac_deep_replay' switch the gateware image when the pod carries both; 'spi_master' and "
@@ -261,6 +277,79 @@ def pytest_configure(config: "pytest.Config") -> None:
         "it has no bus masters) and skip while emulated sensors run; 'analog' skips "
         "on the digital-only board (firmware that does not say counts as analog).",
     )
+
+
+def _pyproject_faults(config: "pytest.Config") -> Dict[str, Any]:
+    """``[tool.benchpod.faults]`` (or ``[tool.embeddedci.faults]``) of the project's pyproject.toml."""
+    path = config.rootpath / "pyproject.toml"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    if "faults" not in text:
+        return {}
+    try:
+        import tomllib  # type: ignore[import-not-found]
+    except ImportError:
+        try:
+            import tomli as tomllib  # type: ignore[import-not-found,no-redef]
+        except ImportError:
+            raise pytest.UsageError(
+                "pyproject.toml has a faults table; reading it needs Python 3.11+ or `pip install tomli`. "
+                "Use --benchpod-faults instead, or one of those.") from None
+    try:
+        tool = tomllib.loads(text).get("tool", {})
+    except ValueError as exc:
+        raise pytest.UsageError(f"{path}: {exc}") from None
+    out: Dict[str, Any] = {}
+    for section in ("embeddedci", "benchpod"):          # benchpod wins when both are there
+        table = tool.get(section, {}).get("faults", {})
+        if isinstance(table, dict):
+            out.update(table)
+    return out
+
+
+def pytest_sessionstart(session: "pytest.Session") -> None:
+    _configure_faults(session.config)
+
+
+def _configure_faults(config: "pytest.Config") -> None:
+    """The project level of the sequence fault policy: ``[tool.benchpod.faults]`` and
+    ``--benchpod-faults`` (a bad one stops the run with a usage error)."""
+    from .sequences import faults as _faults
+
+    try:
+        cli = config.getoption("benchpod_faults", None)
+        _faults.set_project_faults(_pyproject_faults(config),
+                                   _faults.parse_faults_option(cli) if cli else None)
+    except ValueError as exc:
+        raise pytest.UsageError(f"benchpod faults: {exc}") from None
+
+
+@pytest.fixture(autouse=True)
+def _benchpod_fault_marker(request: "pytest.FixtureRequest") -> Iterator[None]:
+    """``@pytest.mark.benchpod_faults(...)``: the test level of the sequence fault policy, in force
+    while the test runs. A mark closer to the test wins over one on its class or module."""
+    from .sequences import faults as _faults
+
+    merged: Dict[str, Any] = {}
+    marks = list(request.node.iter_markers(name="benchpod_faults"))
+    if not marks:
+        yield
+        return
+    for mark in reversed(marks):                        # farthest first, the closest overrides
+        merged.update(mark.kwargs)
+    try:
+        token = _faults.set_marker_faults(merged)
+    except ValueError as exc:
+        raise pytest.UsageError(f"benchpod_faults marker on {request.node.nodeid}: {exc}") from None
+    try:
+        yield
+    finally:
+        try:
+            _faults.reset_marker_faults(token)
+        except ValueError:
+            pass
 
 
 #: Capabilities that come with one gateware image, and that image.
@@ -547,6 +636,12 @@ def pytest_runtest_makereport(item: "pytest.Item", call: "pytest.CallInfo"):  # 
     outcome = yield
     rep = outcome.get_result()
     setattr(item, f"rep_{rep.when}", rep)
+    if rep.when == "call" and rep.failed and call.excinfo is not None:
+        from .sequences import SequenceBenchError
+
+        if isinstance(call.excinfo.value, SequenceBenchError):
+            # A bench fault is not the device's fault: report it as ERROR, like a broken fixture.
+            rep.when = "setup"
 
 
 @pytest.fixture

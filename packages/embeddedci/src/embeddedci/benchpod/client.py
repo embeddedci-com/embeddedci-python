@@ -156,6 +156,7 @@ from . import pod_lease as _pod_lease
 
 if TYPE_CHECKING:  # pragma: no cover
     from .sensors import SensorEmulation
+    from .sequences import FaultPolicy, SequenceRecorder
     from .server_api import ServerApi
     from .waveforms import Waveform, WaveformLibrary
 
@@ -335,6 +336,12 @@ def _can_payload(data: Union[bytes, Sequence[int], None]) -> List[int]:
 
 class BenchPod:
     """A connected BenchPod device."""
+
+    #: The open ``with bp.sequence()`` recorder, and what the pod holds from ``@on_pod`` (see
+    #: :mod:`embeddedci.benchpod.sequences`); class defaults so they need no setup in ``__init__``.
+    _recorder: Any = None
+    _sequence_loaded: Optional[str] = None
+    _fault_policy: Any = None
 
     def __init__(
         self,
@@ -5865,5 +5872,41 @@ class BenchPod:
             raise BenchPodError(f"{type(self._transport).__name__} does not support JSON commands")
         if not isinstance(req, dict) or not req.get("cmd"):
             raise ValueError("a raw command needs a 'cmd' field, e.g. {'cmd': 'status'}")
+        rec = self._recorder
+        if rec is not None and rec.recording():
+            recorded = rec.record(req)          # inside `with bp.sequence()`: record, do not send
+            if recorded is not None:
+                return recorded
         with self._cmd_lock, _classified_errors():
             return cmd(req)
+
+    # -- timed sequences ------------------------------------------------------------------
+
+    def sequence(self, *, faults: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None,
+                 async_: Optional[bool] = None) -> "SequenceRecorder":
+        """Record a few SDK calls and run them as one timed sequence on the pod::
+
+            with benchpod.sequence() as seq:
+                benchpod.gpio("WAKE").high()      # recorded, not sent
+                seq.sleep(1 * ms)
+                benchpod.gpio("WAKE").low()
+            seq.result.assert_timing(tol=100e-6)
+
+        On leaving the block the recorded commands are compiled and run (``seq.source`` shows the
+        text sent). ``faults``, ``timeout`` and ``async_`` are as in
+        :func:`~embeddedci.benchpod.on_pod`. Needs firmware with the ``sequence`` command. For
+        anything beyond a few straight-line steps write an ``@on_pod`` function.
+        """
+        from .sequences import SequenceRecorder
+
+        return SequenceRecorder(self, faults=faults, timeout=timeout, async_=async_)
+
+    @property
+    def faults(self) -> "FaultPolicy":
+        """The session level of the sequence fault policy: ``benchpod.faults.set(bus="warn")``.
+        See :mod:`embeddedci.benchpod.sequences.faults` for the categories, actions and levels."""
+        if self._fault_policy is None:
+            from .sequences import FaultPolicy
+
+            self._fault_policy = FaultPolicy()
+        return self._fault_policy

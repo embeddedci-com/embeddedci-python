@@ -28,6 +28,9 @@ def request_timeout(req: Mapping[str, Any], base: float) -> float:
         keys.append("wait_ms")
     if req.get("cmd") == "sensor_la" or (req.get("cmd") == "usb_hid" and req.get("read")):
         keys.append("timeout_ms")
+    if req.get("cmd") == "sequence" and req.get("op") == "run" and not req.get("async"):
+        t = req.get("timeout_s")     # a sync run answers when the body is done (the pod's limit: 60 s)
+        extra_ms += 1000.0 * (float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0 else 60.0)
     for key in keys:
         v = req.get(key)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:

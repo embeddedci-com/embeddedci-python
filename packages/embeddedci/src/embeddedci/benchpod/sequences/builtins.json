@@ -1,0 +1,1074 @@
+{
+ "schema": 1,
+ "table_hash": "0x658ED6D9",
+ "builtins": [
+  {
+   "name": "gpio.high",
+   "verb": "gpio",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "mode": "output",
+    "level": 1
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.gpio(pin).high"
+  },
+  {
+   "name": "gpio.low",
+   "verb": "gpio",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "mode": "output",
+    "level": 0
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.gpio(pin).low"
+  },
+  {
+   "name": "gpio.set",
+   "verb": "gpio",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    },
+    {
+     "name": "level",
+     "kind": "int"
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "mode": "output",
+    "level": "$level"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.gpio(pin).set"
+  },
+  {
+   "name": "gpio.open_drain",
+   "verb": "gpio",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    },
+    {
+     "name": "level",
+     "kind": "int",
+     "default": 1
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "mode": "open_drain",
+    "level": "$level"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.gpio(pin, 'open_drain')"
+  },
+  {
+   "name": "gpio.input",
+   "verb": "gpio",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "mode": "input"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.gpio(pin, 'input')"
+  },
+  {
+   "name": "gpio.release",
+   "verb": "gpio",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "mode": "off"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.gpio(pin).release"
+  },
+  {
+   "name": "gpio.read",
+   "verb": "gpio",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    }
+   ],
+   "request": {},
+   "class": "R",
+   "returns": "value",
+   "sdk": "BenchPod.gpio(pin).read",
+   "value_key": "levels",
+   "value_bit": "pin"
+  },
+  {
+   "name": "gpio.pulse",
+   "verb": "la_step",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    },
+    {
+     "name": "width",
+     "kind": "seconds"
+    },
+    {
+     "name": "count",
+     "kind": "int",
+     "default": 1
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "steps": "$count",
+    "delay_us": "$width|us"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.gpio(pin).pulse"
+  },
+  {
+   "name": "la_step",
+   "verb": "la_step",
+   "args": [
+    {
+     "name": "la",
+     "kind": "pin"
+    },
+    {
+     "name": "steps",
+     "kind": "int"
+    },
+    {
+     "name": "delay",
+     "kind": "seconds"
+    },
+    {
+     "name": "dir_la",
+     "kind": "pin",
+     "optional": true
+    },
+    {
+     "name": "direction",
+     "kind": "int",
+     "default": 0
+    }
+   ],
+   "request": {
+    "la": "$la",
+    "steps": "$steps",
+    "delay_us": "$delay|us",
+    "dir_la": "$dir_la",
+    "direction": "$direction"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.la_step"
+  },
+  {
+   "name": "pull",
+   "verb": "la_pull",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    },
+    {
+     "name": "direction",
+     "kind": "string",
+     "values": [
+      "up",
+      "down",
+      "off"
+     ]
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "pull": "$direction"
+   },
+   "class": "F",
+   "returns": "reply",
+   "sdk": "BenchPod.set_pull"
+  },
+  {
+   "name": "la_dir",
+   "verb": "la_dir",
+   "args": [
+    {
+     "name": "pin",
+     "kind": "pin"
+    },
+    {
+     "name": "dir",
+     "kind": "string",
+     "values": [
+      "dut_input",
+      "dut_output",
+      "bidir",
+      "unknown"
+     ]
+    }
+   ],
+   "request": {
+    "la": "$pin",
+    "dir": "$dir"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.la_dir"
+  },
+  {
+   "name": "set_la_voltage",
+   "verb": "la_voltage",
+   "args": [
+    {
+     "name": "voltage",
+     "kind": "number",
+     "scale": 1000
+    }
+   ],
+   "request": {
+    "mv": "$voltage"
+   },
+   "class": "S",
+   "returns": "none",
+   "sdk": "BenchPod.set_la_voltage"
+  },
+  {
+   "name": "power_on",
+   "verb": "target_power",
+   "args": [
+    {
+     "name": "rail",
+     "kind": "string",
+     "values": [
+      "5v",
+      "external",
+      "3v3",
+      "1v8"
+     ],
+     "wire": "supply"
+    },
+    {
+     "name": "delay",
+     "kind": "seconds",
+     "optional": true
+    }
+   ],
+   "request": {
+    "supply": "$rail",
+    "enabled": true,
+    "delay_ms": "$delay|ms"
+   },
+   "class": "P",
+   "returns": "none",
+   "sdk": "BenchPod.target_power(on=True)"
+  },
+  {
+   "name": "power_off",
+   "verb": "target_power",
+   "args": [
+    {
+     "name": "rail",
+     "kind": "string",
+     "values": [
+      "5v",
+      "external",
+      "3v3",
+      "1v8"
+     ],
+     "wire": "supply"
+    },
+    {
+     "name": "delay",
+     "kind": "seconds",
+     "optional": true
+    }
+   ],
+   "request": {
+    "supply": "$rail",
+    "enabled": false,
+    "delay_ms": "$delay|ms"
+   },
+   "class": "P",
+   "returns": "none",
+   "sdk": "BenchPod.target_power(on=False)"
+  },
+  {
+   "name": "power_status",
+   "verb": "power_status",
+   "args": [],
+   "request": {},
+   "class": "R",
+   "returns": "reply",
+   "sdk": "BenchPod.power_status"
+  },
+  {
+   "name": "target_status",
+   "verb": "target_status",
+   "args": [],
+   "request": {},
+   "class": "R",
+   "returns": "reply",
+   "sdk": "BenchPod.target_status"
+  },
+  {
+   "name": "reset_target",
+   "verb": "nrst",
+   "args": [
+    {
+     "name": "pulse",
+     "kind": "seconds",
+     "default": 0.1
+    }
+   ],
+   "request": {
+    "pulse_ms": "$pulse|ms"
+   },
+   "class": "P",
+   "returns": "none",
+   "sdk": "BenchPod.reset_target"
+  },
+  {
+   "name": "set_reset",
+   "verb": "nrst",
+   "args": [
+    {
+     "name": "asserted",
+     "kind": "bool"
+    }
+   ],
+   "request": {
+    "assert": "$asserted"
+   },
+   "class": "P",
+   "returns": "none",
+   "sdk": "BenchPod.set_reset"
+  },
+  {
+   "name": "analog_path",
+   "verb": "analog_path",
+   "args": [
+    {
+     "name": "path",
+     "kind": "string",
+     "values": [
+      "dac_3v3",
+      "dac_5v",
+      "dac_12v",
+      "adc_ext",
+      "cal1",
+      "cal2",
+      "current_in",
+      "current_out",
+      "off",
+      "ext",
+      "3v3",
+      "5v",
+      "12v"
+     ]
+    },
+    {
+     "name": "range",
+     "kind": "string",
+     "values": [
+      "normal",
+      "low"
+     ],
+     "optional": true
+    }
+   ],
+   "request": {
+    "path": "$path",
+    "range": "$range"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.analog_path"
+  },
+  {
+   "name": "dac_output",
+   "verb": "dac_out",
+   "args": [
+    {
+     "name": "path",
+     "kind": "string",
+     "values": [
+      "3v3",
+      "5v",
+      "12v",
+      "cal1",
+      "off"
+     ]
+    },
+    {
+     "name": "volts",
+     "kind": "number",
+     "optional": true
+    }
+   ],
+   "request": {
+    "path": "$path",
+    "v": "$volts"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.dac_output"
+  },
+  {
+   "name": "dac_stop",
+   "verb": "dac_stop",
+   "args": [],
+   "request": {},
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.dac_stop"
+  },
+  {
+   "name": "current_out",
+   "verb": "current_out",
+   "args": [
+    {
+     "name": "current",
+     "kind": "number",
+     "scale": 1000000
+    }
+   ],
+   "request": {
+    "ua": "$current"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.current_out"
+  },
+  {
+   "name": "adc_read",
+   "verb": "adc_read",
+   "args": [
+    {
+     "name": "source",
+     "kind": "string",
+     "values": [
+      "ext",
+      "cal1",
+      "cal2",
+      "current_in"
+     ],
+     "default": "ext"
+    },
+    {
+     "name": "range",
+     "kind": "string",
+     "values": [
+      "normal",
+      "low"
+     ],
+     "optional": true
+    }
+   ],
+   "request": {
+    "source": "$source",
+    "range": "$range"
+   },
+   "class": "R",
+   "returns": "value",
+   "sdk": "BenchPod.adc_read",
+   "value_key": "mv",
+   "value_scale": 0.001
+  },
+  {
+   "name": "adc_range",
+   "verb": "adc_range",
+   "args": [
+    {
+     "name": "range",
+     "kind": "string",
+     "values": [
+      "normal",
+      "low"
+     ]
+    }
+   ],
+   "request": {
+    "range": "$range"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.adc_range"
+  },
+  {
+   "name": "can.start",
+   "verb": "can_start",
+   "args": [
+    {
+     "name": "bitrate",
+     "kind": "int",
+     "default": 500000
+    },
+    {
+     "name": "mode",
+     "kind": "string",
+     "values": [
+      "normal",
+      "listen",
+      "internal",
+      "external"
+     ],
+     "default": "normal"
+    },
+    {
+     "name": "term",
+     "kind": "bool",
+     "default": false
+    },
+    {
+     "name": "data_bitrate",
+     "kind": "int",
+     "optional": true
+    }
+   ],
+   "request": {
+    "bitrate": "$bitrate",
+    "mode": "$mode",
+    "term": "$term",
+    "data_bitrate": "$data_bitrate"
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "BenchPod.can_config"
+  },
+  {
+   "name": "can.write",
+   "verb": "can_write",
+   "args": [
+    {
+     "name": "id",
+     "kind": "int"
+    },
+    {
+     "name": "data",
+     "kind": "bytes",
+     "optional": true
+    },
+    {
+     "name": "ext",
+     "kind": "bool",
+     "default": false
+    },
+    {
+     "name": "rtr",
+     "kind": "bool",
+     "default": false
+    },
+    {
+     "name": "fd",
+     "kind": "bool",
+     "optional": true
+    },
+    {
+     "name": "brs",
+     "kind": "bool",
+     "optional": true
+    }
+   ],
+   "request": {
+    "id": "$id",
+    "ext": "$ext",
+    "rtr": "$rtr",
+    "data": "$data",
+    "fd": "$fd",
+    "brs": "$brs"
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "BenchPod.can_write"
+  },
+  {
+   "name": "can.read",
+   "verb": "can_read",
+   "args": [
+    {
+     "name": "max_frames",
+     "kind": "int",
+     "default": 8
+    }
+   ],
+   "request": {
+    "max": "$max_frames"
+   },
+   "class": "R",
+   "returns": "reply",
+   "sdk": "BenchPod.can_read"
+  },
+  {
+   "name": "can.status",
+   "verb": "can_status",
+   "args": [],
+   "request": {},
+   "class": "R",
+   "returns": "reply",
+   "sdk": "BenchPod.can_status"
+  },
+  {
+   "name": "can.term",
+   "verb": "can_term",
+   "args": [
+    {
+     "name": "on",
+     "kind": "bool"
+    }
+   ],
+   "request": {
+    "on": "$on"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.can_term"
+  },
+  {
+   "name": "can.respond",
+   "verb": "can_respond",
+   "args": [
+    {
+     "name": "match_id",
+     "kind": "int"
+    },
+    {
+     "name": "reply_id",
+     "kind": "int"
+    },
+    {
+     "name": "reply_data",
+     "kind": "bytes",
+     "optional": true
+    },
+    {
+     "name": "match_ext",
+     "kind": "bool",
+     "default": false
+    },
+    {
+     "name": "reply_ext",
+     "kind": "bool",
+     "default": false
+    }
+   ],
+   "request": {
+    "match_id": "$match_id",
+    "ext": "$match_ext",
+    "reply_id": "$reply_id",
+    "reply_ext": "$reply_ext",
+    "reply_data": "$reply_data"
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "BenchPod.can_respond"
+  },
+  {
+   "name": "can.respond_clear",
+   "verb": "can_respond",
+   "args": [],
+   "request": {
+    "clear": true
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "BenchPod.can_respond_clear"
+  },
+  {
+   "name": "can.stop",
+   "verb": "can_stop",
+   "args": [],
+   "request": {},
+   "class": "B",
+   "returns": "none",
+   "sdk": "BenchPod.can_disable"
+  },
+  {
+   "name": "spi.start",
+   "verb": "spi_start",
+   "args": [
+    {
+     "name": "sck",
+     "kind": "pin",
+     "wire": "spi_sclk"
+    },
+    {
+     "name": "mosi",
+     "kind": "pin",
+     "wire": "spi_mosi"
+    },
+    {
+     "name": "miso",
+     "kind": "pin",
+     "wire": "spi_miso"
+    },
+    {
+     "name": "cs",
+     "kind": "pin",
+     "wire": "spi_cs"
+    },
+    {
+     "name": "clock",
+     "kind": "number",
+     "default": 1000000
+    },
+    {
+     "name": "mode",
+     "kind": "int",
+     "default": 0
+    }
+   ],
+   "request": {
+    "sck": "$sck",
+    "mosi": "$mosi",
+    "miso": "$miso",
+    "cs": "$cs",
+    "clock_hz": "$clock",
+    "mode": "$mode"
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "BenchPod.open_spi"
+  },
+  {
+   "name": "spi.stop",
+   "verb": "spi_stop",
+   "args": [],
+   "request": {},
+   "class": "B",
+   "returns": "none",
+   "sdk": "SpiBus.close"
+  },
+  {
+   "name": "spi.xfer",
+   "verb": "spi_xfer",
+   "args": [
+    {
+     "name": "tx",
+     "kind": "bytes",
+     "enc": "b64url"
+    }
+   ],
+   "request": {
+    "tx": "$tx",
+    "cs": "release"
+   },
+   "class": "B",
+   "returns": "reply",
+   "sdk": "SpiBus.transfer"
+  },
+  {
+   "name": "i2c.start",
+   "verb": "i2c_start",
+   "args": [
+    {
+     "name": "sda",
+     "kind": "pin",
+     "wire": "i2c_sda"
+    },
+    {
+     "name": "scl",
+     "kind": "pin",
+     "wire": "i2c_scl"
+    },
+    {
+     "name": "clock",
+     "kind": "number",
+     "default": 100000
+    },
+    {
+     "name": "pullups",
+     "kind": "string",
+     "values": [
+      "pod",
+      "external"
+     ],
+     "default": "pod"
+    }
+   ],
+   "request": {
+    "sda": "$sda",
+    "scl": "$scl",
+    "clock_hz": "$clock",
+    "pullups": "$pullups"
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "BenchPod.open_i2c"
+  },
+  {
+   "name": "i2c.stop",
+   "verb": "i2c_stop",
+   "args": [],
+   "request": {},
+   "class": "B",
+   "returns": "none",
+   "sdk": "I2cBus.close"
+  },
+  {
+   "name": "i2c.write",
+   "verb": "i2c_xfer",
+   "args": [
+    {
+     "name": "addr",
+     "kind": "int"
+    },
+    {
+     "name": "data",
+     "kind": "bytes",
+     "enc": "b64url"
+    }
+   ],
+   "request": {
+    "addr": "$addr",
+    "write": "$data"
+   },
+   "class": "B",
+   "returns": "reply",
+   "sdk": "I2cBus.write"
+  },
+  {
+   "name": "i2c.read",
+   "verb": "i2c_xfer",
+   "args": [
+    {
+     "name": "addr",
+     "kind": "int"
+    },
+    {
+     "name": "count",
+     "kind": "int"
+    }
+   ],
+   "request": {
+    "addr": "$addr",
+    "read": "$count"
+   },
+   "class": "R",
+   "returns": "reply",
+   "sdk": "I2cBus.read"
+  },
+  {
+   "name": "i2c.write_read",
+   "verb": "i2c_xfer",
+   "args": [
+    {
+     "name": "addr",
+     "kind": "int"
+    },
+    {
+     "name": "data",
+     "kind": "bytes",
+     "enc": "b64url"
+    },
+    {
+     "name": "count",
+     "kind": "int"
+    }
+   ],
+   "request": {
+    "addr": "$addr",
+    "write": "$data",
+    "read": "$count"
+   },
+   "class": "R",
+   "returns": "reply",
+   "sdk": "I2cBus.write_read"
+  },
+  {
+   "name": "i2c.scan",
+   "verb": "i2c_scan",
+   "args": [],
+   "request": {},
+   "class": "R",
+   "returns": "reply",
+   "sdk": "I2cBus.scan"
+  },
+  {
+   "name": "sensor.fault",
+   "verb": "sensor_fault",
+   "args": [
+    {
+     "name": "instance",
+     "kind": "string"
+    },
+    {
+     "name": "type",
+     "kind": "string"
+    },
+    {
+     "name": "duration",
+     "kind": "number",
+     "optional": true
+    }
+   ],
+   "request": {
+    "instance": "$instance",
+    "type": "$type",
+    "duration_s": "$duration"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.sensors.fault"
+  },
+  {
+   "name": "sensor.fault_clear",
+   "verb": "sensor_fault_clear",
+   "args": [
+    {
+     "name": "instance",
+     "kind": "string"
+    }
+   ],
+   "request": {
+    "instance": "$instance"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.sensors.fault_clear"
+  },
+  {
+   "name": "sensor.stop",
+   "verb": "sensor_stop",
+   "args": [
+    {
+     "name": "instance",
+     "kind": "string"
+    }
+   ],
+   "request": {
+    "instance": "$instance"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.sensors.stop"
+  },
+  {
+   "name": "ping",
+   "verb": "ping",
+   "args": [],
+   "request": {},
+   "class": "R",
+   "returns": "none",
+   "sdk": "BenchPod.ping"
+  },
+  {
+   "name": "fpga_image",
+   "verb": "fpga_image",
+   "args": [
+    {
+     "name": "image",
+     "kind": "int"
+    }
+   ],
+   "request": {
+    "image": "$image"
+   },
+   "class": "S",
+   "returns": "none",
+   "sdk": "BenchPod.fpga_image"
+  },
+  {
+   "name": "calibration",
+   "verb": "calibrate",
+   "args": [],
+   "request": {},
+   "class": "S",
+   "returns": "reply",
+   "sdk": "BenchPod.calibration"
+  }
+ ],
+ "not_available": [
+  {
+   "name": "flash",
+   "reason": "flashing runs for seconds and is a setup task: run it before the sequence"
+  },
+  {
+   "name": "open_uart",
+   "reason": "the UART bridge switches the connection into a raw byte stream, which a sequence cannot carry yet"
+  },
+  {
+   "name": "capture_adc",
+   "reason": "captures stream their samples; measured runs with a capture come in a later release"
+  },
+  {
+   "name": "capture_la",
+   "reason": "captures stream their samples; measured runs with a capture come in a later release"
+  },
+  {
+   "name": "capture_uart",
+   "reason": "captures stream their samples; measured runs with a capture come in a later release"
+  },
+  {
+   "name": "replay",
+   "reason": "waveform playback streams its samples from the host"
+  },
+  {
+   "name": "generate",
+   "reason": "waveform generation has too many parameters for one call yet; start it before the sequence"
+  },
+  {
+   "name": "wait_for_level",
+   "reason": "the SDK polls this from the host; waiting on the pod comes with control flow in a later release"
+  },
+  {
+   "name": "set_wiring",
+   "reason": "the wiring profile is host-side state; load it before the sequence"
+  },
+  {
+   "name": "expansion",
+   "reason": "the GPIO expander runs several commands per call; use the pins it exposes before the sequence"
+  },
+  {
+   "name": "measure_power",
+   "reason": "power measurements stream samples over the connection"
+  },
+  {
+   "name": "power_profile",
+   "reason": "power profiles stream samples over the connection"
+  },
+  {
+   "name": "usb_flash",
+   "reason": "flashing runs for seconds and is a setup task: run it before the sequence"
+  },
+  {
+   "name": "prog_flash",
+   "reason": "flashing runs for seconds and is a setup task: run it before the sequence"
+  }
+ ]
+}

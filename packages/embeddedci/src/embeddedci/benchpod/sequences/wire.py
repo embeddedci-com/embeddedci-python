@@ -1,0 +1,355 @@
+"""The ``sequence`` verb on the wire: every message the SDK sends or reads for a sequence.
+
+This is the only module that knows the JSON of the verb (benchpod-firmware ``seq_cmd.c``). One verb,
+five ops::
+
+    compile  {offset, total, data_b64, line_offset, dry_run}   upload and compile the source (chunked)
+    run      {args, wiring, timeout_s, async}                  run it: the first slice of the result, or
+                                                               {started, run_id} when async
+    status   {run_id}                                          {program, running, done, step, status}
+    result   {run_id, offset}                                  the result JSON in chunks {total, offset, data}
+    abort    {run_id}                                          stop at the next step, run ``finally``
+
+Everything else in the package works with the Python objects this module returns, so a change in
+the firmware's JSON stays inside this file.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+from ..errors import BenchPodError, FirmwareError
+from ..sensors.emulation import chunk_size
+
+#: The verb.
+VERB = "sequence"
+#: The most source text the pod takes, in bytes.
+MAX_SOURCE_BYTES = 16 * 1024
+#: A sync run longer than this (seconds) is run async over the cloud ...
+SYNC_LIMIT_CLOUD_S = 5.0
+#: ... and on the LAN and USB.
+SYNC_LIMIT_LOCAL_S = 2.0
+#: The pod's own default body limit, seconds (``timeout_s`` up to 600).
+DEFAULT_TIMEOUT_S = 60.0
+MAX_TIMEOUT_S = 600.0
+
+#: Status poll interval for async runs: first, and the most it grows to, seconds.
+POLL_FIRST_S = 0.02
+POLL_MAX_S = 0.5
+#: Extra time an async run may take beyond its ``timeout_s`` before the SDK gives up, seconds.
+POLL_GRACE_S = 15.0
+#: After an abort, how long to wait for the pod to finish (`finally` runs), seconds.
+ABORT_WAIT_S = 3.0
+
+#: Names of the pod's refusals (the error catalog's ``name``) the SDK acts on.
+NO_PROGRAM = "seq_no_program"
+RESULT_GONE = "seq_result_gone"
+RUNNING = "seq_running"
+#: The refusals that say the program itself is wrong (the pod's compiler and prepare step): each
+#: carries the line, and most a message or detail, so they become a compile error at that line.
+PROGRAM_ERRORS = frozenset({
+    "seq_compile_error", "seq_unknown_builtin", "seq_not_supported_yet", "seq_bad_argument",
+    "seq_step_not_timed", "seq_time_backwards", "seq_too_long", "seq_too_many_steps"})
+
+_sleep: Callable[[float], None] = time.sleep
+_clock: Callable[[], float] = time.monotonic
+
+
+class WireCompileError(BenchPodError):
+    """The pod could not compile the source. Carries the position in the user's source (the
+    ``line_offset`` already added) and the fix text."""
+
+    def __init__(self, message: str, *, code: str = "", line: int = 0, col: int = 0, fix: str = "") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.line = line
+        self.col = col
+        self.fix = fix
+
+
+@dataclass
+class CompileReply:
+    """A finished compile: ``prog_bytes``, the function's ``params`` and the ``steps`` count."""
+
+    prog_bytes: int = 0
+    params: List[Dict[str, Any]] = field(default_factory=list)
+    steps: int = 0
+    raw: Dict[str, Any] = field(default_factory=dict)
+
+
+def error_name(exc: BaseException) -> str:
+    """The catalog name of a pod refusal (``"seq_no_program"``), from its code; falls back to a
+    ``name`` the pod sent as a value. Never reads message text."""
+    if not isinstance(exc, FirmwareError):
+        return ""
+    from ..errors import error_catalog
+
+    entry = error_catalog().get("codes", {}).get(exc.code or "")
+    if entry:
+        return str(entry.get("name", ""))
+    name = exc.values.get("name") if isinstance(exc.values, dict) else ""
+    return str(name or "")
+
+
+_GATE_TEXT = re.compile(r"would be refused: (?P<why>.*?)\s*(?P<code>BP\d{4})?\s*$", re.S)
+
+
+@dataclass
+class GateRefusal:
+    """A step the pod's gates would refuse (a lease, no analog board, a DAC limit ...): nothing ran."""
+
+    code: str
+    message: str
+    step: Optional[int] = None
+    line: Optional[int] = None
+
+
+def gate_refusal(exc: BaseException) -> Optional[GateRefusal]:
+    """The gate refusal inside a ``run`` refusal, else None. The pod reports it as ``BP0100`` with
+    the step and line, and puts the gate's own code at the end of the detail text (the one place
+    the SDK reads message text: the pod has no field for it)."""
+    if not isinstance(exc, FirmwareError) or error_name(exc) != "seq_bad_argument":
+        return None
+    v = exc.values if isinstance(exc.values, Mapping) else {}
+    m = _GATE_TEXT.search(str(v.get("detail") or ""))
+    if m is None:
+        return None
+    step, line = v.get("step"), v.get("line")
+    return GateRefusal(code=m.group("code") or exc.code or "", message=str(v.get("detail")),
+                       step=int(step) if isinstance(step, int) else None,
+                       line=int(line) if isinstance(line, int) else None)
+
+
+def program_failure(exc: BaseException) -> Optional["WireCompileError"]:
+    """A :class:`WireCompileError` for a refusal that blames the program (:data:`PROGRAM_ERRORS`:
+    ``BP0097`` to ``BP0104``), else None. Works for a refusal of ``compile`` and of ``run``."""
+    if not isinstance(exc, FirmwareError) or error_name(exc) not in PROGRAM_ERRORS or gate_refusal(exc):
+        return None
+    v = exc.values if isinstance(exc.values, Mapping) else {}
+    try:
+        line, col = int(v.get("line") or 0), int(v.get("col") or 0)
+    except (TypeError, ValueError):
+        line = col = 0
+    text = str(v.get("message") or v.get("detail") or exc)
+    if exc.code != "BP0097" and v.get("name") and str(v["name"]) not in text:
+        text = f"{v['name']}: {text}"
+    return WireCompileError(text, code=exc.code or "", line=line, col=col, fix=str(v.get("fix") or ""))
+
+
+def wiring_map(wiring: Any) -> Dict[str, str]:
+    """The names a sequence can use, as the pod's ``run`` takes them: ``{"WAKE": "LA5",
+    "uart_rx": "LA3", "supply": "3v3"}``. ``wiring`` is a :class:`~embeddedci.benchpod.Wiring`, its
+    dict, or None."""
+    if wiring is None:
+        return {}
+    from ..wiring import Wiring
+
+    w = Wiring.coerce(wiring)
+    out = {name: f"LA{la}" for name, la in w.assignments()}
+    if w.supply:
+        out["supply"] = str(w.supply)
+    return out
+
+
+def _compile_failure(src: Any, code: str = "") -> Optional[WireCompileError]:
+    """A WireCompileError from a mapping with ``line`` and ``message`` (the pod's compile error,
+    whether it came as a refusal's values or an ``ok: false`` reply), else None."""
+    if not isinstance(src, Mapping) or "line" not in src or not (src.get("message") or src.get("error")):
+        return None
+    try:
+        line, col = int(src.get("line") or 0), int(src.get("col") or 0)
+    except (TypeError, ValueError):
+        return None
+    return WireCompileError(str(src.get("message") or src.get("error")), code=code or str(src.get("code") or ""),
+                            line=line, col=col,
+                            fix=str(src.get("fix") or ""))
+
+
+def _chunks(data: bytes, base: Dict[str, Any]) -> List[Dict[str, Any]]:
+    size = chunk_size({**base, "offset": len(data), "total": len(data), "dry_run": True})
+    out: List[Dict[str, Any]] = []
+    offset = 0
+    while True:
+        piece = data[offset:offset + size]
+        out.append({**base, "offset": offset, "total": len(data),
+                    "data_b64": base64.b64encode(piece).decode("ascii")})
+        offset += len(piece)
+        if offset >= len(data):
+            return out
+
+
+class SequenceWire:
+    """The ``sequence`` verb of one pod. ``pod`` is anything with ``command(req) -> reply data``
+    (a :class:`~embeddedci.benchpod.BenchPod`)."""
+
+    def __init__(self, pod: Any) -> None:
+        self._pod = pod
+
+    # -- ops --------------------------------------------------------------------------
+
+    def _send(self, op: str, **fields: Any) -> Any:
+        return self._pod.command({"cmd": VERB, "op": op, **fields})
+
+    def compile(self, source: str, *, line_offset: int = 0, dry_run: bool = False) -> CompileReply:
+        """Upload ``source`` and compile it. Raises :class:`WireCompileError` for a source error and
+        :class:`~embeddedci.benchpod.errors.FirmwareError` for any other refusal."""
+        data = source.encode("utf-8")
+        if len(data) > MAX_SOURCE_BYTES:
+            raise ValueError(f"the sequence source is {len(data)} bytes; the pod takes at most "
+                             f"{MAX_SOURCE_BYTES} (split it into smaller @on_pod functions)")
+        base: Dict[str, Any] = {"line_offset": int(line_offset)}
+        reqs = _chunks(data, base)
+        if dry_run:
+            reqs[-1]["dry_run"] = True
+        reply: Any = {}
+        for req in reqs:
+            try:
+                reply = self._send("compile", **{k: v for k, v in req.items()})
+            except FirmwareError as exc:
+                failure = program_failure(exc) or _compile_failure(exc.values, exc.code)
+                if failure is not None:
+                    raise failure from None
+                raise
+        failure = _compile_failure(reply) if isinstance(reply, Mapping) and reply.get("ok") is False else None
+        if failure is not None:
+            raise failure
+        d = reply if isinstance(reply, dict) else {}
+        return CompileReply(prog_bytes=int(d.get("prog_bytes") or 0),
+                            params=[p for p in d.get("params") or [] if isinstance(p, dict)],
+                            steps=int(d.get("steps") or 0), raw=d)
+
+    def start(self, args: Mapping[str, Any], *, timeout_s: Optional[float], async_: bool,
+              wiring: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+        """``run``: sync returns the first slice of the result, async ``{started, run_id}``.
+        ``wiring`` is the :func:`wiring_map` the pod resolves names with."""
+        req: Dict[str, Any] = {"args": dict(args), "async": bool(async_)}
+        if wiring:
+            req["wiring"] = dict(wiring)
+        if timeout_s is not None:
+            req["timeout_s"] = timeout_s
+        reply = self._send("run", **req)
+        return reply if isinstance(reply, dict) else {}
+
+    def status(self, run_id: int) -> Dict[str, Any]:
+        reply = self._send("status", run_id=run_id)
+        return reply if isinstance(reply, dict) else {}
+
+    def abort(self, run_id: int) -> None:
+        self._send("abort", run_id=run_id)
+
+    def abort_and_settle(self, run_id: int, wait_s: float = ABORT_WAIT_S) -> None:
+        """Stop run ``run_id`` and wait briefly until the pod is done with it (it runs ``finally``
+        first). Never raises: this runs while another exception (Ctrl-C) is on its way up."""
+        try:
+            self.abort(run_id)
+            deadline = _clock() + wait_s
+            wait = POLL_FIRST_S
+            while _clock() < deadline:
+                if self.status(run_id).get("done"):
+                    return
+                _sleep(wait)
+                wait = min(wait * 2, POLL_MAX_S)
+        except BaseException:
+            pass
+
+    def result_chunk(self, run_id: int, offset: int) -> Dict[str, Any]:
+        reply = self._send("result", run_id=run_id, offset=offset)
+        return reply if isinstance(reply, dict) else {}
+
+    # -- assembled ----------------------------------------------------------------------
+
+    def read_result(self, run_id: int, first: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+        """The whole result JSON of ``run_id``: ``first`` (a chunk already in hand) then the chunks
+        after it."""
+        parts: List[str] = []
+        got = 0
+        total = None
+        chunk: Optional[Mapping[str, Any]] = first
+        while True:
+            if chunk is None:
+                chunk = self.result_chunk(run_id, got)
+            data = chunk.get("data")
+            if not isinstance(data, str):
+                raise BenchPodError(f"sequence result chunk at offset {got} has no data: {dict(chunk)!r}")
+            total = int(chunk.get("total") or 0)
+            if not total:
+                raise BenchPodError(f"the pod has no result text for sequence run {run_id} (it ran out of "
+                                    "memory to write it): run the sequence again")
+            parts.append(data)
+            got += len(data.encode("utf-8"))
+            chunk = None
+            if got >= total or not data:
+                break
+        try:
+            doc = json.loads("".join(parts))
+        except ValueError as exc:
+            raise BenchPodError(f"sequence result is not JSON ({exc})") from exc
+        if not isinstance(doc, dict):
+            raise BenchPodError("sequence result is not a JSON object")
+        doc.setdefault("run_id", run_id)
+        return doc
+
+    def run(self, args: Mapping[str, Any], *, timeout_s: Optional[float] = None,
+            async_: Optional[bool] = None, cloud: bool = False, wiring: Optional[Mapping[str, str]] = None,
+            planned_s: Optional[float] = None, on_poll: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
+        """Run the loaded program and return its result JSON.
+
+        ``async_`` None decides: async when the body is planned (``planned_s``, from the offline
+        engine) or, without a plan, limited (``timeout_s``) to more than :data:`SYNC_LIMIT_LOCAL_S`
+        (:data:`SYNC_LIMIT_CLOUD_S` on the cloud, where an unset ``timeout_s`` counts as the pod's
+        default, which is over). A sync run cannot be aborted on its own connection until it ends; an
+        async run is polled until it is done and ``KeyboardInterrupt`` aborts it on the pod
+        (``finally`` runs there)."""
+        if timeout_s is not None and not 0 < timeout_s <= MAX_TIMEOUT_S:
+            raise ValueError(f"timeout must be 0..{MAX_TIMEOUT_S:g} s, got {timeout_s!r}")
+        if async_ is None:
+            limit = SYNC_LIMIT_CLOUD_S if cloud else SYNC_LIMIT_LOCAL_S
+            if planned_s is not None:
+                length = planned_s
+            elif timeout_s is not None:
+                length = timeout_s
+            else:
+                length = DEFAULT_TIMEOUT_S if cloud else 0.0
+            async_ = length > limit
+        try:
+            reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring)
+        except KeyboardInterrupt:
+            # A sync run is still going on the pod (the id is unknown here; the pod aborts its one run).
+            self.abort_and_settle(0)
+            raise
+        run_id = int(reply.get("run_id") or 0)
+        if "data" in reply and "total" in reply:          # a sync result, first chunk
+            try:
+                return self.read_result(run_id, reply)
+            except KeyboardInterrupt:
+                self.abort_and_settle(run_id)
+                raise
+        if "steps" in reply:
+            reply.setdefault("run_id", run_id)
+            return dict(reply)                            # a result in one piece
+        if not run_id:
+            raise BenchPodError(f"sequence run answered neither a result nor a run_id: {reply!r}")
+        deadline = _clock() + (timeout_s or DEFAULT_TIMEOUT_S) + POLL_GRACE_S
+        wait = POLL_FIRST_S
+        try:
+            while True:
+                st = self.status(run_id)
+                if on_poll is not None:
+                    on_poll(st)
+                if st.get("done"):
+                    break
+                if _clock() > deadline:
+                    raise BenchPodError(f"sequence run {run_id} did not finish within "
+                                        f"{(timeout_s or DEFAULT_TIMEOUT_S) + POLL_GRACE_S:g} s")
+                _sleep(wait)
+                wait = min(wait * 2, POLL_MAX_S)
+        except BaseException:
+            self.abort_and_settle(run_id)
+            raise
+        return self.read_result(run_id)

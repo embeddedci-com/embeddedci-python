@@ -115,6 +115,19 @@ CODED: Dict[str, Any] = {
     "BP0094": (FirmwareError, {}),
     "BP0095": (FirmwareError, {}),
     "BP0096": (FirmwareError, {}),
+    "BP0097": (FirmwareError, {}),
+    "BP0098": (FirmwareError, {}),
+    "BP0099": (FirmwareError, {}),
+    "BP0100": (FirmwareError, {}),
+    "BP0101": (FirmwareError, {}),
+    "BP0102": (FirmwareError, {}),
+    "BP0103": (FirmwareError, {}),
+    "BP0104": (FirmwareError, {}),
+    "BP0105": (PodBusyError, {}),
+    "BP0106": (FirmwareError, {}),
+    "BP0107": (FirmwareError, {}),
+    "BP0108": (FirmwareError, {}),
+    "BP0109": (FirmwareError, {}),
 }
 
 
