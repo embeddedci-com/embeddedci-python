@@ -137,7 +137,7 @@ def test_shorthands_codes_and_the_finest_level():
 
 
 def test_validation():
-    for bad in ({"timing": "fail"}, {"capture": "warn"}):
+    for bad in ({"capture": "fail"}, {"capture": "warn"}):
         with pytest.raises(ValueError, match="later release|arrive"):
             F.parse_faults(bad)
     with pytest.raises(ValueError, match="unknown fault key"):

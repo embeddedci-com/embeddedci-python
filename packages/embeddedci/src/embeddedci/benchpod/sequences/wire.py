@@ -4,8 +4,8 @@ This is the only module that knows the JSON of the verb (benchpod-firmware ``seq
 five ops::
 
     compile  {offset, total, data_b64, line_offset, dry_run}   upload and compile the source (chunked)
-    run      {args, wiring, timeout_s, async}                  run it: the first slice of the result, or
-                                                               {started, run_id} when async
+    run      {args, wiring, timeout_s, async,                  run it: the first slice of the result, or
+              trigger_out, mark_steps, require, allow_overlap}  {started, run_id} when async
     status   {run_id}                                          {program, running, done, step, status}
     result   {run_id, offset}                                  the result JSON in chunks {total, offset, data}
     abort    {run_id}                                          stop at the next step, run ``finally``
@@ -54,7 +54,13 @@ RUNNING = "seq_running"
 #: carries the line, and most a message or detail, so they become a compile error at that line.
 PROGRAM_ERRORS = frozenset({
     "seq_compile_error", "seq_unknown_builtin", "seq_not_supported_yet", "seq_bad_argument",
-    "seq_step_not_timed", "seq_time_backwards", "seq_too_long", "seq_too_many_steps"})
+    "seq_step_not_timed", "seq_time_backwards", "seq_too_long", "seq_too_many_steps",
+    "seq_schedule_conflict", "seq_level_not_met"})
+#: The refusals of the schedule check and of ``require``, which the SDK raises as their own classes.
+SCHEDULE_CONFLICT = "seq_schedule_conflict"
+LEVEL_NOT_MET = "seq_level_not_met"
+#: The levels ``require`` takes (``"hard"`` is refused by the pod until hardware-timed steps exist).
+REQUIRE_LEVELS = ("bounded", "hard")
 
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
@@ -64,13 +70,18 @@ class WireCompileError(BenchPodError):
     """The pod could not compile the source. Carries the position in the user's source (the
     ``line_offset`` already added) and the fix text."""
 
-    def __init__(self, message: str, *, code: str = "", line: int = 0, col: int = 0, fix: str = "") -> None:
+    def __init__(self, message: str, *, code: str = "", line: int = 0, col: int = 0, fix: str = "",
+                 name: str = "", values: Optional[Mapping[str, Any]] = None) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
         self.line = line
         self.col = col
         self.fix = fix
+        #: The catalog name of the refusal (``"seq_schedule_conflict"``), "" for a compile error.
+        self.name = name
+        #: The refusal's values (``step``, ``other``, ``resource``, ``level``, ...).
+        self.values: Dict[str, Any] = dict(values or {})
 
 
 @dataclass
@@ -112,15 +123,21 @@ class GateRefusal:
 
 def gate_refusal(exc: BaseException) -> Optional[GateRefusal]:
     """The gate refusal inside a ``run`` refusal, else None. The pod reports it as ``BP0100`` with
-    the step and line, and puts the gate's own code at the end of the detail text (the one place
-    the SDK reads message text: the pod has no field for it)."""
+    the step and line and the gate's own code in ``gate_code``. Firmware from before that field put
+    the code at the end of the detail text; that is read as a fallback (the one place the SDK reads
+    message text)."""
     if not isinstance(exc, FirmwareError) or error_name(exc) != "seq_bad_argument":
         return None
     v = exc.values if isinstance(exc.values, Mapping) else {}
+    step, line = v.get("step"), v.get("line")
+    gate = v.get("gate_code")
+    if isinstance(gate, str) and re.fullmatch(r"BP\d{4}", gate.strip()):
+        return GateRefusal(code=gate.strip(), message=str(v.get("detail") or ""),
+                           step=int(step) if isinstance(step, int) else None,
+                           line=int(line) if isinstance(line, int) else None)
     m = _GATE_TEXT.search(str(v.get("detail") or ""))
     if m is None:
         return None
-    step, line = v.get("step"), v.get("line")
     return GateRefusal(code=m.group("code") or exc.code or "", message=str(v.get("detail")),
                        step=int(step) if isinstance(step, int) else None,
                        line=int(line) if isinstance(line, int) else None)
@@ -136,10 +153,60 @@ def program_failure(exc: BaseException) -> Optional["WireCompileError"]:
         line, col = int(v.get("line") or 0), int(v.get("col") or 0)
     except (TypeError, ValueError):
         line = col = 0
+    name = error_name(exc)
+    if name in (SCHEDULE_CONFLICT, LEVEL_NOT_MET):
+        return timing_failure(name, v, line=line, code=exc.code or "")
     text = str(v.get("message") or v.get("detail") or exc)
     if exc.code != "BP0097" and v.get("name") and str(v["name"]) not in text:
         text = f"{v['name']}: {text}"
-    return WireCompileError(text, code=exc.code or "", line=line, col=col, fix=str(v.get("fix") or ""))
+    return WireCompileError(text, code=exc.code or "", line=line, col=col, fix=str(v.get("fix") or ""),
+                            name=name, values=v)
+
+
+def _pin_option(name: str, value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or value == "":
+        raise ValueError(f"{name} is a pin: an LA channel number, 'LA5' or a wiring name, got {value!r}")
+    return f"LA{int(value)}" if isinstance(value, int) else value
+
+
+def run_options(*, require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
+                allow_overlap: Optional[bool] = None) -> Dict[str, Any]:
+    """The timing options of a ``run`` as the pod takes them (``{"require": "bounded",
+    "trigger_out": "LA9"}``); an option left out (None, or ``allow_overlap`` False) is not in the
+    dict. Raises :class:`ValueError` for a value the pod would not take."""
+    out: Dict[str, Any] = {}
+    if require is not None:
+        if require not in REQUIRE_LEVELS:
+            raise ValueError(f"require must be 'bounded' (the pod refuses a step that would run best "
+                             f"effort), got {require!r}")
+        out["require"] = require
+    if trigger_out is not None:
+        out["trigger_out"] = _pin_option("trigger_out", trigger_out)
+    if mark_steps is not None:
+        out["mark_steps"] = _pin_option("mark_steps", mark_steps)
+    if allow_overlap is not None:
+        if not isinstance(allow_overlap, bool):
+            raise ValueError(f"allow_overlap is True or False, got {allow_overlap!r}")
+        if allow_overlap:
+            out["allow_overlap"] = True
+    return out
+
+
+def timing_failure(name: str, values: Mapping[str, Any], *, line: int = 0, code: str = "") -> "WireCompileError":
+    """The error for a schedule conflict (``seq_schedule_conflict``, ``BP0110``) or a level the run
+    requires and a step does not meet (``seq_level_not_met``, ``BP0111``), with the catalog's
+    message and SDK fix filled from ``values`` (``step``, ``line``, ``other``, ``resource``,
+    ``level``, ``required``, ``detail``). Both the pod's refusal and the offline plan make one."""
+    from ..errors import error_catalog, _fill
+
+    codes = error_catalog().get("codes", {})
+    code = code or next((c for c, e in codes.items() if e.get("name") == name), "")
+    entry = codes.get(code, {})
+    v = dict(values)
+    v.setdefault("line", line)
+    text = _fill(str(entry.get("message") or name), v)
+    fix = _fill(str((entry.get("fix") or {}).get("sdk") or ""), v)
+    return WireCompileError(text, code=code, line=line, col=0, fix=fix, name=name, values=v)
 
 
 def wiring_map(wiring: Any) -> Dict[str, str]:
@@ -225,10 +292,14 @@ class SequenceWire:
                             steps=int(d.get("steps") or 0), raw=d)
 
     def start(self, args: Mapping[str, Any], *, timeout_s: Optional[float], async_: bool,
-              wiring: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+              wiring: Optional[Mapping[str, str]] = None,
+              options: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """``run``: sync returns the first slice of the result, async ``{started, run_id}``.
-        ``wiring`` is the :func:`wiring_map` the pod resolves names with."""
+        ``wiring`` is the :func:`wiring_map` the pod resolves names with, ``options`` the
+        :func:`run_options` (``require``, ``trigger_out``, ``mark_steps``, ``allow_overlap``)."""
         req: Dict[str, Any] = {"args": dict(args), "async": bool(async_)}
+        if options:
+            req.update(options)
         if wiring:
             req["wiring"] = dict(wiring)
         if timeout_s is not None:
@@ -297,7 +368,8 @@ class SequenceWire:
 
     def run(self, args: Mapping[str, Any], *, timeout_s: Optional[float] = None,
             async_: Optional[bool] = None, cloud: bool = False, wiring: Optional[Mapping[str, str]] = None,
-            planned_s: Optional[float] = None, on_poll: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
+            planned_s: Optional[float] = None, on_poll: Optional[Callable[[Dict[str, Any]], None]] = None,
+            options: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """Run the loaded program and return its result JSON.
 
         ``async_`` None decides: async when the body is planned (``planned_s``, from the offline
@@ -318,7 +390,7 @@ class SequenceWire:
                 length = DEFAULT_TIMEOUT_S if cloud else 0.0
             async_ = length > limit
         try:
-            reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring)
+            reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring, options=options)
         except KeyboardInterrupt:
             # A sync run is still going on the pod (the id is unknown here; the pod aborts its one run).
             self.abort_and_settle(0)

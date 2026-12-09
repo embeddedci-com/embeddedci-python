@@ -1,0 +1,396 @@
+"""Timing levels (phase 2): the run options, the level fields of a result, the timing fault, the
+gate code, BP0110 and BP0111 as program errors at the step's line, trigger_out, and the offline
+plan (schedule check and levels) on the real compiler."""
+
+from __future__ import annotations
+
+import importlib.util
+import traceback
+import warnings
+
+import pytest
+
+from embeddedci.benchpod import (BenchPod, BenchPodFaultWarning, SequenceCompileError, SequenceFaultError,
+                                 SequenceLevelError, SequenceRecordError, SequenceScheduleError, Wiring, ms,
+                                 on_pod, on_pod_source, sleep, us)
+from embeddedci.benchpod.errors import UnsupportedFeatureError, firmware_error
+from embeddedci.benchpod.sequences import faults as F
+from embeddedci.benchpod.sequences.result import SequenceResult
+from embeddedci.benchpod.sequences.wire import gate_refusal, run_options
+from seq_fake import SeqPod
+
+
+@pytest.fixture(autouse=True)
+def _no_project_policy():
+    """The pytester runs of test_sequences_pytest.py leave their project-level policy in this
+    process; these tests are about the defaults."""
+    saved = list(F._project)
+    F._project.clear()
+    yield
+    F._project[:] = saved
+
+
+def make(**kw):
+    pod = SeqPod(**kw)
+    return pod, BenchPod(transport=pod, lease=False, api_key="", api_base="")
+
+
+def run_req(pod):
+    return [q for q in pod.requests if q.get("op") == "run"][-1]
+
+
+@on_pod
+def blip(bp):
+    bp.gpio("WAKE").high()
+    sleep(1 * ms)
+    bp.gpio("WAKE").low()
+
+
+# -- the options -----------------------------------------------------------------------------
+
+def test_run_options_reach_the_pod_and_default_to_nothing():
+    pod, bp = make()
+    blip(bp)
+    req = run_req(pod)
+    assert not {"require", "trigger_out", "mark_steps", "allow_overlap"} & set(req)
+
+    @on_pod(require="bounded", trigger_out=9, mark_steps="LA10", allow_overlap=True)
+    def timed(bp):
+        bp.gpio("WAKE").high()
+
+    timed(bp)
+    req = run_req(pod)
+    assert req["require"] == "bounded" and req["trigger_out"] == "LA9" and req["mark_steps"] == "LA10"
+    assert req["allow_overlap"] is True
+    assert timed.options == {"require": "bounded", "trigger_out": "LA9", "mark_steps": "LA10",
+                             "allow_overlap": True}
+
+
+def test_a_wiring_name_is_a_pin_and_false_leaves_overlap_out():
+    assert run_options(trigger_out="SCOPE", allow_overlap=False) == {"trigger_out": "SCOPE"}
+    assert run_options() == {}
+
+
+def test_bad_options_fail_where_they_are_written():
+    for bad in ({"require": "soft"}, {"trigger_out": True}, {"mark_steps": 1.5}, {"trigger_out": ""},
+                {"allow_overlap": "yes"}):
+        with pytest.raises(ValueError):
+            run_options(**bad)
+    with pytest.raises(ValueError, match="require"):
+        on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", require="nope")
+    pod, bp = make()
+    with pytest.raises(ValueError, match="allow_overlap"):
+        bp.sequence(allow_overlap="x")
+
+
+def test_on_pod_source_and_the_recorder_take_the_same_options():
+    pod, bp = make()
+    f = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", require="bounded", mark_steps=3)
+    f(bp)
+    assert run_req(pod)["require"] == "bounded" and run_req(pod)["mark_steps"] == "LA3"
+    with bp.sequence(require="bounded", trigger_out="LA7", allow_overlap=True) as seq:
+        bp.gpio(1).high()
+        seq.sleep(1 * ms)
+        bp.gpio(1).low()
+    req = run_req(pod)
+    assert req["require"] == "bounded" and req["trigger_out"] == "LA7" and req["allow_overlap"] is True
+    assert seq.options == {"require": "bounded", "trigger_out": "LA7", "allow_overlap": True}
+
+
+def test_options_on_a_pod_without_timing_levels_are_refused_before_sending():
+    pod, bp = make(features_rev=30)
+    blip(bp)                                                  # no options: fine on the old firmware
+    assert pod.runs == 1
+
+    @on_pod(require="bounded")
+    def strict(bp):
+        bp.gpio("WAKE").high()
+
+    with pytest.raises(UnsupportedFeatureError, match="require") as ei:
+        strict(bp)
+    assert ei.value.feature == "sequence_timing" and pod.runs == 1
+
+
+# -- the result ------------------------------------------------------------------------------
+
+def test_level_fields_timing_and_trigger_out_in_the_result():
+    pod, bp = make()
+    pod.step_extra = {
+        "gpio.high": {"level": "bounded", "resource": "fpga", "effect_us": 1006.5, "masked_ns": 12100,
+                      "late_ns": 120, "late_us": 0.12},
+        "gpio.low": {"level": "bounded", "resource": "fpga", "effect_us": 2006.5, "masked_ns": 11800,
+                     "late_ns": 400, "conflict_with": 0, "trigger": True},
+    }
+    pod.result_extra = {
+        "timing": {"bounded_steps": 2, "max_late_us": 0.4, "max_late_step": 1, "max_masked_ns": 12100},
+        "trigger_out": {"la": 9, "issued_us": -13, "effect_us": -0.4, "late_ns": 120, "ok": True, "with_step": 0},
+        "mark_steps": {"la": 10}}
+    r = blip(bp)
+    a, b = r.steps
+    assert a.level == "bounded" and a.bounded and a.resource == "fpga"
+    assert a.effect == pytest.approx(1006.5e-6) and a.masked == pytest.approx(12.1e-6)
+    assert a.late_ns == 120 and a.late == pytest.approx(0.12e-6)
+    assert a.conflict_with is None and a.trigger is False
+    assert b.conflict_with == 0 and b.trigger is True and b.late_ns == 400
+    t = r.timing
+    assert t.bounded_steps == 2 and t.max_late == pytest.approx(0.4e-6) and t.max_late_step == 1
+    assert t.max_masked == pytest.approx(12.1e-6)
+    to = r.trigger_out
+    assert to.la == 9 and to.issued == pytest.approx(-13e-6) and to.effect == pytest.approx(-0.4e-6)
+    assert to.late_ns == 120 and to.ok is True and to.with_step == 0
+    assert r.mark_steps == 10
+
+
+def test_a_result_without_level_fields_has_none():
+    pod, bp = make()
+    r = blip(bp)
+    assert r.timing is None and r.trigger_out is None and r.mark_steps is None
+    assert r.steps[0].level == "" and r.steps[0].effect is None and r.steps[0].unsplit is True
+
+
+def test_the_result_timeline_has_a_level_column():
+    pod, bp = make()
+    pod.step_extra = {"gpio.high": {"level": "bounded"}, "gpio.low": {"level": "best_effort"}}
+    r = blip(bp)
+    lines = r.timeline().splitlines()
+    head = lines[0].split()
+    assert "level" in head and head.index("level") == head.index("command") + 1
+    assert "bounded" in lines[2] and "best_effort" in lines[3]
+    # an older pod's step that ran its whole command reads as best effort; a setup step has no level
+    old = SequenceResult.from_json({"steps": [
+        {"i": 0, "line": 1, "cmd": "gpio", "sec": "body", "unsplit": True, "planned_us": 0},
+        {"i": 1, "line": 2, "cmd": "target_power", "sec": "setup"}]})
+    rows = old.timeline().splitlines()
+    assert "best_effort" in rows[2] and rows[3].split()[3:5] == ["target_power", "-"]
+
+
+# -- the timing fault ------------------------------------------------------------------------
+
+def late_fault():
+    return {"cat": "timing", "step": 0, "line": 3, "message": "step 0 started 3.2 us late (bound 2 us)"}
+
+
+def test_a_late_bounded_step_is_a_warning_by_default():
+    pod, bp = make()
+    pod.inject = [late_fault()]
+    pod.status_override = "done"
+    with pytest.warns(BenchPodFaultWarning, match="timing"):
+        r = blip(bp)
+    assert r.verdict == "passed" and r.faults[0].cat == "timing" and r.faults[0].action == "warn"
+    assert r.faults[0].owner == "bench" and r.faults[0].level == "default"
+
+
+def test_the_timing_policy_can_fail_or_ignore_it():
+    assert F.DEFAULTS["timing"] == "warn" and "timing" in F.CATEGORIES
+    pod, bp = make()
+    pod.inject = [late_fault()]
+    pod.status_override = "done"
+    strict = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", faults={"timing": "fail"})
+    with pytest.raises(SequenceFaultError) as ei:
+        strict(bp)
+    assert ei.value.faults[0].cat == "timing"
+    quiet = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", faults={"timing": "ignore"})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = quiet(bp)
+    assert r.faults[0].action == "ignore"
+    bp.faults.set(bench="fail")                              # a bench= shorthand reaches it too
+    with pytest.raises(SequenceFaultError):
+        blip(bp)
+
+
+# -- gate_code -------------------------------------------------------------------------------
+
+def refusal(code, **values):
+    return firmware_error("", cmd="sequence", code=code, values=values)
+
+
+def test_gate_code_is_used_and_the_detail_text_is_the_fallback():
+    new = refusal("BP0100", step=2, line=9, detail="the pin is in use", gate_code="BP0031")
+    g = gate_refusal(new)
+    assert g.code == "BP0031" and g.step == 2 and g.line == 9 and g.message == "the pin is in use"
+    old = refusal("BP0100", step=2, line=9, detail="gpio would be refused: LA3 is in use BP0031")
+    g = gate_refusal(old)
+    assert g.code == "BP0031" and g.step == 2
+    plain = refusal("BP0100", step=2, line=9, detail="the pin name 'X' is unknown", gate_code="")
+    assert gate_refusal(plain) is None
+
+
+def test_a_gate_refusal_is_a_step_fault_with_the_gates_code():
+    pod, bp = make()
+    pod.run_error = refusal("BP0100", step=0, line=3, detail="LA3 is in use by uart", gate_code="BP0031")
+    with pytest.raises(SequenceFaultError) as ei:
+        blip(bp)
+    f = ei.value.faults[0]
+    assert f.cat == "step_error" and f.code == "BP0031" and f.step == 0 and f.line == 3
+
+
+# -- BP0110 and BP0111 -----------------------------------------------------------------------
+
+def test_a_schedule_conflict_is_a_program_error_at_the_steps_line():
+    pod, bp = make()
+    pod.run_error = refusal("BP0110", step=1, line=blip.line_offset + 5, other=0, resource="fpga",
+                            detail="step 1 comes 0 us after step 0; the FPGA link needs 11 us")
+    with pytest.raises(SequenceScheduleError) as ei:
+        blip(bp)
+    e = ei.value
+    assert isinstance(e, SequenceCompileError) and e.code == "BP0110"
+    assert (e.step, e.other, e.resource) == (1, 0, "fpga")
+    assert e.filename == __file__ and e.line == blip.line_offset + 5
+    assert "collides with step 0 on fpga" in str(e) and "allow_overlap=True" in str(e)
+    assert traceback.extract_tb(e.__traceback__)[-1].filename == __file__
+    assert traceback.extract_tb(e.__traceback__)[-1].lineno == blip.line_offset + 5
+
+
+def test_a_level_refusal_is_a_program_error_at_the_steps_line():
+    pod, bp = make()
+    pod.run_error = refusal("BP0111", step=2, line=blip.line_offset + 4, level="best_effort", required="bounded")
+    with pytest.raises(SequenceLevelError) as ei:
+        blip(bp)
+    e = ei.value
+    assert e.code == "BP0111" and (e.step, e.level, e.required) == (2, "best_effort", "bounded")
+    assert e.line == blip.line_offset + 4 and "would run best_effort" in str(e)
+    assert "drop require" in str(e)
+
+
+def test_the_refusals_are_in_the_catalog_with_their_values():
+    from embeddedci.benchpod.errors import error_catalog
+
+    codes = error_catalog()["codes"]
+    assert codes["BP0110"]["name"] == "seq_schedule_conflict"
+    assert set(codes["BP0110"]["args"]) >= {"step", "line", "other", "resource"}
+    assert codes["BP0111"]["name"] == "seq_level_not_met"
+    assert "gate_code" in codes["BP0100"]["args"]
+
+
+# -- trigger_out in a recorded block ---------------------------------------------------------
+
+def test_trigger_out_is_recorded_as_the_builtin():
+    pod, bp = make()
+    with bp.sequence() as seq:
+        bp.trigger_out(9, 10 * us)
+        bp.gpio(3).high()
+        seq.sleep(1 * ms)
+        bp.trigger_out(9, polarity="low")
+        bp.trigger_out(9, level=1)
+    body = [ln.strip() for ln in seq.source.splitlines()[2:]]
+    assert body[0] == "bp.trigger_out(9, 10 * us)"
+    assert body[4] == 'bp.trigger_out(9, polarity="low")'
+    assert body[5] == "bp.trigger_out(9, level=1)"
+
+
+def test_trigger_out_outside_a_sequence_says_where_it_belongs():
+    pod, bp = make()
+    with pytest.raises(SequenceRecordError, match="step of a timed sequence"):
+        bp.trigger_out(9, 5 * us)
+    assert not pod.requests or all(q["cmd"] != "gpio" for q in pod.requests)
+    with pytest.raises(ValueError):
+        bp.trigger_out(9, 5 * us, polarity="up")
+    with pytest.raises(ValueError):
+        bp.trigger_out(9, 5 * us, level=1)
+
+
+# -- the offline plan on the real compiler ---------------------------------------------------
+
+needs_engine = pytest.mark.skipif(importlib.util.find_spec("wasmtime") is None,
+                                  reason="the offline engine needs wasmtime")
+
+WIRING = Wiring.coerce({"version": 2, "signals": [
+    {"name": "A", "la": 3, "direction": "output"}, {"name": "B", "la": 4, "direction": "output"},
+    {"name": "SCOPE", "la": 9, "direction": "output"}]})
+
+
+@on_pod
+def spaced(bp):
+    bp.gpio("A").high()
+    sleep(1 * ms)
+    bp.gpio("A").low()
+    sleep(1 * ms)
+    bp.trigger_out("B", 10 * us)
+    sleep(1 * ms)
+    bp.adc_read("ext")
+
+
+@needs_engine
+def test_the_timeline_shows_level_resource_and_effect():
+    tl = spaced.timeline(wiring=WIRING)
+    assert [(s.cmd, s.level, s.resource) for s in tl.steps] == [
+        ("gpio.high", "bounded", "fpga"), ("gpio.low", "bounded", "fpga"),
+        ("trigger_out", "bounded", "stepper"), ("adc_read", "best_effort", "")]
+    assert tl.steps[0].effect == pytest.approx(6.5e-6) and tl.steps[3].effect is None
+    text = str(tl)
+    head = text.splitlines()[0].split()
+    assert head == ["step", "line", "section", "command", "level", "resource", "planned", "effect"]
+    assert "bounded" in text and "best_effort" in text and "6.5 us" in text
+
+
+@needs_engine
+def test_the_timeline_reports_a_schedule_conflict_at_its_line():
+    @on_pod
+    def tight(bp):
+        bp.gpio("A").high()
+        bp.gpio("B").low()
+
+    with pytest.raises(SequenceScheduleError) as ei:
+        tight.timeline(wiring=WIRING)
+    e = ei.value
+    assert (e.step, e.other, e.resource) == (1, 0, "fpga") and e.line == tight.line_offset + 4
+    assert e.filename == __file__ and "collides with step 0 on fpga" in str(e) and e.code == "BP0110"
+    assert traceback.extract_tb(e.__traceback__)[-1].lineno == tight.line_offset + 4
+
+    @on_pod(allow_overlap=True)
+    def tight_ok(bp):
+        bp.gpio("A").high()
+        bp.gpio("B").low()
+
+    tl = tight_ok.timeline(wiring=WIRING)
+    assert [s.conflict_with for s in tl.steps] == [None, 0]
+
+
+@needs_engine
+def test_require_bounded_names_the_first_best_effort_step():
+    strict = on_pod_source(spaced.source.replace("@on_pod\n", ""), filename=__file__,
+                           line_offset=spaced.line_offset + 1, require="bounded")
+    with pytest.raises(SequenceLevelError) as ei:
+        strict.timeline(wiring=WIRING)
+    e = ei.value
+    assert e.code == "BP0111" and e.level == "best_effort" and e.required == "bounded" and e.step == 6   # sleeps count as steps
+    assert "adc_read" in open(__file__).read().splitlines()[e.line - 1]
+
+    @on_pod(require="bounded")
+    def all_bounded(bp):
+        bp.gpio("A").high()
+        sleep(1 * ms)
+        bp.gpio("A").low()
+
+    assert [s.level for s in all_bounded.timeline(wiring=WIRING).steps] == ["bounded", "bounded"]
+
+
+@needs_engine
+def test_options_reach_the_plan_and_hard_is_not_available_yet():
+    @on_pod(trigger_out="SCOPE", mark_steps=7)
+    def marked(bp):
+        bp.gpio("A").high()
+        sleep(1 * ms)
+        bp.gpio("A").low()
+
+    tl = marked.timeline(wiring=WIRING)
+    assert len(tl.steps) == 2 and all(s.level == "bounded" for s in tl.steps)
+
+    hard = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", require="hard")
+    with pytest.raises(SequenceCompileError, match="phase 4"):
+        hard.timeline()
+
+
+@needs_engine
+def test_trigger_out_in_an_on_pod_body_plans_as_a_bounded_trigger():
+    @on_pod
+    def trig(bp):
+        bp.trigger_out("SCOPE")
+        sleep(1 * ms)
+        bp.trigger_out("SCOPE", 5 * us)
+
+    tl = trig.timeline(wiring=WIRING)
+    assert [s.cmd for s in tl.steps] == ["trigger_out", "trigger_out"]
+    assert all(s.level == "bounded" for s in tl.steps)
+    assert tl.raw["steps"][0]["trigger"] is True

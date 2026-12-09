@@ -29,6 +29,7 @@ from ..errors import BenchPodError
 from . import builtins as _builtins
 from .core import Program, execute
 from .result import SequenceResult
+from .wire import run_options
 
 __all__ = ["SequenceRecorder", "SequenceRecordError", "RecordedReply"]
 
@@ -71,13 +72,19 @@ def _call_site() -> Tuple[str, int]:
 
 class SequenceRecorder:
     """The object ``bp.sequence()`` returns (a context manager). Options as on
-    :func:`~embeddedci.benchpod.on_pod`: ``faults``, ``timeout`` (seconds), ``async_``."""
+    :func:`~embeddedci.benchpod.on_pod`: ``faults``, ``timeout`` (seconds), ``async_``, and the
+    timing options ``require``, ``trigger_out``, ``mark_steps`` and ``allow_overlap``."""
 
     def __init__(self, pod: Any, *, faults: Optional[Mapping[str, Any]] = None,
-                 timeout: Optional[float] = None, async_: Optional[bool] = None) -> None:
+                 timeout: Optional[float] = None, async_: Optional[bool] = None,
+                 require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
+                 allow_overlap: Optional[bool] = None) -> None:
         from . import faults as _f
 
         _f.parse_faults(faults)
+        #: The timing options sent with the run, as the pod takes them.
+        self.options = run_options(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
+                                   allow_overlap=allow_overlap)
         self._pod = pod
         self._faults = dict(faults or {})
         self._timeout = timeout
@@ -280,7 +287,7 @@ class SequenceRecorder:
         program = self._build()
         self._program = program
         result = execute(self._pod, program, {}, faults=self._faults, timeout=self._timeout, async_=self._async,
-                         stacklevel=5)
+                         options=self.options, stacklevel=5)
         by_line = {s.line: s for s in result.steps}
         for e in self._entries:
             if e.reply is not None and e.line in by_line and isinstance(by_line[e.line].data, dict):

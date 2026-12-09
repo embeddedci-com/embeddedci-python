@@ -175,7 +175,7 @@ WAT = """
     (memory.copy (i32.const 40000) (i32.const 43000) (i32.const %d))
     (i32.const %d))
   ;; plan echoes its args JSON, proving the inputs were copied in and read back
-  (func (export "seq_plan") (param $s i32) (param $sl i32) (param $a i32) (param $al i32) (param $w i32) (param $wl i32) (result i32)
+  (func (export "seq_plan") (param $s i32) (param $sl i32) (param $a i32) (param $al i32) (param $w i32) (param $wl i32) (param $o i32) (param $ol i32) (result i32)
     (memory.copy (i32.const 40000) (local.get $a) (local.get $al))
     (local.get $al)))
 """ % (_OK.replace('"', '\\"'), _ERR.replace('"', '\\"'), len(_ERR), len(_ERR), len(_OK), len(_OK))
@@ -195,6 +195,8 @@ def test_engine_calling_convention(engine):
     for _ in range(3):                                     # inputs are freed and reused fine
         assert engine.compile("def f(bp): pass")["steps"] == 2
     assert engine.plan("def f(bp):\n  pass\n", {"width": 0.001}, {"signals": []}) == {"width": 0.001}
+    # the run options are the fourth input; without them the call still has the (empty) fourth pair
+    assert engine.plan("def f(bp):\n  pass\n", {"width": 0.001}, {}, {"require": "bounded"}) == {"width": 0.001}
 
 
 def test_engine_rejects_a_module_without_the_exports():
@@ -222,7 +224,7 @@ def test_check_and_timeline_use_the_engine(monkeypatch, engine):
         def compile(self, src, off):
             return {"ok": False, "line": f.line_offset + 2, "col": 5, "message": "nope", "fix": "do y"}
 
-        def plan(self, src, args, wiring):
+        def plan(self, src, args, wiring, options=None):
             assert args == {"width": 0.002} and wiring == {}
             return {"ok": True, "steps": [{"i": 0, "line": f.line_offset + 3, "cmd": "gpio.high", "sec": "body", "planned_us": 0},
                                           {"i": 1, "line": f.line_offset + 4, "cmd": "gpio.low", "sec": "body", "planned_us": 2000}],

@@ -40,7 +40,12 @@ def _chain(node: ast.AST) -> str:
 class SeqPod:
     """``bp = BenchPod(transport=SeqPod(), lease=False, api_key="", api_base="")``."""
 
-    def __init__(self, *, late_us: int = 3, result_chunk: int = 0, async_polls: int = 2) -> None:
+    def __init__(self, *, late_us: int = 3, result_chunk: int = 0, async_polls: int = 2,
+                 features_rev: int = 31) -> None:
+        self.features_rev = features_rev
+        #: Extra keys for a step by command name (timing level fields), and for the whole result.
+        self.step_extra: Dict[str, Dict[str, Any]] = {}
+        self.result_extra: Dict[str, Any] = {}
         self.requests: List[dict] = []
         self.timeout = 30.0
         self.late_us = late_us
@@ -78,7 +83,7 @@ class SeqPod:
         self.requests.append(dict(req))
         if req["cmd"] == "status":
             return {"version": "4.1.0", "board": "stm32h563", "analog": True, "nrst_pin": True, "gateware": 70,
-                    "sensors_digital": True, "api": 2, "min_client_api": 2, "features_rev": 30,
+                    "sensors_digital": True, "api": 2, "min_client_api": 2, "features_rev": self.features_rev,
                     "fpga_image": "loop", "hw": []}
         if req["cmd"] == "la_pins":
             return {"pins": [{"la": n, "function": "gpio", "gpio": self.pin_modes.get(n, "output"), "level": 0}
@@ -145,6 +150,8 @@ class SeqPod:
                                  if sec != "setup" else {})})
                 if name in self.step_data:
                     steps[-1]["data"] = self.step_data[name]
+                if name in self.step_extra:
+                    steps[-1].update(self.step_extra[name])
         return steps
 
     def _flatten(self, body: List[ast.stmt]) -> List[List[Any]]:
@@ -166,7 +173,7 @@ class SeqPod:
         faults = list(self.inject)
         status = self.status_override or ("failed" if faults else "done")
         return {"ok": True, "run_id": run_id, "status": status, "t0_clock": "tim5", "value": 3.71,
-                "steps": steps, "faults": faults, "checks": list(self.checks)}
+                "steps": steps, "faults": faults, "checks": list(self.checks), **self.result_extra}
 
     def op_run(self, req: dict) -> Dict[str, Any]:
         if self.run_error is not None:

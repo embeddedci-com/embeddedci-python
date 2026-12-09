@@ -105,7 +105,9 @@ def test_the_wiring_map_names_roles_signals_and_the_supply():
 def test_every_table_entry_the_engine_plans_is_in_the_bundled_table(engine):
     """The WASM file and builtins.json come from one build: every call the engine plans has an entry."""
     names = {b.name for b in B.table().builtins}
-    src = "def f(bp):\n    with setup():\n" + "".join(f"        {text}\n" for _, text in REQUESTS)
+    # trigger_out runs only in the timed body (the pod refuses it in setup)
+    src = "def f(bp):\n    with setup():\n" + "".join(f"        {text}\n" for req, text in REQUESTS
+                                                        if not req.get("trigger"))
     plan = engine.plan(src, {}, {})
     assert plan["ok"] is True, plan
     assert {s["builtin"] for s in plan["steps"]} <= names
@@ -118,6 +120,13 @@ def test_the_recorders_text_round_trips_through_the_real_compiler(engine, req, t
     body = f"    with setup():\n        {text}\n" if want.builtin.cls == "S" else f"    {text}\n"
     plan = engine.plan(f"def f(bp):\n{body}", {}, {})
     assert plan["ok"] is True, (text, plan)
+    if req.get("trigger"):
+        # the plan shows the command the pod sends (a one-step la_step, or a gpio level): the trigger
+        # entry is the step's `builtin`, and the step is marked a trigger
+        step = plan["steps"][0]
+        assert step["builtin"] == want.builtin.name and step["trigger"] is True and step["level"] == "bounded"
+        assert step["request"]["la"] == req["la"]
+        return
     sent = B.match(plan["steps"][0]["request"])      # bytes come back as base64url text: compare as values
     assert sent is not None and sent.builtin.name == want.builtin.name
     for name, value in want.args.items():

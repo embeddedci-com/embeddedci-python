@@ -10,7 +10,7 @@ copies each input into memory from ``sd_alloc``, makes the call, reads the JSON 
 
     sd_alloc(n) -> ptr          sd_free(ptr)           out_ptr() -> ptr
     seq_compile(src, src_len, line_offset: i32) -> len
-    seq_plan(src, src_len, args, args_len, wiring, wiring_len) -> len
+    seq_plan(src, src_len, args, args_len, wiring, wiring_len, opts, opts_len) -> len
 
 ``sensor_def.wasm`` ships in this folder (built in benchpod-firmware, the same file the sensor
 engine uses; ``sensor_def.wasm.json`` records the firmware commit and the sha256;
@@ -117,10 +117,15 @@ class SequenceEngine:
         return self._call("seq_compile", [source.encode("utf-8")], int(line_offset))
 
     def plan(self, source: str, args: Optional[Mapping[str, Any]] = None,
-             wiring: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-        """``seq_plan``: planned times and the step list, plus the refusals that need no live pod."""
+             wiring: Optional[Mapping[str, Any]] = None,
+             options: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+        """``seq_plan``: planned times, the step list (with each step's timing level, resource and
+        effect time) and the refusals that need no live pod, among them the schedule check. ``options``
+        are the run options (``trigger_out``, ``mark_steps``, ``require``, ``allow_overlap``), the
+        same JSON a ``run`` takes."""
+        opts = json.dumps(dict(options)).encode("utf-8") if options else b""
         return self._call("seq_plan", [source.encode("utf-8"), json.dumps(dict(args or {})).encode("utf-8"),
-                                       json.dumps(dict(wiring or {})).encode("utf-8")])
+                                       json.dumps(dict(wiring or {})).encode("utf-8"), opts])
 
 
 _cached: Optional[SequenceEngine] = None

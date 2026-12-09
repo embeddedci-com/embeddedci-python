@@ -3,17 +3,18 @@ fault policy. See the user guide, "Timed sequences"."""
 
 from __future__ import annotations
 
-from .core import (OnPodFunction, SequenceCompileError, SequenceInfo, SequenceSourceError, on_pod,
-                   on_pod_source)
+from .core import (OnPodFunction, SequenceCompileError, SequenceInfo, SequenceLevelError, SequenceScheduleError,
+                   SequenceSourceError, on_pod, on_pod_source)
 from .engine import EngineUnavailableError, SequenceEngine, load_engine
 from .faults import (Action, BenchPodFaultWarning, FaultPolicy, SequenceBenchError, SequenceFaultError, retry)
 from .recorder import RecordedReply, SequenceRecorder, SequenceRecordError
-from .result import (PlannedStep, SequenceCheck, SequenceFault, SequenceResult, SequenceStep,
-                     SequenceTimingError, Timeline)
+from .result import (PlannedStep, SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
+                     SequenceTimingError, Timeline, TriggerOut)
 
 __all__ = [
     "on_pod", "on_pod_source", "OnPodFunction", "SequenceInfo", "SequenceResult", "SequenceStep",
     "SequenceFault", "SequenceCheck", "SequenceTimingError", "SequenceCompileError", "SequenceSourceError",
+    "SequenceScheduleError", "SequenceLevelError", "SequenceTiming", "TriggerOut",
     "SequenceFaultError", "SequenceBenchError", "BenchPodFaultWarning", "FaultPolicy", "Action", "retry",
     "SequenceRecorder", "SequenceRecordError", "RecordedReply", "Timeline", "PlannedStep",
     "EngineUnavailableError", "SequenceEngine", "load_engine",
