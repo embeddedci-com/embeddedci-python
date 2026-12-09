@@ -6,7 +6,10 @@ from __future__ import annotations
 from .core import (OnPodFunction, SequenceCompileError, SequenceInfo, SequenceLevelError, SequenceScheduleError,
                    SequenceSourceError, on_pod, on_pod_source)
 from .engine import EngineUnavailableError, SequenceEngine, load_engine
-from .faults import (Action, BenchPodFaultWarning, FaultPolicy, SequenceBenchError, SequenceFaultError, retry)
+from .checks import CheckResult, falling, line, rising, step
+from .faults import (Action, BenchPodFaultWarning, FaultPolicy, SequenceBenchError, SequenceFaultError,
+                     SequenceTimingFault, retry, timing)
+from .measure import CaptureSpec, SequenceCapture
 from .recorder import RecordedReply, SequenceRecorder, SequenceRecordError
 from .result import (PlannedStep, SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
                      SequenceTimingError, Timeline, TriggerOut)
@@ -18,4 +21,6 @@ __all__ = [
     "SequenceFaultError", "SequenceBenchError", "BenchPodFaultWarning", "FaultPolicy", "Action", "retry",
     "SequenceRecorder", "SequenceRecordError", "RecordedReply", "Timeline", "PlannedStep",
     "EngineUnavailableError", "SequenceEngine", "load_engine",
+    "CheckResult", "SequenceCapture", "CaptureSpec", "SequenceTimingFault", "timing", "step", "line", "rising",
+    "falling",
 ]

@@ -5885,7 +5885,7 @@ class BenchPod:
     def sequence(self, *, faults: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None,
                  async_: Optional[bool] = None, require: Optional[str] = None,
                  trigger_out: Union[Pin, int, str, None] = None, mark_steps: Union[Pin, int, str, None] = None,
-                 allow_overlap: Optional[bool] = None) -> "SequenceRecorder":
+                 allow_overlap: Optional[bool] = None, capture: Any = None) -> "SequenceRecorder":
         """Record a few SDK calls and run them as one timed sequence on the pod::
 
             with benchpod.sequence() as seq:
@@ -5898,7 +5898,8 @@ class BenchPod:
         text sent). ``faults``, ``timeout``, ``async_`` and the timing options ``require``,
         ``trigger_out``, ``mark_steps`` and ``allow_overlap`` are as in
         :func:`~embeddedci.benchpod.on_pod` (a pin option is a channel number, ``"LA5"`` or a
-        wiring name). Needs firmware with the ``sequence`` command. For anything beyond a few
+        wiring name); ``capture=True`` (or ``{"la": [...], "adc": "ext", "pre": 100e-6, "post": 1e-3}``)
+        records the pins during the run and measures each step (see "Measured runs"). Needs firmware with the ``sequence`` command. For anything beyond a few
         straight-line steps write an ``@on_pod`` function.
         """
         from .sequences import SequenceRecorder
@@ -5908,7 +5909,8 @@ class BenchPod:
         if isinstance(mark_steps, Pin):
             mark_steps = int(mark_steps)
         return SequenceRecorder(self, faults=faults, timeout=timeout, async_=async_, require=require,
-                                trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap)
+                                trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap,
+                                capture=capture)
 
     def trigger_out(self, la: Union[Pin, int, str], pulse: Optional[float] = None, *, polarity: str = "high",
                     level: Optional[int] = None) -> None:

@@ -25,6 +25,7 @@ import base64
 import hashlib
 import inspect
 import textwrap
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, overload
 
@@ -32,6 +33,7 @@ from ..errors import BenchPodError, FirmwareError, PodBusyError, DeviceBusyError
 from . import faults as _faults
 from .engine import load_engine
 from .faults import Resolver
+from .measure import CaptureSpec, SequenceCapture, measure_steps, parse_capture
 from .result import SequenceFault, SequenceResult, Timeline
 from .wire import (LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, SequenceWire, WireCompileError, error_name,
                    gate_refusal, program_failure, run_options, timing_failure, wiring_map)
@@ -163,6 +165,62 @@ def extract_step_faults(source: str) -> Tuple[str, Dict[int, Dict[str, Any]]]:
     return "".join(chars), found
 
 
+_TOL_UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9}
+
+
+def _tol_value(node: ast.AST) -> float:
+    """A tolerance expression: numbers, the time units (``50 * us``) and ``+ - * /``."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return float(node.value)
+    if isinstance(node, ast.Name) and node.id in _TOL_UNITS:
+        return _TOL_UNITS[node.id]
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _tol_value(node.operand)
+        return -v if isinstance(node.op, ast.USub) else v
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+        a, b = _tol_value(node.left), _tol_value(node.right)
+        return {ast.Add: a + b, ast.Sub: a - b, ast.Mult: a * b, ast.Div: a / b if b else float("inf")}[type(node.op)]
+    raise ValueError("not a constant time")
+
+
+def extract_sleep_tols(source: str) -> Tuple[str, Dict[int, float]]:
+    """``sleep(1 * ms, tol=50 * us)``: the tolerance of the step after the sleep. The pod's compiler
+    does not take ``tol=`` yet, so it is blanked out of the text sent (same length, lines and columns
+    stay) and returned as ``{line of the sleep: seconds}``. A source Python cannot parse comes back
+    unchanged (the pod reports the syntax error)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source, {}
+    starts = _line_starts(source)
+    lines = source.split("\n")
+
+    def off(lineno: int, col: int) -> int:
+        return starts[lineno - 1] + len(lines[lineno - 1].encode("utf-8")[:col].decode("utf-8", "ignore"))
+
+    chars = list(source)
+    found: Dict[int, float] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "sleep"):
+            continue
+        for kw in node.keywords:
+            if kw.arg != "tol":
+                continue
+            try:
+                tol = _tol_value(kw.value)
+                if not 0 <= tol < 1e6:
+                    raise ValueError
+            except ValueError:
+                raise SequenceCompileError(
+                    "tol= on sleep() must be a constant time", line=kw.value.lineno, col=kw.value.col_offset + 1,
+                    fix="write it like sleep(1 * ms, tol=50 * us)") from None
+            end = off(kw.value.end_lineno, kw.value.end_col_offset)  # type: ignore[arg-type]
+            start = _kw_start(source, off(kw.value.lineno, kw.value.col_offset))
+            found[node.lineno] = tol
+            _blank(chars, source, start, end)
+    return "".join(chars), found
+
+
 def _kw_start(source: str, value_start: int) -> int:
     """Where ``faults=`` begins, given where its value does."""
     i = value_start - 1
@@ -209,6 +267,8 @@ class Program:
     signature: inspect.Signature
     #: Recorder only: generated line -> (file, line) of the recorded call.
     linemap: Optional[Dict[int, Tuple[str, int]]] = None
+    #: ``sleep(..., tol=)``: ``{line of the sleep: seconds}``; the tolerance of the next step.
+    step_tols: Dict[int, float] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -264,9 +324,12 @@ class OnPodFunction:
     def __init__(self, program: Program, *, faults: Optional[Mapping[str, Any]] = None,
                  timeout: Optional[float] = None, async_: Optional[bool] = None,
                  require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
-                 allow_overlap: Optional[bool] = None,
+                 allow_overlap: Optional[bool] = None, capture: Any = None,
                  wrapped: Optional[Callable[..., Any]] = None) -> None:
         self._program = program
+        #: The run's capture (``capture=``): a :class:`~embeddedci.benchpod.sequences.measure.CaptureSpec`
+        #: or None.
+        self.capture = parse_capture(capture)
         #: The timing options sent with every run (``require``, ``trigger_out``, ``mark_steps``,
         #: ``allow_overlap``), as the pod takes them; empty when none is set.
         self.options = run_options(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
@@ -308,7 +371,7 @@ class OnPodFunction:
         except SequenceCompileError as exc:
             raise_at(exc, self._program.filename, exc.line)
         return execute(bp, self._program, arguments, faults=self.faults, timeout=self.timeout,
-                       async_=self.async_, options=self.options)
+                       async_=self.async_, options=self.options, capture=self.capture)
 
     # -- offline ------------------------------------------------------------------------
 
@@ -413,13 +476,14 @@ def on_pod(fn: Callable[..., Any]) -> OnPodFunction: ...
 @overload
 def on_pod(*, faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
            async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
-           mark_steps: Any = None, allow_overlap: Optional[bool] = None
+           mark_steps: Any = None, allow_overlap: Optional[bool] = None, capture: Any = None
            ) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
 
 
 def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[str, Any]] = None,
            timeout: Optional[float] = None, async_: Optional[bool] = None, require: Optional[str] = None,
-           trigger_out: Any = None, mark_steps: Any = None, allow_overlap: Optional[bool] = None) -> Any:
+           trigger_out: Any = None, mark_steps: Any = None, allow_overlap: Optional[bool] = None,
+           capture: Any = None) -> Any:
     """Make a function run on the pod. The first parameter is the pod (``bp``); calling the
     function runs it and returns a :class:`~embeddedci.benchpod.SequenceResult`.
 
@@ -438,6 +502,10 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     * ``mark_steps``: a pin that toggles with every timed body step
     * ``allow_overlap``: ``True`` runs steps that collide on one resource (``BP0110``,
       :class:`SequenceScheduleError`) and marks them in the result instead of refusing the run
+    * ``capture``: ``True`` (record the pins the program drives) or ``{"la": [...], "adc": "ext", "pre": 100 * us,
+      "post": 1 * ms}``: the pod records its own pins during the run; the result has the traces
+      (``r.capture``) and each step's ``measured`` time. Needs firmware with ``sequence_capture``.
+      See "Measured runs" in the user guide
 
     Examples (more in the user guide, "Timed sequences")::
 
@@ -475,6 +543,8 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     file (a test module, a script). For text built at run time use :func:`on_pod_source`.
     """
 
+    parse_capture(capture)                 # a bad option fails where it is written
+
     def wrap(f: Callable[..., Any]) -> OnPodFunction:
         try:
             lines, first = inspect.getsourcelines(f)
@@ -486,7 +556,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
         filename = inspect.getsourcefile(f) or inspect.getfile(f)
         return _build(f.__name__, text, filename, first - 1, inspect.signature(f), faults, timeout, async_, f,
                       dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
-                           allow_overlap=allow_overlap))
+                           allow_overlap=allow_overlap, capture=capture))
 
     return wrap(fn) if fn is not None else wrap
 
@@ -494,7 +564,8 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
 def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int = 0,
                   faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
                   async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
-                  mark_steps: Any = None, allow_overlap: Optional[bool] = None) -> OnPodFunction:
+                  mark_steps: Any = None, allow_overlap: Optional[bool] = None,
+                  capture: Any = None) -> OnPodFunction:
     """The same as :func:`on_pod` for source text: a string, or a file the web app or CLI saved.
     ``filename`` and ``line_offset`` say where the text lives, so errors point there."""
     text = textwrap.dedent(source)
@@ -504,7 +575,7 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
         raise SequenceSourceError("the source has no function definition")
     return _build(fn.name, text, filename, line_offset, _signature_of_source(text), faults, timeout, async_, None,
                   dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
-                       allow_overlap=allow_overlap))
+                       allow_overlap=allow_overlap, capture=capture))
 
 
 def _build(name: str, text: str, filename: str, line_offset: int, signature: inspect.Signature,
@@ -512,6 +583,7 @@ def _build(name: str, text: str, filename: str, line_offset: int, signature: ins
            wrapped: Optional[Callable[..., Any]], options: Optional[Mapping[str, Any]] = None) -> OnPodFunction:
     try:
         sent, step = extract_step_faults(text)
+        sent, tols = extract_sleep_tols(sent)
         for mapping in step.values():
             _faults.parse_faults(mapping)
     except SequenceCompileError as exc:
@@ -520,7 +592,8 @@ def _build(name: str, text: str, filename: str, line_offset: int, signature: ins
     except ValueError as exc:
         raise ValueError(f"{name}: {exc}") from None
     program = Program(name=name, source=sent, filename=filename, line_offset=line_offset,
-                      step_faults={ln + line_offset: m for ln, m in step.items()}, signature=signature)
+                      step_faults={ln + line_offset: m for ln, m in step.items()}, signature=signature,
+                      step_tols={ln + line_offset: t for ln, t in tols.items()})
     try:
         return OnPodFunction(program, faults=faults, timeout=timeout, async_=async_, wrapped=wrapped,
                              **dict(options or {}))
@@ -575,6 +648,22 @@ def _require_timing(bp: Any, options: Mapping[str, Any]) -> None:
             cmd="sequence", feature="sequence_timing", firmware_version=fw)
 
 
+def _require_capture(bp: Any) -> None:
+    """Refuse ahead when the pod's features table says its firmware cannot capture during a run."""
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if getattr(caps, "features_rev", 0) and not caps.has("sequence_capture"):
+        from ..errors import UnsupportedFeatureError
+
+        fw = getattr(caps, "firmware_version", "") or "unknown"
+        raise UnsupportedFeatureError(
+            f"a capture during a run (capture=) needs newer pod firmware (this pod runs {fw}): update it with "
+            "`benchpod flash-self`, or leave capture out",
+            cmd="sequence", feature="sequence_capture", firmware_version=fw)
+
+
 def _wiring_of(bp: Any) -> Dict[str, str]:
     """The connection's active wiring as the names a sequence resolves (empty when it has none)."""
     w = getattr(bp, "_wiring", None)
@@ -611,6 +700,145 @@ def _planned_seconds(program: Program, args: Mapping[str, Any], names: Mapping[s
     return _plans[key]
 
 
+_plan_steps_cache: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+#: Request members that name an LA channel; a capture=True records the channels the program drives.
+_PIN_KEYS = ("la", "dir_la", "sck", "mosi", "miso", "cs", "sda", "scl")
+
+
+def _plan_steps(program: Program, args: Mapping[str, Any], names: Mapping[str, str],
+                options: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """The planned steps of the program (each step's call and request) from the offline engine; empty
+    when this install has none. Kept in the result so steps can be matched to the capture, also later."""
+    import json
+
+    key = (program.key, json.dumps([args, names, {k: v for k, v in options.items() if k != "capture"}],
+                                   sort_keys=True, default=str))
+    if key not in _plan_steps_cache:
+        out: List[Dict[str, Any]] = []
+        try:
+            opts = {k: v for k, v in options.items() if k != "capture"}
+            doc = load_engine().plan(program.source, args, names, _plannable_options(opts, names))
+            for st in doc.get("steps") or []:
+                if not isinstance(st, dict):
+                    continue
+                out.append({"i": st.get("i"), "line": int(st.get("line") or 0) + program.line_offset,
+                            "builtin": st.get("builtin") or st.get("cmd"), "section": st.get("section") or "body",
+                            "planned_us": st.get("planned_us"), "effect_us": st.get("effect_us"),
+                            "request": st.get("request") or {}})
+        except Exception:                       # no wasmtime, no file, or a plan the pod judges itself
+            out = []
+        _plan_steps_cache[key] = out
+        if len(_plan_steps_cache) > 64:
+            _plan_steps_cache.pop(next(iter(_plan_steps_cache)))
+    return [dict(p) for p in _plan_steps_cache[key]]
+
+
+def _driven_channels(plan: List[Dict[str, Any]], names: Mapping[str, str], options: Mapping[str, Any]) -> List[int]:
+    """The LA channels a program drives (from its planned requests), plus the wiring's pins of the buses it
+    uses and the ``trigger_out`` and ``mark_steps`` pins."""
+    chans: set = set()
+    buses = set()
+    for p in plan:
+        req = p.get("request") or {}
+        verb = str(req.get("cmd") or "")
+        for k in _PIN_KEYS:
+            v = req.get(k)
+            if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 14:
+                chans.add(v)
+        if verb.startswith("spi"):
+            buses.add("spi")
+        if verb.startswith("i2c"):
+            buses.add("i2c")
+        if verb.startswith("uart"):
+            buses.add("uart")
+    wanted = {"spi": ("spi_sclk", "spi_mosi", "spi_miso", "spi_cs"), "i2c": ("i2c_sda", "i2c_scl"),
+              "uart": ("uart_tx", "uart_rx")}
+    for b in buses:
+        for key in wanted[b]:
+            v = names.get(key, "")
+            if v[:2].upper() == "LA" and v[2:].isdigit():
+                chans.add(int(v[2:]))
+    for opt in ("trigger_out", "mark_steps"):
+        v = options.get(opt)
+        v = names.get(v, v) if isinstance(v, str) else v
+        if isinstance(v, str) and v[:2].upper() == "LA" and v[2:].isdigit():
+            chans.add(int(v[2:]))
+    return sorted(chans)
+
+
+def _capture_option(spec: CaptureSpec, plan: List[Dict[str, Any]], names: Mapping[str, str],
+                    options: Mapping[str, Any]) -> Dict[str, Any]:
+    default = _driven_channels(plan, names, options)
+    if not default:                             # no engine, or a program with no pin: record the wired channels
+        default = sorted({int(v[2:]) for v in names.values() if v[:2].upper() == "LA" and v[2:].isdigit()}) \
+            or list(range(1, 15))
+    return spec.to_option(default)
+
+
+def _read_capture(bp: Any, result: SequenceResult) -> None:
+    """Read the run's samples back (``capture_read``) into ``result.capture``. A failure is a ``capture``
+    fault (owner bench, a warning by default), not an exception: the run itself happened."""
+    from ..capture import read_run_capture
+
+    cap = result.capture
+    if cap is None or not cap.kept or (cap.la_samples <= 0 and cap.adc_samples <= 0):
+        return
+    try:
+        cc = read_run_capture(bp._transport, bp.capabilities, adc_samples=cap.adc_samples,
+                              la_samples=cap.la_samples, adc_rate_hz=cap.adc_rate_hz, la_rate_hz=cap.la_rate_hz)
+    except (BenchPodError, OSError, ValueError, KeyError) as exc:
+        cap.read_error = f"reading the capture back failed: {exc}"
+        result.faults.append(SequenceFault(cat="capture", message=cap.read_error))
+        return
+    cap.set_traces(cc.la if cap.la_samples else None, cc.adc if cap.adc_samples else None)
+    if (cap.la_samples and not cap.has_la) or (cap.adc_samples and not cap.has_adc):
+        cap.read_error = "the pod sent fewer samples than its result counts"
+        result.faults.append(SequenceFault(cat="capture", message=cap.read_error))
+
+
+def _check_tolerances(result: SequenceResult, program: Program) -> None:
+    """Steps with ``sleep(..., tol=)``: assign each tolerance to the step after its sleep, then, after a
+    captured run, check the steps against it. A step that was not measured is missing evidence (the
+    verdict becomes ``inconclusive``); one off by more than its tolerance is a ``timing`` fault."""
+    if not program.step_tols:
+        return
+    body = sorted((s for s in result.steps if s.section == "body"), key=lambda s: s.line)
+    for sleep_line, tol in sorted(program.step_tols.items()):
+        target = next((s for s in body if s.line > sleep_line), None)
+        if target is not None:
+            target.tol = tol
+    tolerant = [s for s in body if s.tol is not None]
+    if not tolerant:
+        return
+    if result.capture is None:
+        warnings.warn(_faults.BenchPodFaultWarning(
+            "sleep(..., tol=) is only checked in a measured run: add capture=True to the function (or to "
+            "bp.sequence(...))"), stacklevel=6)
+        return
+    missing = []
+    for s in tolerant:
+        if s.measured is None or s.error is None:
+            if s.ok:
+                missing.append(s)
+            continue
+        if abs(s.error) > (s.tol or 0.0):
+            result.faults.append(SequenceFault(
+                cat="timing", step=s.i, line=s.line, tol=s.tol,
+                message=f"{s.cmd} took effect {s.error * 1e6:+.1f} us from its plan, more than the "
+                        f"{(s.tol or 0.0) * 1e6:.1f} us tolerance (planned {_fmt_us(s.planned)}, "
+                        f"measured {_fmt_us(s.measured)})"))
+    if missing and result.status == "done":
+        why = result.capture.read_error or (
+            f"the capture failed: {result.capture.error.get('message')}" if result.capture.error else
+            "the step's effect is not in the capture (a command the capture cannot see, or no match)")
+        result.verdict_reason = (f"step {missing[0].i} (line {missing[0].line}) has a tolerance but was not "
+                                 f"measured: {why}")
+
+
+def _fmt_us(t: Optional[float]) -> str:
+    return "-" if t is None else f"{t * 1e6:.1f} us"
+
+
 def _ensure_compiled(bp: Any, wire: SequenceWire, program: Program, force: bool = False) -> None:
     """Compile on the pod unless this connection already holds this exact program."""
     if not force and _loaded(bp) == program.key:
@@ -636,14 +864,22 @@ def _failed(program: Program, status: str, fault: SequenceFault) -> SequenceResu
 
 def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, Any],
              timeout: Optional[float], async_: Optional[bool],
-             options: Optional[Mapping[str, Any]] = None) -> SequenceResult:
+             options: Optional[Mapping[str, Any]] = None,
+             capture: Optional[CaptureSpec] = None) -> SequenceResult:
     """Compile if needed, run, read the result. A lost link or a refusal of the program becomes a
-    fault in the result; anything else raises."""
+    fault in the result; anything else raises. With ``capture`` the run records its pins and the
+    result carries the capture's report (:func:`_read_capture` reads the samples)."""
     __tracebackhide__ = True
     names = _wiring_of(bp)
     opts = dict(options or {})
     _require_timing(bp, opts)
+    plan: List[Dict[str, Any]] = []
+    if capture is not None:
+        _require_capture(bp)
+        plan = _plan_steps(program, args, names, opts)
     planned = _planned_seconds(program, args, names, opts)
+    if capture is not None:
+        opts["capture"] = _capture_option(capture, plan, names, opts)
     try:
         try:
             _ensure_compiled(bp, wire, program)
@@ -684,12 +920,55 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
             return _failed(program, "failed", SequenceFault(
                 cat="step_error", code=exc.code, message=str(exc), step=v.get("step"), line=v.get("line")))
         raise
-    return SequenceResult.from_json(doc, source=program.source)
+    result = SequenceResult.from_json(doc, source=program.source)
+    result.name, result.args, result.wiring_names = program.name, dict(args), dict(names)
+    result.options, result.plan = {k: v for k, v in opts.items()}, plan
+    result.filename, result.line_offset = program.filename, program.line_offset
+    try:
+        result.firmware = str(getattr(bp.capabilities, "firmware_version", "") or "")
+        w = getattr(bp, "_wiring", None)
+        result.wiring_profile = w.to_dict() if w is not None else {}
+    except Exception:
+        pass
+    if capture is not None and result.capture is None and result.status != "refused":
+        result.faults.append(SequenceFault(cat="capture", message="the pod's result has no capture object"))
+    return result
+
+
+#: Where :func:`execute` registers the results of a run (the pytest plugin collects them per test).
+_collector: Optional[List[SequenceResult]] = None
+
+
+def collect_results(into: Optional[List[SequenceResult]]) -> Optional[List[SequenceResult]]:
+    """Start (a list) or stop (None) collecting the results of runs; returns what was collecting before."""
+    global _collector
+    prev, _collector = _collector, into
+    return prev
+
+
+def _evaluate(bp: Any, result: SequenceResult, program: Program) -> None:
+    """After a run: read the capture back, match the steps to it, apply the tolerances."""
+    if result.capture is not None:
+        _read_capture(bp, result)
+        if result.capture.has_la or result.capture.has_adc:
+            if result.plan:
+                try:
+                    wiring = getattr(bp, "_wiring", None)
+                    measure_steps(result, wiring)
+                except Exception as exc:                 # a matcher bug must not lose the run
+                    result.faults.append(SequenceFault(cat="capture", message=f"matching steps to the capture "
+                                                                              f"failed: {exc}"))
+            else:
+                result.faults.append(SequenceFault(
+                    cat="capture", message="step times were not measured: that needs the offline engine "
+                                           "(pip install 'embeddedci[offline]'); the capture is in r.capture"))
+    _check_tolerances(result, program)
 
 
 def execute(bp: Any, program: Program, args: Mapping[str, Any], *, faults: Optional[Mapping[str, Any]] = None,
             timeout: Optional[float] = None, async_: Optional[bool] = None,
-            options: Optional[Mapping[str, Any]] = None, stacklevel: int = 4) -> SequenceResult:
+            options: Optional[Mapping[str, Any]] = None, capture: Optional[CaptureSpec] = None,
+            stacklevel: int = 4) -> SequenceResult:
     """Run ``program`` on ``bp`` under the fault policy and return the result; raises
     :class:`~embeddedci.benchpod.SequenceFaultError` (or ``SequenceBenchError``, a bench fault) when the
     policy fails it."""
@@ -700,8 +979,10 @@ def execute(bp: Any, program: Program, args: Mapping[str, Any], *, faults: Optio
     attempt = 0
     while True:
         attempt += 1
-        result = run_once(bp, wire, program, args, timeout, async_, options)
+        result = run_once(bp, wire, program, args, timeout, async_, options, capture)
         result.attempt = attempt
+        result._resolver = resolver
+        _evaluate(bp, result, program)
         outcome = _faults.apply(result, resolver)
         for f in result.faults:
             f.attempt = attempt
@@ -711,6 +992,8 @@ def execute(bp: Any, program: Program, args: Mapping[str, Any], *, faults: Optio
             continue
         break
     result.attempts = previous
+    if _collector is not None:
+        _collector.append(result)
     err = _faults.finish(result, outcome, stacklevel=stacklevel)
     if err is not None:
         first = next((f for f in err.faults if f.line), None)

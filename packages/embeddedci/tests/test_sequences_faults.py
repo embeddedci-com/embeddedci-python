@@ -79,6 +79,9 @@ def test_warn_ignore_and_the_result_keeps_everything():
 
 
 def test_stopped_run_without_a_failing_fault_is_inconclusive():
+    from embeddedci.benchpod.sequences import core
+
+    core.collect_results(None)                  # the pytest plugin would turn this test into a failure
     pod, bp = make()
     pod.inject = [fault("bus")]                 # status "failed": the pod stopped the body at the fault
     bp.faults.set(bus="warn")
@@ -137,9 +140,10 @@ def test_shorthands_codes_and_the_finest_level():
 
 
 def test_validation():
-    for bad in ({"capture": "fail"}, {"capture": "warn"}):
-        with pytest.raises(ValueError, match="later release|arrive"):
-            F.parse_faults(bad)
+    assert F.parse_faults({"capture": "fail"})["capture"].kind == "fail"
+    assert F.parse_faults({"timing": "timing(max_misses=2)"})["timing"].max_misses == 2
+    with pytest.raises(ValueError, match="'timing' category only"):
+        F.parse_faults({"bus": "timing(max_misses=2)"})
     with pytest.raises(ValueError, match="unknown fault key"):
         F.parse_faults({"nope": "fail"})
     with pytest.raises(ValueError, match="unknown fault action"):

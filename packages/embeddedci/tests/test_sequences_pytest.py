@@ -122,14 +122,14 @@ def test_no_marker_after_the_marked_tests(bp, pod):
     with pytest.raises(AssertionError):
         seq(bp)
 
-@pytest.mark.benchpod_faults(capture="fail")
+@pytest.mark.benchpod_faults(capture="explode")
 def test_bad_marker(bp):
     pass
 ''')
     res = run(pytester)
     res.assert_outcomes(passed=4, errors=1)
     res.stdout.fnmatch_lines(["*BenchPodFaultWarning*NACK*"])
-    res.stdout.fnmatch_lines(["*benchpod_faults marker*capture*"])
+    res.stdout.fnmatch_lines(["*benchpod_faults marker*explode*"])
 
 
 def test_command_line_and_pyproject(pytester):
@@ -158,9 +158,9 @@ def test_level(bp, pod):
 '''
     suite(pytester, tests, pyproject='[tool.embeddedci.faults]\nbus = "ignore"\n')
     run(pytester).assert_outcomes(passed=1)
-    (pytester.path / "pyproject.toml").write_text('[tool.benchpod.faults]\ncapture = "fail"\n')
+    (pytester.path / "pyproject.toml").write_text('[tool.benchpod.faults]\nbogus = "fail"\n')
     res = run(pytester)
-    assert res.ret != 0 and "capture" in (res.stdout.str() + res.stderr.str())
+    assert res.ret != 0 and "bogus" in (res.stdout.str() + res.stderr.str())
 
 
 def test_session_level_and_bench_retry_from_the_command_line(pytester):
@@ -181,3 +181,90 @@ def test_retry(bp, pod):
     res = run(pytester, "--benchpod-faults", "bench=retry(2),dut=fail")
     res.assert_outcomes(passed=1)
     res.stdout.fnmatch_lines(["*BenchPodFaultWarning*attempt 1 failed and was retried*"])
+
+
+# -- measured runs: verdicts as pytest outcomes ---------------------------------------------------
+
+MEASURED = '''
+import pytest
+from embeddedci.benchpod import on_pod, sleep, ms, us
+from seq_capture import report, words
+
+@on_pod(capture=True)
+def seq(bp):
+    bp.gpio("A").high()
+    sleep(1 * ms, tol=5 * us)
+    bp.gpio("A").low()
+
+PLAN = [{"i": i, "line": 0, "builtin": "gpio.high", "section": "body", "request":
+         {"cmd": "gpio", "la": 3, "mode": "output", "level": 1 - i}} for i in range(2)]
+
+@pytest.fixture(autouse=True)
+def _plan(monkeypatch):
+    from embeddedci.benchpod.sequences import core
+    monkeypatch.setattr(core, "_plan_steps", lambda *a, **k: [dict(p) for p in PLAN])
+
+def arm(pod, second_us, error=None):
+    pod.capture_words = words(4000, {3: [(0.0, 1), (second_us * 1e-6, 0)]})
+    pod.capture_report = report(4000, error=error)
+    for i in range(2):
+        pod.step_overrides[i] = {"level": "bounded", "effect_us": 0 if i == 0 else 1000}
+'''
+
+
+def test_passed_failed_error_inconclusive_outcomes(pytester):
+    suite(pytester, MEASURED + '''
+def test_passes(bp, pod):
+    arm(pod, 1000.5)
+    assert seq(bp).verdict == "passed"
+
+def test_dut_check_fails(bp, pod):
+    arm(pod, 1000.5)
+    r = seq(bp)
+    r.stays_in("A", 1, 1, during=(0, 2 * ms))
+
+def test_bench_timing_is_an_error(bp, pod):
+    arm(pod, 1020)
+    seq(bp)
+
+def test_inconclusive_fails_by_default(bp, pod):
+    arm(pod, 1000, error={{"reason": "overflow", "message": "too fast"}})
+    r = seq(bp)
+    assert r.verdict == "inconclusive"
+'''.replace("{{", "{").replace("}}", "}"))
+    res = run(pytester)
+    res.assert_outcomes(passed=1, failed=2, errors=1)
+    out = res.stdout.str()
+    assert "sequence inconclusive" in out and "has a tolerance but was not measured" in out
+
+
+def test_inconclusive_can_skip(pytester):
+    suite(pytester, MEASURED + '''
+def test_inconclusive(bp, pod):
+    arm(pod, 1000, error={{"reason": "overflow", "message": "too fast"}})
+    seq(bp)
+'''.replace("{{", "{").replace("}}", "}"))
+    run(pytester, "--benchpod-inconclusive=skip").assert_outcomes(skipped=1)
+    pytester.makeini("[pytest]\nbenchpod_inconclusive = skip\n")
+    run(pytester).assert_outcomes(skipped=1)
+
+
+def test_saved_runs_go_up_with_the_run(pytester, tmp_path):
+    suite(pytester, MEASURED + '''
+def test_one(bp, pod):
+    arm(pod, 1000.5)
+    seq(bp)
+'''.replace("{{", "{").replace("}}", "}"))
+    run_dir = tmp_path / "runs"
+    res = run(pytester, f"--embeddedci-run-dir={run_dir}")
+    res.assert_outcomes(passed=1)
+    import json
+    from embeddedci.benchpod.runs.upload import upload_files
+    rec = json.loads((run_dir / "run.json").read_text())
+    case = rec["results"]["cases"][0]
+    assert case["outcome"] == "passed" and case["sequence_runs"][0].startswith("seq/")
+    assert (run_dir / case["sequence_runs"][0]).is_file()
+    assert case["sequence_runs"][0] in upload_files(run_dir, rec)
+    from embeddedci.benchpod import SequenceResult
+    back = SequenceResult.load(run_dir / case["sequence_runs"][0])
+    assert back.name == "seq" and back.capture.has_la

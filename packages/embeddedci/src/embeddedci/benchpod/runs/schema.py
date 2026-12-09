@@ -300,9 +300,11 @@ class Case:
     log: str = ""
     measurements: List[Measurement] = field(default_factory=list)
     calls: Dict[str, CallStats] = field(default_factory=dict)
+    #: Saved timed-sequence runs of the case (``seq/<n>-<name>.seq.json.gz``, relative to the run folder).
+    sequence_runs: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out = {
             "id": self.id,
             "step": self.step,
             "kind": self.kind,
@@ -316,6 +318,9 @@ class Case:
             "measurements": [m.to_dict() for m in self.measurements],
             "calls": {cmd: s.to_dict() for cmd, s in sorted(self.calls.items())},
         }
+        if self.sequence_runs:
+            out["sequence_runs"] = list(self.sequence_runs)
+        return out
 
 
 def count_outcomes(cases: Iterable[Case]) -> Dict[str, int]:

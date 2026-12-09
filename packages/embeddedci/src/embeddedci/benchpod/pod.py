@@ -19,7 +19,7 @@ Units are plain numbers in base units (seconds, volts, amps, hertz), so ``3 * ms
 
 from __future__ import annotations
 
-from typing import Any, NoReturn
+from typing import Any, NoReturn, Optional
 
 __all__ = ["sleep", "at", "check", "fail", "setup",
            "s", "ms", "us", "ns", "V", "mV", "A", "mA", "uA", "Hz", "kHz", "MHz", "UNITS"]
@@ -61,9 +61,10 @@ def _only_on_the_pod(name: str) -> NoReturn:
         f"function decorated with @on_pod (from embeddedci.benchpod import on_pod).")
 
 
-def sleep(seconds: float) -> None:
+def sleep(seconds: float, tol: Optional[float] = None) -> None:
     """Wait ``seconds`` on the pod's own clock: ``sleep(1 * ms)``. Each step's deadline is
-    computed from the start of the sequence, so waits never add up drift."""
+    computed from the start of the sequence, so waits never add up drift. ``tol`` (``sleep(1 * ms,
+    tol=50 * us)``) is the tolerance of the next step's time: a run with ``capture=`` checks it."""
     _only_on_the_pod("sleep")
 
 

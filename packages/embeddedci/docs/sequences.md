@@ -86,7 +86,7 @@ which the SDK sends with every run; a pin can also be a number (`bp.gpio(5)`) or
 
 ```python
 @on_pod(faults={"bus": "warn"}, timeout=10, async_=None, require=None, trigger_out=None,
-        mark_steps=None, allow_overlap=None)
+        mark_steps=None, allow_overlap=None, capture=None)
 def f(bp): ...
 ```
 
@@ -101,6 +101,7 @@ def f(bp): ...
   is polled.
 * `require`, `trigger_out`, `mark_steps`, `allow_overlap`: the timing options, see
   [Timing levels](#timing-levels).
+* `capture`: record the pins during the run and measure the steps, see [Measured runs](#measured-runs).
 
 `fn.source` is the text sent to the pod. For text you build at run time, or read from a file, use
 `on_pod_source(text, filename="seq.py")`; it returns the same kind of function. The decorator
@@ -274,7 +275,7 @@ downgrade a bounded step.
 ```python
 r = pin_pulse(benchpod)
 r.value, r.status           # what the function returned; done, failed or aborted
-r.verdict                   # passed, failed, error or inconclusive
+r.verdict                   # passed, failed, error or inconclusive (see Verdicts)
 r.steps                     # SequenceStep: planned, issued, end, late (seconds), line, cmd, section, data,
                             # level, resource, effect, masked, late_ns, conflict_with, trigger
 r.timing, r.trigger_out     # SequenceTiming and TriggerOut: see Timing levels (None when not reported)
@@ -339,7 +340,8 @@ The pod reports every fault of a run; the SDK decides what each one means for th
 | `step_error` | the pod refused a step before it ran, or failed one (carries the code) | bench | fail |
 | `connection` | the link dropped mid-run (`finally` ran on the pod) | bench | fail |
 | `start_timeout` | a start trigger never came | bench | fail |
-| `timing` | a bounded step started more than 2 us after its planned time | bench | warn |
+| `timing` | a bounded step started more than 2 us after its planned time; a step outside a tolerance you gave | bench | warn (fail for a tolerance you gave) |
+| `capture` | the run's capture failed or could not be read back | bench | warn |
 | `unsplit` | a step ran its whole command at its deadline | bench | ignore |
 | `expect` | a `check` or `fail` in the sequence | DUT | fail |
 | `bus` | I2C NACK, CAN error frames, UART framing error | DUT | fail |
@@ -377,9 +379,182 @@ ERROR instead of FAILED, because the device under test is not to blame. `warn` r
 `BenchPodFaultWarning` (so `-W error::BenchPodFaultWarning` also works), as does each retried
 attempt. A run that stopped early with no failing fault has the verdict `inconclusive` and warns.
 
-`capture` faults come in a later release; setting that now is an error rather than a silent no-op.
-A `timing` fault is a warning by default (the step ran); `bench="fail"` or `timing="fail"` makes it
-fail the test.
+A `timing` fault from a bounded step that started late is a warning by default (the step ran);
+`bench="fail"` or `timing="fail"` makes it fail the test. A `timing` fault from a tolerance you gave
+(`sleep(..., tol=)`, `assert_timing(tol=)`) fails by default. `timing(max_misses=N)` as the action
+(`faults={"timing": timing(max_misses=2)}`, or `--benchpod-faults timing=timing(max_misses=2)`) lets
+the first `N` timing faults of a run through as warnings and fails the rest. A `capture` fault
+(the pod could not keep the capture, or the SDK could not read it back) is a warning by default; a
+check or tolerance that needed the data makes the verdict `inconclusive` (see
+[Verdicts](#verdicts)).
+
+## Measured runs
+
+A run can check itself. With `capture=` the pod records its own pins (and the ADC, if asked) on the
+same clock as the steps while the body runs. After the run the SDK reads the samples back, finds
+when each step's effect really reached the pins, and gives you the traces and checks on them. Use
+it to show that a pulse was 100 us and not 140, that an I2C write started when planned, that the
+supply settled in time, or that the device answered within a limit.
+
+Measured runs need pod firmware with the `sequence_capture` feature; `capture=` on a pod without it
+raises `UnsupportedFeatureError` before anything is sent (check with
+`benchpod.supports("sequence_capture")`). Matching steps to the capture needs the offline engine
+(`pip install 'embeddedci[offline]'`), which plans each step's pin and data; without it the capture
+and the signal checks still work, `measured` stays `None`, and a `capture` fault says so.
+
+```python
+from embeddedci.benchpod import on_pod, sleep, ms, us, rising, step
+
+@on_pod(capture=True)
+def wake(bp):
+    bp.gpio("WAKE").high()
+    sleep(1 * ms, tol=5 * us)               # the next step must land within 5 us of plan
+    bp.gpio("WAKE").low()
+
+def test_wake(benchpod):
+    r = wake(benchpod)                      # raises when a tolerance is missed
+    assert abs(r.steps[1].error) < 5 * us   # measured minus planned, seconds
+    r.assert_timing(tol=5 * us)             # every measured step within 5 us of plan
+    r.responds_within("READY", rising, within=500 * us, after=step(0))
+    r.stays_in("ext", 3.2, 3.4, during=(5 * ms, 20 * ms), strictness=0.99)
+```
+
+### The option
+
+`@on_pod(capture=True)` records every LA channel the program drives, plus the wiring's pins of the
+buses it uses (the pod always records all 14 channels; the list says which ones the run is about).
+`capture={...}` sets it yourself; the same goes for `benchpod.sequence(capture=...)` and
+`on_pod_source(...)`:
+
+| Key | Value | Default |
+|---|---|---|
+| `la` | channels: numbers, `"LA5"` or wiring names | the channels the program drives |
+| `adc` | `True` (as routed), a source (`"ext"`, `"cal1"`, `"cal2"`, `"current_in"`) or `{"source": "ext", "rate_hz": 400000}` | no ADC |
+| `pre` | how long before t0 the capture starts, seconds (`100 * us`) | 100 us |
+| `post` | how long after the body's last step it goes on, seconds (`1 * ms`) | 1 ms |
+| `rate` | the LA sample rate, hertz (24 MHz divided by a whole number, at most 12 MS/s) | the fastest rate whose memory holds the window |
+
+The sample memory limits the window: 5.4 ms at 12 MS/s, 49 ms at 4 MS/s, 0.69 s at 3 MS/s and 21 s
+at 100 kS/s (the ADC holds 5.2 s at 400 kS/s). A longer window is cut, not refused: the capture
+holds the part from `pre` on and says `truncated`. The pod refuses a capture it cannot arm with
+`BP0112` (`seq_capture_unavailable`, with a `reason`: `rate`, `memory`, `bandwidth`, `engine`,
+`gateware` or `board`, and the fix); nothing ran. A body step that needs the capture engine
+(`adc_read`, `adc_range`) cannot run in the body of a captured run.
+
+### What a step gets
+
+| Field | Meaning |
+|---|---|
+| `measured` | when the effect was seen, seconds since t0, or `None` |
+| `measured_width` | a pulse's width |
+| `measured_end` | a pulse's trailing edge, or the end of a decoded frame |
+| `measured_ok` | a frame step: the decoded bytes equal the bytes sent |
+| `error` | `measured` minus `planned`, seconds |
+| `tol` | the step's tolerance, when `sleep(..., tol=)` gave one |
+
+What each step is matched to:
+
+* `gpio` levels, `trigger_out`, `mark_steps`: the nearest edge of the right direction on its pin
+  (an edge is used by one step only). `gpio.pulse` and `la_step`: the first edge, then the width.
+* `spi.xfer`: chip select falling is `measured`, chip select rising `measured_end`, and the frame is
+  decoded with the SPI decoder (`measured_ok`). `i2c.write`: the START condition, the STOP, and the
+  I2C decoder's address and bytes. UART writes (when the program has them) the start bit, with the
+  UART decoder. Bus pins come from the program's `*.start` step, else the wiring.
+* `dac_output`, `power_on`, `power_off`: the time the ADC trace crosses 50 % between the level before
+  and the level after, when the capture has the ADC and the change is over 20 mV. Else `None`.
+* everything else: `None`.
+
+An edge between sample `i - 1` and `i` is placed at `i - 0.5`, so a measured time is within half a
+sample of the edge; `r.capture.t0_uncertainty_ns` is how well the pod places t0 in the samples
+(100 ns). A step is searched for within 25 us of its effect when it is bounded, and from 50 us
+before its issue time to 2 ms after it when it is best effort.
+
+### The capture
+
+`r.capture` is a `SequenceCapture`: the pod's report (`la_rate_hz`, `la_t0_sample`, `adc_rate_hz`,
+`adc_source`, `pre_us`, `post_us`, `t0_uncertainty_ns`, `truncated`, `error`) and the traces. `r.capture.la`
+is a `LaCapture` and `r.capture.adc` a `Capture` (volts and counts), both with `t0` set (seconds
+from the first sample to t0), so the existing decoders and analyses run on them:
+
+```python
+r.capture.la.decode("i2c", sda=1, scl=2)
+r.capture.la_edges(3, "rising")             # (seconds since t0, level) pairs
+t, volts = r.capture.adc_trace()            # times since t0
+```
+
+More on `SequenceCapture`: `la_t0_sample` and `adc_t0_sample` (where t0 falls in each stream, with a
+fraction), `stop_us` (the last kept sample), `la_channels` (the channels the run asked about),
+`kept` (False when the pod kept no samples; `error_reason` says why), `has_la` and `has_adc` (the
+trace is there), `read_error` (why the SDK could not read it back), `la_time(i)` and `adc_time(i)`
+(seconds since t0 of a sample), `la_span()` and `adc_span()` (first and last sample time),
+`la_trace(ch)`. The result also keeps what saving needs: `r.wiring_names`, `r.options` (the options
+sent), `r.line_offset`, and each step's `call` (the call that made it, `"gpio.high"`, set in a
+measured run). `to_saved()`, `from_saved()` and `set_traces()` are what `save`, `load` and the read-back use.
+
+### Checks
+
+Checks run on the host, after the run, on the capture. Each returns a `CheckResult` (`status`,
+`measured`, `message`, `at`; it is true when it passed). A signal is a wiring name or LA number
+(digital, from the LA) or `"ext"` or another ADC source (analog). `after=` is a time since t0, a
+step (`step(4)` by index, `step("power_on")` the first step of that call, `line(12)` the first step
+on that line); `during=(start, stop)` is seconds since t0.
+
+| Check | Passes when |
+|---|---|
+| `r.assert_timing(tol=)` | every body step is within `tol` of plan: by its `error` when measured, else by how late the pod started it |
+| `r.stays_in(signal, lo, hi, during=, strictness=1.0)` | at least `strictness` of the samples in the window are in `lo..hi` |
+| `r.settles_within(signal, target, tol=, within=, after=)` | the signal is within `target +- tol` at most `within` after `after`, and stays there to the end of the capture |
+| `r.responds_within(signal, edge, within=, after=)` | the signal has a `rising` or `falling` edge at most `within` after `after` |
+| `r.cycle_time(signal, period, tol=, during=)` | every period between rising edges in the window is `period +- tol` |
+
+A failing check adds a fault to `r.faults` and the fault policy decides what it means, like any
+fault. The signal checks add `expect` (owner DUT, fails by default); `assert_timing` adds `timing`
+(owner bench, fails by default because you gave a tolerance). Failing by default means the check
+raises (`SequenceFaultError`, or `SequenceBenchError` for a bench fault, which `SequenceTimingError`
+is too); `faults={"expect": "warn"}` warns instead and the check returns its failed `CheckResult`.
+A check that needs data the capture lacks (no capture, the capture failed, the window is outside
+it) is `inconclusive`: it adds a `capture` fault and the verdict becomes `inconclusive`.
+
+### Tolerances on steps
+
+`sleep(1 * ms, tol=50 * us)` sets the tolerance of the next step. The SDK carries it as metadata (the
+pod's compiler does not see it). After a captured run each such step is checked against its `error`:
+a step outside it adds a `timing` fault that fails by default, and a step that could not be measured
+leaves the verdict `inconclusive`. In a run without `capture=` the tolerance is not checked and the
+SDK warns.
+
+### Verdicts
+
+`r.verdict` is one of:
+
+| Verdict | Meaning | pytest |
+|---|---|---|
+| `passed` | the body ran to its end and no fault failed it | passes |
+| `failed` | a fault owned by the device under test failed it (`expect`, `bus`, `power`, `wait_timeout`) | FAILED |
+| `error` | a bench fault failed it (`step_error`, `timing`, `connection`, ...) | ERROR |
+| `inconclusive` | no fault failed it, but its evidence is missing: the body ended early, or the capture failed while a check or a tolerance needed it (`r.verdict_reason` says why) | FAILED with the reason |
+
+`--benchpod-inconclusive=skip` (or `benchpod_inconclusive = skip` in the ini file) skips such a test
+instead. A failing verdict raises when the function is called or the check runs, so the exception
+carries the result (`e.result`).
+
+`retry(n)` reruns the whole sequence for a bench fault; every attempt stays in `r.attempts` (each
+with its own capture and faults) and goes into the saved run.
+
+### Saved runs
+
+```python
+r.save("wake.seq.json.gz")                  # one file: JSON with the capture's samples, gzip
+old = SequenceResult.load("wake.seq.json.gz")
+old.stays_in("ext", 3.2, 3.4)               # every check works offline; the result is marked
+assert old.check_results[-1].reevaluated    # reevaluated=True
+```
+
+The file holds the program source, its arguments, the wiring, the firmware version, the run options,
+the planned steps, the steps with their measured fields, the faults, the checks, the capture and the
+earlier attempts. With `--embeddedci-upload` (or any run folder: `--embeddedci-run-dir`) the pytest
+plugin saves the sequences of each test as `seq/<n>-<name>.seq.json.gz` in the run folder and lists
+them in the case's `sequence_runs`; the upload sends them with the run, for passing tests too.
 
 ## Limits in this release
 
@@ -389,3 +564,5 @@ fail the test.
   after its planned time, depending on the command. Read `late` and `level` in the result.
 * While a sequence runs, the pod answers other commands with `busy`; `status` still answers.
 * Straight-line bodies only: no `if`, loops or waits yet.
+* A run's capture holds 65 536 LA samples at 12 MS/s (5.4 ms), 2 097 152 from 3 MS/s down; see
+  [Measured runs](#measured-runs).

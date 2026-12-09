@@ -163,6 +163,14 @@ from . import pod
 from .pod import A, Hz, MHz, V, at, check, fail, kHz, mA, mV, ms, ns, s, setup, sleep, uA, us  # noqa: F401
 from .sequences import (
     BenchPodFaultWarning,
+    CaptureSpec,
+    CheckResult,
+    SequenceCapture,
+    falling,
+    line,
+    rising,
+    step,
+    timing,
     EngineUnavailableError,
     FaultPolicy,
     SequenceBenchError,
@@ -506,6 +514,8 @@ __all__ = [
     "on_pod_source",
     "pod",
     "retry",
+    "CheckResult",
+    "SequenceCapture",
     "FaultPolicy",
     "SequenceRecorder",
     "SequenceResult",

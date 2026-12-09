@@ -16,7 +16,7 @@ ini option or ``BENCHPOD_CONNECTION``).
 from __future__ import annotations
 
 import os
-from typing import Any, ClassVar, Dict, Iterator, Optional, Union
+from typing import Any, ClassVar, Dict, Iterator, List, Optional, Union
 
 import pytest
 
@@ -236,6 +236,16 @@ def pytest_addoption(parser: "pytest.Parser") -> None:
         "warn, ignore, retry(n). Overrides [tool.benchpod.faults] in pyproject.toml.",
     )
     group.addoption(
+        "--benchpod-inconclusive",
+        action="store",
+        default=None,
+        choices=("fail", "skip"),
+        dest="benchpod_inconclusive",
+        help="What a timed sequence whose verdict is 'inconclusive' (its evidence is missing: the capture "
+        "failed, the body ended early) does to a test: fail (default) or skip. Also the ini option "
+        "benchpod_inconclusive.",
+    )
+    group.addoption(
         "--benchpod-sensor-library",
         action="store",
         default=None,
@@ -244,6 +254,11 @@ def pytest_addoption(parser: "pytest.Parser") -> None:
         "such as 0.2.0 (default: the version this SDK pins, or BENCHPOD_SENSOR_LIBRARY).",
     )
     _runs.add_options(parser)
+    parser.addini(
+        "benchpod_inconclusive",
+        help="'fail' (default) or 'skip': what an inconclusive timed sequence does to its test.",
+        default="fail",
+    )
     parser.addini(
         "benchpod_connection",
         help="Default BenchPod connection (host[:port], device path, 'usb', or "
@@ -324,6 +339,21 @@ def _configure_faults(config: "pytest.Config") -> None:
                                    _faults.parse_faults_option(cli) if cli else None)
     except ValueError as exc:
         raise pytest.UsageError(f"benchpod faults: {exc}") from None
+
+
+@pytest.fixture(autouse=True)
+def _benchpod_sequence_results(request: "pytest.FixtureRequest") -> Iterator[None]:
+    """Collect the results of the timed sequences a test runs, so the report can say ``inconclusive`` and
+    the run folder can keep the saved runs (see :func:`pytest_runtest_makereport`)."""
+    from .sequences import core as _core
+
+    found: List[Any] = []
+    request.node._benchpod_seq_results = found          # type: ignore[attr-defined]
+    prev = _core.collect_results(found)
+    try:
+        yield
+    finally:
+        _core.collect_results(prev)
 
 
 @pytest.fixture(autouse=True)
@@ -636,12 +666,52 @@ def pytest_runtest_makereport(item: "pytest.Item", call: "pytest.CallInfo"):  # 
     outcome = yield
     rep = outcome.get_result()
     setattr(item, f"rep_{rep.when}", rep)
+    if rep.when == "call":
+        _sequence_verdicts(item, rep)
     if rep.when == "call" and rep.failed and call.excinfo is not None:
         from .sequences import SequenceBenchError
 
         if isinstance(call.excinfo.value, SequenceBenchError):
             # A bench fault is not the device's fault: report it as ERROR, like a broken fixture.
             rep.when = "setup"
+
+
+def _sequence_verdicts(item: "pytest.Item", rep: Any) -> None:
+    """After the test body: keep the saved runs in the run folder, and turn a passed test whose sequence
+    is ``inconclusive`` into FAILED (``--benchpod-inconclusive=skip``: skipped) with the reason."""
+    results = list(getattr(item, "_benchpod_seq_results", None) or [])
+    if not results:
+        return
+    try:
+        from .runs.active import active_run
+
+        run = active_run()
+        if run is not None:
+            from .sequences.store import dump_result
+            import gzip
+            import json
+
+            for n, r in enumerate(results, 1):
+                for a in (*r.attempts, r):
+                    data = json.dumps(dump_result(a), separators=(",", ":"), default=str).encode("utf-8")
+                    run.add_sequence_run(item.nodeid, f"{r.name or 'sequence'}-{n}-attempt{a.attempt}",
+                                         gzip.compress(data, mtime=0))
+    except Exception:                                   # saving a run must never fail the test
+        pass
+    if not rep.passed:
+        return
+    bad = [r for r in results if r.verdict == "inconclusive"]
+    if not bad:
+        return
+    reasons = "; ".join(f"{r.name or 'sequence'}: {r.verdict_reason or 'its evidence is missing'}" for r in bad)
+    mode = item.config.getoption("benchpod_inconclusive", None) or item.config.getini("benchpod_inconclusive") \
+        or "fail"
+    if mode == "skip":
+        rep.outcome = "skipped"
+        rep.longrepr = (str(item.path), (item.reportinfo()[1] or 0) + 1, f"Skipped: sequence inconclusive: {reasons}")
+    else:
+        rep.outcome = "failed"
+        rep.longrepr = f"sequence inconclusive: {reasons}\n(--benchpod-inconclusive=skip skips such a test)"
 
 
 @pytest.fixture

@@ -109,6 +109,9 @@ class Capture:
     mean_counts: List[float] = field(default_factory=list)
     #: For an oversampled capture, how many of the conversions sat on an ADC rail.
     clipped_conversions: int = 0
+    #: A sequence run's capture: where t0 (the start of the sequence's body) falls, in seconds from the
+    #: first sample (``adc_t0_sample / rate``). 0.0 for every other capture.
+    t0: float = 0.0
 
     def __len__(self) -> int:
         return len(self.volts)
@@ -258,6 +261,9 @@ class LaCapture:
     #: What ``capture_la(send=...)`` did (:class:`~embeddedci.benchpod.i2c_master.SendResult`),
     #: or ``None`` without a send.
     send_result: Optional["SendResult"] = None
+    #: A sequence run's capture: where t0 (the start of the sequence's body) falls, in seconds from the
+    #: first sample (``la_t0_sample / rate``). 0.0 for every other capture.
+    t0: float = 0.0
 
     def __len__(self) -> int:
         return len(self.words)

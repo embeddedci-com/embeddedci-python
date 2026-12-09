@@ -28,6 +28,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 from ..errors import BenchPodError
 from . import builtins as _builtins
 from .core import Program, execute
+from .measure import parse_capture
 from .result import SequenceResult
 from .wire import run_options
 
@@ -52,6 +53,7 @@ class _Entry:
     def __init__(self, section: str, text: str, site: Tuple[str, int], faults: Optional[Dict[str, Any]],
                  reply: Optional[RecordedReply]) -> None:
         self.section = section
+        self.tol: Optional[float] = None
         self.text = text
         self.site = site
         self.faults = faults
@@ -78,13 +80,15 @@ class SequenceRecorder:
     def __init__(self, pod: Any, *, faults: Optional[Mapping[str, Any]] = None,
                  timeout: Optional[float] = None, async_: Optional[bool] = None,
                  require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
-                 allow_overlap: Optional[bool] = None) -> None:
+                 allow_overlap: Optional[bool] = None, capture: Any = None) -> None:
         from . import faults as _f
 
         _f.parse_faults(faults)
         #: The timing options sent with the run, as the pod takes them.
         self.options = run_options(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
                                    allow_overlap=allow_overlap)
+        #: The run's capture (``capture=``), a CaptureSpec or None.
+        self.capture = parse_capture(capture)
         self._pod = pod
         self._faults = dict(faults or {})
         self._timeout = timeout
@@ -198,10 +202,16 @@ class SequenceRecorder:
             out.append(one)
         return out
 
-    def sleep(self, seconds: float) -> None:
-        """Wait ``seconds`` before the next recorded command: ``seq.sleep(1 * ms)``."""
-        self._entries.append(_Entry(self._section, f"sleep({_builtins.render_value(float(seconds), 'seconds')})",
-                                    _call_site(), None, None))
+    def sleep(self, seconds: float, tol: Optional[float] = None) -> None:
+        """Wait ``seconds`` before the next recorded command: ``seq.sleep(1 * ms)``. ``tol`` is the
+        tolerance of that command's time (checked in a measured run, see ``capture=``)."""
+        e = _Entry(self._section, f"sleep({_builtins.render_value(float(seconds), 'seconds')})",
+                   _call_site(), None, None)
+        if tol is not None:
+            if isinstance(tol, bool) or not isinstance(tol, (int, float)) or tol < 0:
+                raise ValueError(f"tol is a time in seconds (50 * us), got {tol!r}")
+            e.tol = float(tol)
+        self._entries.append(e)
 
     def at(self, seconds: float) -> None:
         """Wait until ``seconds`` after the start of the sequence: ``seq.at(5 * ms)``."""
@@ -247,6 +257,7 @@ class SequenceRecorder:
         sections = {s: [e for e in self._entries if e.section == s] for s in ("setup", "body", "finally")}
         linemap: Dict[int, Tuple[str, int]] = {}
         step_faults: Dict[int, Dict[str, Any]] = {}
+        step_tols: Dict[int, float] = {}
 
         def emit(entries: List[_Entry], indent: str) -> None:
             for e in entries:
@@ -255,6 +266,8 @@ class SequenceRecorder:
                 linemap[e.line] = e.site
                 if e.faults:
                     step_faults[e.line] = e.faults
+                if e.tol is not None:
+                    step_tols[e.line] = e.tol
 
         if sections["setup"]:
             lines.append("    with setup():")
@@ -275,7 +288,7 @@ class SequenceRecorder:
         first = next((e.site for e in self._entries), ("<sequence>", 1))
         return Program(name="sequence_block", source=text, filename=first[0], line_offset=0,
                        step_faults=step_faults, signature=inspect.Signature([inspect.Parameter("bp", inspect.Parameter.POSITIONAL_OR_KEYWORD)]),
-                       linemap=linemap)
+                       linemap=linemap, step_tols=step_tols)
 
     @property
     def source(self) -> str:
@@ -287,7 +300,7 @@ class SequenceRecorder:
         program = self._build()
         self._program = program
         result = execute(self._pod, program, {}, faults=self._faults, timeout=self._timeout, async_=self._async,
-                         options=self.options, stacklevel=5)
+                         options=self.options, capture=self.capture, stacklevel=5)
         by_line = {s.line: s for s in result.steps}
         for e in self._entries:
             if e.reply is not None and e.line in by_line and isinstance(by_line[e.line].data, dict):

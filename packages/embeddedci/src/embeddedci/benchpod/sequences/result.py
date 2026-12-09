@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-__all__ = ["SequenceStep", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
+from .measure import SequenceCapture
+from .checks import CheckResult
+
+__all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
            "SequenceTiming", "TriggerOut", "Timeline", "PlannedStep"]
 
 #: The two timing levels a body step runs at (``level`` on a step).
@@ -85,6 +88,22 @@ class SequenceStep:
     #: True when the step had no ``sleep`` or ``at`` before it and the pod moved it after the previous
     #: step on its resource (``planned`` is the moved time).
     chained: bool = False
+    #: Measured runs (``capture=``): when the step's effect was seen in the capture, seconds since t0,
+    #: or None (not captured, nothing matched, or a command the capture cannot see).
+    measured: Optional[float] = None
+    #: A pulse's width as captured, seconds.
+    measured_width: Optional[float] = None
+    #: The end of what the step did on the pins: a pulse's trailing edge, the end of a decoded frame.
+    measured_end: Optional[float] = None
+    #: A frame step (spi.xfer, i2c.write, uart): True when the decoded bytes equal the bytes sent,
+    #: False when they differ, None when not decoded.
+    measured_ok: Optional[bool] = None
+    #: ``measured`` minus ``planned``, seconds.
+    error: Optional[float] = None
+    #: The step's tolerance from ``sleep(..., tol=)``, seconds.
+    tol: Optional[float] = None
+    #: The call that made the step (``"gpio.high"``), from the plan; set in measured runs, else "".
+    call: str = ""
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
@@ -132,6 +151,9 @@ class SequenceFault:
     level: str = ""
     #: The attempt of a retried sequence this fault belongs to (1 for the first run).
     attempt: int = 1
+    #: A ``timing`` fault from a tolerance the test gave (``sleep(tol=)``, ``assert_timing(tol=)``):
+    #: it fails by default, where a bounded step's plain lateness only warns.
+    tol: Optional[float] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @property
@@ -254,12 +276,37 @@ class SequenceResult:
     trigger_out: Optional[TriggerOut] = None
     #: The LA channel the ``mark_steps`` run option toggled, when it was set.
     mark_steps: Optional[int] = None
+    #: Measured runs: the capture the pod took during the run (traces with t0), None without ``capture=``.
+    capture: Optional["SequenceCapture"] = None
+    #: Why the verdict is ``inconclusive`` (empty otherwise).
+    verdict_reason: str = ""
+    #: Results of the checks run on this result (:meth:`assert_timing`, :meth:`stays_in`, ...).
+    check_results: List["CheckResult"] = field(default_factory=list)
+    #: True for a result read back with :meth:`load`: its checks are marked ``reevaluated``.
+    reevaluated: bool = False
+    #: What the run was called with, kept for :meth:`save`: the function's name, its arguments, the
+    #: wiring names, the run options, the planned steps (each step's request) and the pod's firmware.
+    name: str = ""
+    args: Dict[str, Any] = field(default_factory=dict)
+    wiring_names: Dict[str, str] = field(default_factory=dict)
+    wiring_profile: Dict[str, Any] = field(default_factory=dict)
+    options: Dict[str, Any] = field(default_factory=dict)
+    plan: List[Dict[str, Any]] = field(default_factory=list)
+    firmware: str = ""
+    line_offset: int = 0
+    filename: str = ""
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        #: The fault policy of the run (kept so a later check applies it); not saved.
+        self._resolver: Any = None
 
     @classmethod
     def from_json(cls, doc: Mapping[str, Any], *, source: str = "") -> "SequenceResult":
         timing, trig, mark = doc.get("timing"), doc.get("trigger_out"), doc.get("mark_steps")
-        return cls(timing=SequenceTiming.from_json(timing) if isinstance(timing, dict) else None,
+        cap = doc.get("capture")
+        return cls(capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
+                   timing=SequenceTiming.from_json(timing) if isinstance(timing, dict) else None,
                    trigger_out=TriggerOut.from_json(trig) if isinstance(trig, dict) else None,
                    mark_steps=_opt_int(mark.get("la")) if isinstance(mark, dict) else None,
                    status=str(doc.get("status", "done")), value=doc.get("value"),
@@ -276,30 +323,89 @@ class SequenceResult:
     def timeline(self) -> str:
         """The steps as a text table: the timing level, planned, issued and end times and how late
         each started."""
-        rows = [("step", "line", "section", "command", "level", "planned", "issued", "late", "end", "ok")]
+        measured = any(s.measured is not None for s in self.steps)
+        head = ("step", "line", "section", "command", "level", "planned", "issued", "late", "end", "ok")
+        rows = [head + (("measured", "error") if measured else ())]
         for s in self.steps:
-            rows.append((str(s.i), str(s.line), s.section, s.cmd, _level_text(s.level, s.unsplit),
-                         _fmt_time(s.planned), _fmt_time(s.issued), _fmt_time(s.late), _fmt_time(s.end),
-                         "yes" if s.ok else "NO"))
-        return _table(rows, right=(0, 1, 5, 6, 7, 8))
+            row = (str(s.i), str(s.line), s.section, s.cmd, _level_text(s.level, s.unsplit),
+                   _fmt_time(s.planned), _fmt_time(s.issued), _fmt_time(s.late), _fmt_time(s.end),
+                   "yes" if s.ok else "NO")
+            if measured:
+                row += (_fmt_time(s.measured), _fmt_time(s.error))
+            rows.append(row)
+        return _table(rows, right=(0, 1, 5, 6, 7, 8) + ((10, 11) if measured else ()))
 
-    def assert_timing(self, tol: float = 100e-6) -> None:
-        """Raise :class:`SequenceTimingError` when a body step started more than ``tol`` seconds
-        after its planned time (``tol=100 * us``); the message lists the worst steps. In this
-        release timing is measured, not enforced, so this is where a test says how much it
-        accepts."""
-        timed = [s for s in self.steps if s.late is not None]
-        bad = sorted((s for s in timed if s.late > tol), key=lambda s: s.late or 0.0, reverse=True)
-        if not bad:
-            return
-        lines = [f"{len(bad)} of {len(timed)} steps started more than {_fmt_time(tol)} late "
-                 f"(worst first):"]
-        for s in bad[:5]:
-            lines.append(f"  step {s.i} line {s.line} {s.cmd}: planned {_fmt_time(s.planned)}, "
-                         f"issued {_fmt_time(s.issued)}, late {_fmt_time(s.late)}")
-        if len(bad) > 5:
-            lines.append(f"  ... and {len(bad) - 5} more")
-        raise SequenceTimingError("\n".join(lines))
+    # -- checks on the capture ------------------------------------------------------------------
+
+    def _check(self, cr: "CheckResult") -> "CheckResult":
+        __tracebackhide__ = True
+        from .faults import apply_check
+
+        return apply_check(self, cr, stacklevel=4)
+
+    def assert_timing(self, tol: float = 100e-6) -> "CheckResult":
+        """Every body step is within ``tol`` seconds of its plan (``tol=2 * us``): by the capture when
+        the step was measured (``capture=``; ``error``), else by how late the pod started it (``late``).
+        A failure adds a ``timing`` fault (owner bench; it fails by default because a tolerance was
+        given) and raises :class:`SequenceTimingError` listing the worst steps; with
+        ``faults={"timing": "warn"}`` it warns instead. Returns the :class:`CheckResult`."""
+        __tracebackhide__ = True
+        from . import checks
+
+        return self._check(checks.timing(self, tol))
+
+    def stays_in(self, signal: Any, lo: float, hi: float, *, during: Optional[Tuple[float, float]] = None,
+                 strictness: float = 1.0) -> "CheckResult":
+        """``signal`` (a wiring name or LA number for a digital line, ``"ext"`` for the captured ADC) is
+        inside ``lo`` to ``hi`` for at least ``strictness`` (a fraction, 0.99) of the samples in
+        ``during=(start, stop)`` seconds since t0 (default: the whole capture). A failure adds an
+        ``expect`` fault (owner DUT, fails by default)."""
+        __tracebackhide__ = True
+        from . import checks
+
+        return self._check(checks.stays_in(self, signal, lo, hi, during, strictness))
+
+    def settles_within(self, signal: Any, target: float, *, tol: float, within: float,
+                       after: Any = None) -> "CheckResult":
+        """``signal`` is inside ``target +- tol`` within ``within`` seconds of ``after`` (a time since t0,
+        ``step(...)`` or ``line(...)``; default t0) and stays there to the end of the capture."""
+        __tracebackhide__ = True
+        from . import checks
+
+        return self._check(checks.settles_within(self, signal, target, tol, within, after))
+
+    def responds_within(self, signal: Any, edge: str, *, within: float, after: Any = None) -> "CheckResult":
+        """A digital ``signal`` has an ``edge`` (``rising`` or ``falling``) within ``within`` seconds of ``after``."""
+        __tracebackhide__ = True
+        from . import checks
+
+        return self._check(checks.responds_within(self, signal, edge, within, after))
+
+    def cycle_time(self, signal: Any, period: float, *, tol: float,
+                   during: Optional[Tuple[float, float]] = None) -> "CheckResult":
+        """Every period between rising edges of a digital ``signal`` in ``during`` is ``period +- tol``."""
+        __tracebackhide__ = True
+        from . import checks
+
+        return self._check(checks.cycle_time(self, signal, period, tol, during))
+
+    # -- saving ---------------------------------------------------------------------------------
+
+    def save(self, path: Any) -> str:
+        """Write the run to one compressed file (JSON with the capture's samples): the program, its
+        arguments, the wiring, the firmware version, the steps, the faults and the capture. Read it back
+        with :meth:`load`. Returns the path written."""
+        from .store import save_result
+
+        return save_result(self, path)
+
+    @classmethod
+    def load(cls, path: Any) -> "SequenceResult":
+        """Read a run written by :meth:`save`. Every check works on it, offline; the results of checks run
+        on a loaded result have ``reevaluated=True``."""
+        from .store import load_result
+
+        return load_result(path)
 
 
 def _table(rows: List[Tuple[str, ...]], right: Tuple[int, ...] = (0, 1, 4, 5, 6, 7)) -> str:

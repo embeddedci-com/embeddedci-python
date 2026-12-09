@@ -36,6 +36,8 @@ def upload_files(run_dir: Path, record: Dict[str, Any]) -> List[str]:
     if (run_dir / "junit.xml").is_file():
         names.append("junit.xml")
     for case in record.get("results", {}).get("cases", []) or []:
+        # Saved sequence runs go up for every case: passing runs carry the measured times too.
+        names.extend(n for n in case.get("sequence_runs") or [] if isinstance(n, str) and n not in names)
         trace = case.get("trace") or ""
         if not trace or case.get("outcome") not in _UPLOADED_TRACES:
             continue
