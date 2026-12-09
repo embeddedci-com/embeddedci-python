@@ -198,7 +198,7 @@ def test_run_sequence_schedule_conflict_and_level_refusals_are_tool_errors_at_th
         "step": 4, "line": 6, "level": "best_effort", "required": "bounded", "detail": "adc_read is not split"})
     with pytest.raises(ToolError) as err:
         call("run_sequence", source=TIMED, require="bounded")
-    assert "SequenceLevelError: line 6" in str(err.value) and "would run best_effort" in str(err.value)
+    assert "SequenceLevelError: line 6" in str(err.value) and "would run best effort" in str(err.value)
 
 
 def test_run_sequence_bad_timing_arguments(seq_pod):
