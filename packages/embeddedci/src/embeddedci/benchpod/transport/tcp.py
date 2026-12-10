@@ -56,7 +56,8 @@ from ..errors import (
     firmware_error,
 )
 from ..protocol import encode_request, parse_reply, raise_for_status
-from .base import RawLink, Transport, request_timeout, resend_safe
+from .base import (MAX_RESENDS, RESEND_PAUSE_S, RawLink, RequestIds, Transport, request_timeout,
+                   resend_safe)
 from . import tls as _tls
 
 _log = logging.getLogger(__name__)
@@ -91,6 +92,8 @@ def _io_errors(what: str, timeout: Optional[float]) -> Iterator[None]:
     except _LINK_LOST as exc:
         raise ConnectionClosedError(f"{what}: the connection was lost ({exc})") from exc
     except OSError as exc:
+        if exc.errno == errno.EBADF:    # another thread dropped the connection under us
+            raise ConnectionClosedError(f"{what}: the connection was lost ({exc})") from exc
         raise TransportError(f"{what}: {exc}") from exc
 
 
@@ -280,7 +283,7 @@ class _SendSlot:
         self._t._cmd_send_lock.release()
 
 
-class TcpTransport(Transport):
+class TcpTransport(RequestIds, Transport):
     """Talks to the pod over JSON/TCP."""
 
     #: Whether connection ``usb`` resolved to the pod's USB network adapter (firmware 3.9.0+).
@@ -598,15 +601,30 @@ class TcpTransport(Transport):
         """Send one JSON command and return its ``data`` (raises on error). Commands from every
         thread share the kept connection in order (see the module docstring)."""
         timeout = request_timeout(req, self.timeout)
-        try:
-            reply = self._command_kept(req, timeout)
-        except ConnectionClosedError as exc:
-            hinted = self._closed_on_first_plaintext_request(exc)
-            if hinted is exc:
-                raise
-            raise hinted from exc
+        req = self._stamp_request_id(req)
+        resends = 0
+        while True:
+            try:
+                reply = self._command_kept(req, timeout)
+                break
+            except ConnectionClosedError as exc:
+                # A command with a request id is safe to send again whatever was lost: the pod runs
+                # it once and answers a second copy with a ``repeat`` reply.
+                if "req_id" in req and resends < MAX_RESENDS and not isinstance(exc, _TlsRefused):
+                    self._log_resend(req, resends + 1, exc)
+                    time.sleep(RESEND_PAUSE_S[resends])
+                    resends += 1
+                    continue
+                hinted = self._closed_on_first_plaintext_request(exc)
+                if hinted is exc:
+                    raise
+                raise hinted from exc
         self._got_reply = True
         self._raise_for_status(reply, cmd=req.get("cmd"))
+        self.note_status(req, reply.data)
+        rep = self._repeat_data(req, reply.data)
+        if rep is not None:
+            return self._resolve_repeat(req, rep)
         return reply.data
 
     def _kept_sock(self, timeout: float):
@@ -722,7 +740,9 @@ class TcpTransport(Transport):
             except ConnectionClosedError as exc:
                 self._break_cmd_sock(gen)
                 if attempt == 0 and reused and alone and getattr(exc, "_bp_reply_bytes", 0) == 0:
-                    if resend_safe(req):
+                    if resend_safe(req) or "req_id" in req:
+                        if "req_id" in req:
+                            self._log_resend(req, 1, exc)
                         continue
                     # The pod may have run it (a `sequence` run ran twice on the bench): never
                     # send it again, and say so.

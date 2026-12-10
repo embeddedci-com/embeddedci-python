@@ -36,7 +36,7 @@ from ..errors import (
     firmware_error,
 )
 from ..protocol import stamp_request
-from .base import request_timeout
+from .base import MAX_RESENDS, RESEND_PAUSE_S, new_request_id, request_timeout
 from .tcp import DEFAULT_DIAL_TIMEOUT, TcpTransport
 
 _RETRY_DELAYS = (0.5, 1.5)
@@ -185,10 +185,12 @@ def _read_form(req: dict) -> bool:
 
 
 def _repeatable(req: dict) -> bool:
+    # A command with a request id (pod firmware with ``request_ids``) is safe to send again: the pod
+    # runs it once.
     # An edge error does not prove the pod never ran the command, so only a command that reads
     # is repeated. Anything else (an SPI transfer, a waveform, a delayed power change, a CAN
     # frame, a reset pulse) could happen twice.
-    return req.get("cmd") in _READ_ONLY_COMMANDS or _read_form(req)
+    return req.get("cmd") in _READ_ONLY_COMMANDS or _read_form(req) or "req_id" in req
 
 
 def _ws_exception(name: str) -> type:
@@ -455,6 +457,7 @@ class CloudTransport(TcpTransport):
         faster than dialing a fresh WebSocket per command. Streaming modes
         (``dap_start``/``uart_proxy_start``) still use the tunnel via ``_dial``.
         """
+        req = self._stamp_request_id(req)
         url = (f"{self.api_base}/api/cloud/devices/command"
                f"?device={quote(self.device_name, safe='')}")
         timeout = min(request_timeout(req, self.timeout), _SERVER_COMMAND_MAX_TIMEOUT)
@@ -470,6 +473,11 @@ class CloudTransport(TcpTransport):
                     and str(payload.get("code") or "") == _DEVICE_BUSY
                     and time.monotonic() + wait < busy_until):
                 self.busy_retries = getattr(self, "busy_retries", 0) + 1
+                if "req_id" in req:
+                    # A busy refusal ran nothing and an error outcome is final for its id: ask again with a new one.
+                    req = {**req, "req_id": new_request_id()}
+                    body = json.dumps(
+                        {"command": stamp_request(req), "timeout_ms": int(timeout * 1000)}).encode("utf-8")
                 time.sleep(wait * random.uniform(0.75, 1.25))
                 wait = min(wait * _BUSY_RETRY_GROWTH, _BUSY_RETRY_MAX_WAIT)
                 continue
@@ -483,12 +491,18 @@ class CloudTransport(TcpTransport):
             raise firmware_error(message if code else (message or "device returned an error"),
                                  cmd=cmd, code=code,
                                  values=payload.get("args") if isinstance(payload.get("args"), dict) else None)
-        return payload.get("data")
+        data = payload.get("data")
+        self.note_status(req, data)
+        rep = self._repeat_data(req, data)
+        if rep is not None:
+            return self._resolve_repeat(req, rep)
+        return data
 
     def _command_once(self, url: str, body: bytes, req: dict, cmd: Any, timeout: float) -> dict:
         """One POST of a command-channel request: the reply object, with its own retries for an
         expired token and the edge errors a repeat is safe for."""
         attempt = 0
+        resent = 0
         renewed = False
         while True:
             request = urllib.request.Request(url, data=body, method="POST")
@@ -530,6 +544,12 @@ class CloudTransport(TcpTransport):
                 raise TransportTimeout(
                     f"cloud command {cmd!r}: no answer within {timeout + 10:g} s") from exc
             except (OSError, http.client.HTTPException) as exc:
+                if "req_id" in req and resent < MAX_RESENDS:
+                    # The pod runs a command with a request id once: send it again, same id.
+                    self._log_resend(req, resent + 1, exc)
+                    time.sleep(RESEND_PAUSE_S[resent])
+                    resent += 1
+                    continue
                 raise ConnectionClosedError(
                     f"cloud command {cmd!r}: the connection to the server was lost ({exc})") from exc
         try:

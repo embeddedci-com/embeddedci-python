@@ -715,6 +715,8 @@ class BenchPod:
                     self._check_client_api(caps)
                 return caps
             self._caps = caps
+            if hasattr(self._transport, "request_ids") and caps.has("request_ids"):
+                self._transport.request_ids = True
         if self._caps.api or self._caps.firmware_version:   # nothing to check without a status
             self._check_client_api(self._caps)
         return self._caps

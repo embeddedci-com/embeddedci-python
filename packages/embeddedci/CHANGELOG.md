@@ -19,6 +19,14 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   Needs pod firmware with the `sequence_timeline` feature; on other pods the block raises `UnsupportedFeatureError`
   before anything is sent. New: `TimelineSession`, `TimelineResult`, `TimelineError`, and `BenchPod.sleep()` (a
   plain `time.sleep` outside a timeline or a recorded sequence). See "Timeline mode" in `docs/sequences.md`.
+- Request ids (needs pod firmware with the `request_ids` feature, features table revision 38): every command above the
+  read-only tier carries a fresh `req_id`, and a command whose connection drops before the reply is sent again with
+  the same id (up to three times, over LAN, the USB network and the cloud command channel). The pod runs it once and
+  answers a repeat; the SDK turns that back into the normal result: a sequence run is read by its `run_id` (polled
+  while the pod says it is still running), an error stays the same `FirmwareError`, any other command that ran ok
+  returns `None`. Pods without the feature keep the old rule (only read-only commands are resent, any other
+  raises `ConnectionClosedError` "may have run"). No option: it follows the pod's features. A send on a socket another
+  thread closed is now a `ConnectionClosedError`, not a plain `TransportError`. See "Connection drops" in the README.
 - Tasks (phase 5b; needs pod firmware with the `sequence_tasks` feature, features table revision 37, else
   `UnsupportedFeatureError` before anything is sent): `with task(name="...", join=False):` runs a block of the body on
   its own cursor next to the body, at most 3 a sequence. The name `task` is in `embeddedci.benchpod.pod` and
