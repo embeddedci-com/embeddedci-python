@@ -151,6 +151,15 @@ def test_a_lost_connection_sends_the_same_line_again_and_the_command_runs_once(m
     assert len(p.executed) == 1 and p.accepted == 2 and t.request_resends == 1
 
 
+def test_the_resend_is_the_same_line_as_the_first_send(make):
+    """The pod gates every line by what it carries (client fields, lease, id) and by the connection it
+    arrives on, never by a handshake of ours: a resend must be byte-for-byte the first line."""
+    p, t = make(drops={("gpio", 1): "after"})
+    t.command({"cmd": "gpio", "pin": 3})
+    first, second = [r for r in p.lines if r["cmd"] == "gpio"]
+    assert first == second and first["req_id"] and "client_api" in first
+
+
 def test_a_lost_connection_on_a_fresh_connection_is_resent_too(make):
     p, t = make(drops={("gpio", 1): "after"})
     t._break_cmd_sock(t._cmd_gen)           # nothing reused: the first send is on a new connection

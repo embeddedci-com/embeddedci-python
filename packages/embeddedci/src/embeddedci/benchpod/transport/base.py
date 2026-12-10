@@ -116,7 +116,12 @@ class RequestIds:
         ok, state = rep.get("ok"), rep.get("state")
         run_id = rep.get("run_id") if isinstance(rep.get("run_id"), int) else 0
         if ok is False:
-            raise firmware_error("", cmd=cmd, code=str(rep.get("code") or ""), values=None)
+            code = str(rep.get("code") or "")
+            _log.warning("%s: the pod's record of request id %s says the first attempt failed with %s "
+                         "(the repeat carries no values for the message)", cmd, req.get("req_id"), code)
+            exc = firmware_error("", cmd=cmd, code=code, values=None)
+            exc.from_repeat = True  # type: ignore[attr-defined]   # the pod's record, not a fresh reply
+            raise exc
         if cmd == "sequence" and req.get("op") == "run":
             if run_id <= 0:
                 raise ConnectionClosedError(
