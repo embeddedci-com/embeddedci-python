@@ -413,6 +413,58 @@ class OnPodFunction:
                         for fl in doc.get("flow") or [] if isinstance(fl, dict)]}
         return Timeline.from_json(doc)
 
+    def simulate(self, *args: Any, inputs: Optional[Mapping[Any, Any]] = None,
+                 replies: Optional[Mapping[str, Any]] = None, wiring: Any = None,
+                 **kwargs: Any) -> SequenceResult:
+        """Run the function without a pod, on a virtual clock, and return its
+        :class:`~embeddedci.benchpod.SequenceResult` (``result.simulated`` is True). The arguments are those
+        after ``benchpod``; ``wiring`` resolves names as in :meth:`timeline`.
+
+        ``inputs`` scripts what the program reads and waits on: ``{"READY": [(0, 0), (2 * ms, 1)], "ext": 1.2,
+        "uart": [(1 * ms, b"OK\\r\\n")], "can": [(5 * ms, 0x18FF50E5, b"\\x01")]}``. A pin or ADC source is a
+        number or a list of ``(time, value)`` points (seconds from t0, the value holds until the next point, 0
+        before the first); ``"uart"`` lists ``(time, bytes)``; ``"can"`` lists ``(time, id, data)`` or
+        ``(time, id, data, ext)``. A read of a pin the program drives answers with the level it drives.
+        ``replies`` gives the data of calls that return a reply (``{"i2c.read": {"data": [1, 2]}}``, or a list
+        used in order); without one the data is ``{}``.
+
+        The program is compiled and planned as on the pod (the same errors as :meth:`timeline`), then run by a
+        model of the pod's executor: every step takes no time, so the result has no lateness, no ``timing`` and
+        no capture, and :meth:`SequenceResult.assert_timing` refuses it. The function's fault policy applies as in
+        a real call (a failing fault raises, with ``err.result``); retries do not run. Raises
+        :class:`SequenceSimulationError` for an input the program needs and ``inputs`` lacks. Needs ``pip
+        install 'embeddedci[offline]'``."""
+        __tracebackhide__ = True
+        from .simulate import Simulation
+
+        arguments = self._program.bind(args, kwargs)
+        w: Dict[str, Any] = wiring_map(wiring) if wiring is not None else {}
+        opts = _plannable_options(self.options, w)
+        doc = load_engine().plan(self._program.source, arguments, w, opts)
+        shift = self._program.line_offset
+        if doc.get("ok") is False and doc.get("line"):
+            doc = {**doc, "line": int(doc["line"]) + shift}
+        _raise_if_error(doc, self._program)
+        sim = Simulation(self._program.source, doc, arguments, wiring=w, inputs=inputs, replies=replies,
+                         options=self.options, timeout=self.timeout, line_offset=shift)
+        result = SequenceResult.from_json(sim.run(), source=self._program.source)
+        result.simulated = True
+        result.name, result.args, result.wiring_names = self._program.name, dict(arguments), dict(w)
+        result.options = dict(self.options)
+        result.filename, result.line_offset = self._program.filename, shift
+        result.attempt = 1
+        resolver = Resolver(None, function=self.faults, step=self._program.step_faults)
+        result._resolver = resolver
+        outcome = _faults.apply(result, resolver)
+        for f in result.faults:
+            f.attempt = 1
+        err = _faults.finish(result, outcome, stacklevel=3)
+        if err is not None:
+            first = next((f for f in err.faults if f.line), None)
+            filename, line = self._program.where(first.line if first else None)
+            raise_at(err, filename, line)
+        return result
+
     def __repr__(self) -> str:
         return f"<on_pod {self._program.name} ({self._program.filename}:{self._program.line_offset + 1})>"
 

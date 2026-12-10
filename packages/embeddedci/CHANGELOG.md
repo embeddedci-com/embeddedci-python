@@ -4,6 +4,13 @@
 
 Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
 
+- `fn.simulate(*args, inputs=, replies=, wiring=)` runs an `@on_pod` function without a pod: the pod's compiler plans
+  it (the offline engine, `pip install 'embeddedci[offline]'`), then a model of the pod's executor runs it on a
+  virtual clock against scripted inputs (pin and ADC values over time, UART bytes, CAN frames) and returns a normal
+  `SequenceResult` with `simulated` set. Control flow, waits, deadlines, polled waits, monitors, `safe_state`,
+  `max_duration`, the run's timeout, checks and the fault policy behave as on the pod; steps take no time, so the
+  result has no lateness and `assert_timing()` refuses it. A missing input raises the new `SequenceSimulationError`.
+  See "Simulating a run" in `docs/sequences.md`.
 - A reused connection that the pod drops before any reply byte is no longer resent for commands that
   drive hardware (a `sequence` run ran twice on the bench). Only read-only commands (`status`,
   `ping`, `sequence` `status`/`result`/`compile`, ...) are sent again; any other command raises

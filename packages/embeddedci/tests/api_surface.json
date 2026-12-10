@@ -1518,6 +1518,7 @@
       "verdict_reason",
       "check_results",
       "reevaluated",
+      "simulated",
       "name",
       "args",
       "wiring_names",
@@ -1546,6 +1547,7 @@
   "SequenceScheduleError": {
     "__init__": "(self, message: 'str', *, step: 'int' = -1, other: 'int' = -1, resource: 'str' = '', **kw: 'Any') -> 'None'"
   },
+  "SequenceSimulationError": {},
   "SequenceSourceError": {},
   "SequenceStep": {
     "__fields__": [
@@ -2379,6 +2381,7 @@
     "SequenceRecorder",
     "SequenceResult",
     "SequenceScheduleError",
+    "SequenceSimulationError",
     "SequenceSourceError",
     "SequenceStep",
     "SequenceTiming",

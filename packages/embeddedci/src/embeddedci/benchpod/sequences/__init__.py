@@ -10,6 +10,7 @@ from .checks import CheckResult, falling, line, rising, step
 from .faults import (Action, BenchPodFaultWarning, FaultPolicy, SequenceBenchError, SequenceFaultError,
                      SequenceTimingFault, retry, timing)
 from .measure import CaptureSpec, SequenceCapture
+from .simulate import SequenceSimulationError
 from .recorder import RecordedReply, SequenceRecorder, SequenceRecordError
 from .result import (LinkReport, MaxDurationEntry, MonitorStats, PlannedMonitor, SafeStateReport, PlannedStep, SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
                      FpgaTiming, FlowStep, SequenceTimingError, StartOn, StepStats, StepsTruncated, Timeline, TriggerOut)
@@ -21,7 +22,7 @@ __all__ = [
     "StepStats", "StepsTruncated", "FlowStep", "MonitorStats", "SafeStateReport", "LinkReport",
     "MaxDurationEntry", "PlannedMonitor",
     "SequenceFaultError", "SequenceBenchError", "BenchPodFaultWarning", "FaultPolicy", "Action", "retry",
-    "SequenceRecorder", "SequenceRecordError", "RecordedReply", "Timeline", "PlannedStep",
+    "SequenceRecorder", "SequenceRecordError", "SequenceSimulationError", "RecordedReply", "Timeline", "PlannedStep",
     "EngineUnavailableError", "SequenceEngine", "load_engine",
     "CheckResult", "SequenceCapture", "CaptureSpec", "SequenceTimingFault", "timing", "step", "line", "rising",
     "falling",
