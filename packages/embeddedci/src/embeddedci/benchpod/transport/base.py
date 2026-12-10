@@ -96,6 +96,21 @@ class RequestIds:
             return data
         return None
 
+    @staticmethod
+    def _unacknowledged(req: Mapping[str, Any], exc: BaseException, tries: int) -> BaseException:
+        """``exc`` for a command with a request id that no attempt got an answer to (no reply, no repeat
+        record): the pod may never have seen it. Marked ``unacknowledged`` so callers do not claim the
+        command ran."""
+        from ..errors import ConnectionClosedError
+
+        new = ConnectionClosedError(
+            f"{req.get('cmd')}: no answer after {tries} tries (request id {req.get('req_id')}); it is unknown "
+            f"whether the pod got the command ({exc})")
+        new.unacknowledged = True  # type: ignore[attr-defined]
+        new.tries = tries  # type: ignore[attr-defined]
+        new._bp_reply_bytes = getattr(exc, "_bp_reply_bytes", 0)  # type: ignore[attr-defined]
+        return new
+
     def _log_resend(self, req: Mapping[str, Any], attempt: int, why: object) -> None:
         self.request_resends += 1
         _log.debug("%s: connection lost (%s); sending it again with req_id %s (resend %d)",

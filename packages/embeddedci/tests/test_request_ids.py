@@ -302,3 +302,36 @@ def test_cloud_busy_retry_uses_a_new_id(monkeypatch):
     t, sent = _cloud(monkeypatch, [busy, {"status": "ok", "data": None}])
     t.command({"cmd": "dac_out", "mv": 1})
     assert sent[0]["req_id"] != sent[1]["req_id"]
+
+
+def test_a_command_no_attempt_got_an_answer_to_says_it_is_unknown_whether_it_started(make):
+    p, t = make(drops={("gpio", n): "before" for n in range(1, 20)})
+    with pytest.raises(ConnectionClosedError) as info:
+        t.command({"cmd": "gpio", "pin": 1})
+    assert info.value.unacknowledged and info.value.tries >= 4
+    assert "unknown whether the pod got the command" in str(info.value) and "may have run" not in str(info.value)
+
+
+def test_a_run_whose_start_never_reached_the_pod_does_not_claim_finally_runs():
+    from embeddedci.benchpod import BenchPod, on_pod, sleep, ms
+    from seq_fake import SeqPod
+
+    pod = SeqPod(features_rev=38)
+    exc = ConnectionClosedError("x")
+    exc.unacknowledged, exc.tries = True, 4
+
+    pod.run_error = exc
+
+    @on_pod
+    def f(bp):
+        bp.gpio(13).high()
+        sleep(1 * ms)
+        bp.gpio(13).low()
+
+    bp = BenchPod(transport=pod, lease=False, api_key="", api_base="")
+    try:
+        res = f(bp)
+    except Exception as e:      # a connection fault under the default policy raises with the result
+        res = getattr(e, "result", None)
+    msgs = " ".join(x.message for x in res.faults)
+    assert "did not reach the pod" in msgs and "finally" not in msgs

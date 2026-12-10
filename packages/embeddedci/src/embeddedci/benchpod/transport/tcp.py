@@ -615,6 +615,8 @@ class TcpTransport(RequestIds, Transport):
                     time.sleep(RESEND_PAUSE_S[resends])
                     resends += 1
                     continue
+                if "req_id" in req and resends >= MAX_RESENDS and not isinstance(exc, _TlsRefused):
+                    raise self._unacknowledged(req, exc, resends + 1) from exc
                 hinted = self._closed_on_first_plaintext_request(exc)
                 if hinted is exc:
                     raise

@@ -1295,6 +1295,12 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     except (PodBusyError, DeviceBusyError):
         raise
     except TransportError as exc:
+        if getattr(exc, "unacknowledged", False):
+            # Every attempt to send the start failed with no answer: the pod may never have got it.
+            return _failed(program, "failed", SequenceFault(
+                cat="connection", message=f"the start of the run did not reach the pod: no answer after "
+                f"{getattr(exc, 'tries', '?')} tries, so it is unknown whether the run started ({exc}); "
+                f"check `sequence status` before running it again"))
         tried = getattr(exc, "recovery_tried", False)
         more = ("; the SDK reconnected for up to 10 s and could not read the run's result back (the pod keeps it: "
                 "read it with `sequence result` once it is reachable)" if tried else "")

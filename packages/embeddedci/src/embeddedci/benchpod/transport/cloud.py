@@ -550,6 +550,8 @@ class CloudTransport(TcpTransport):
                     time.sleep(RESEND_PAUSE_S[resent])
                     resent += 1
                     continue
+                if "req_id" in req:
+                    raise self._unacknowledged(req, exc, resent + 1) from exc
                 raise ConnectionClosedError(
                     f"cloud command {cmd!r}: the connection to the server was lost ({exc})") from exc
         try:
