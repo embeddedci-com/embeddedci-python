@@ -156,7 +156,7 @@ from . import pod_lease as _pod_lease
 
 if TYPE_CHECKING:  # pragma: no cover
     from .sensors import SensorEmulation
-    from .sequences import FaultPolicy, SequenceRecorder, TimelineSession
+    from .sequences import FaultPolicy, TimelineSession
     from .server_api import ServerApi
     from .waveforms import Waveform, WaveformLibrary
 
@@ -337,7 +337,7 @@ def _can_payload(data: Union[bytes, Sequence[int], None]) -> List[int]:
 class BenchPod:
     """A connected BenchPod device."""
 
-    #: The open ``with bp.sequence()`` recorder, and what the pod holds from ``@on_pod`` (see
+    #: The open ``with benchpod.timeline()`` session, and what the pod holds from ``@on_pod`` (see
     #: :mod:`embeddedci.benchpod.sequences`); class defaults so they need no setup in ``__init__``.
     _recorder: Any = None
     _fault_policy: Any = None
@@ -5880,49 +5880,13 @@ class BenchPod:
             raise ValueError("a raw command needs a 'cmd' field, e.g. {'cmd': 'status'}")
         rec = self._recorder
         if rec is not None and rec.recording():
-            recorded = rec.record(req)          # inside `with bp.sequence()`: record, do not send
+            recorded = rec.record(req)          # inside `with benchpod.timeline()`: queue, do not send
             if recorded is not None:
                 return recorded
         with self._cmd_lock, _classified_errors():
             return cmd(req)
 
     # -- timed sequences ------------------------------------------------------------------
-
-    def sequence(self, *, faults: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None,
-                 async_: Optional[bool] = None, require: Optional[str] = None,
-                 trigger_out: Union[Pin, int, str, None] = None, mark_steps: Union[Pin, int, str, None] = None,
-                 allow_overlap: Optional[bool] = None, capture: Any = None, start_on: Any = None,
-                 start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
-                 link_timeout: Any = "auto") -> "SequenceRecorder":
-        """Record a few SDK calls and run them as one timed sequence on the pod::
-
-            with benchpod.sequence() as seq:
-                benchpod.gpio("WAKE").high()      # recorded, not sent
-                seq.sleep(1 * ms)
-                benchpod.gpio("WAKE").low()
-            seq.result.assert_timing(tol=100e-6)
-
-        On leaving the block the recorded commands are compiled and run (``seq.source`` shows the
-        text sent). ``faults``, ``timeout``, ``async_`` and the timing options ``require``,
-        ``trigger_out``, ``mark_steps`` and ``allow_overlap`` are as in
-        :func:`~embeddedci.benchpod.on_pod` (a pin option is a channel number, ``"LA5"`` or a
-        wiring name; ``start_on=rising("TRIG")`` starts the run on that edge, for up to ``start_timeout``
-        seconds); ``capture=True`` (or ``{"la": [...], "adc": "ext", "pre": 100e-6, "post": 1e-3}``)
-        records the pins during the run and measures each step (see "Measured runs"). ``safe_state_on`` and
-        ``link_timeout`` are as in :func:`~embeddedci.benchpod.on_pod` (the safety options need firmware with
-        ``sequence_safety``). Needs firmware with the ``sequence`` command. For anything beyond a few
-        straight-line steps write an ``@on_pod`` function.
-        """
-        from .sequences import SequenceRecorder
-
-        if isinstance(trigger_out, Pin):
-            trigger_out = int(trigger_out)
-        if isinstance(mark_steps, Pin):
-            mark_steps = int(mark_steps)
-        return SequenceRecorder(self, faults=faults, timeout=timeout, async_=async_, require=require,
-                                trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap,
-                                capture=capture, start_on=start_on, start_timeout=start_timeout,
-                                safe_state_on=safe_state_on, link_timeout=link_timeout)
 
     def timeline(self, *, lead: Any = "auto", faults: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None,
                  link_timeout: Any = "auto", safe_state_on: Optional[str] = None,
@@ -5965,15 +5929,14 @@ class BenchPod:
 
     def sleep(self, seconds: float, tol: Optional[float] = None) -> None:
         """Wait ``seconds``: inside ``with benchpod.timeline()`` this moves the timeline (nothing sleeps on
-        this computer), inside ``with benchpod.sequence()`` it is the recorder's ``sleep``, and anywhere
-        else it is ``time.sleep``. ``tol`` (timeline and recorder only) is the tolerance of the next
-        command's time."""
+        this computer), and anywhere else it is ``time.sleep``. ``tol`` (timeline only) is the tolerance of
+        the next command's time."""
         rec = self._recorder
         if rec is not None and rec.recording():
             rec.sleep(seconds, tol=tol)
             return
         if tol is not None:
-            raise ValueError("tol= applies inside a timeline or a `with benchpod.sequence()` block")
+            raise ValueError("tol= applies inside a `with benchpod.timeline()` block")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds < 0:
             raise ValueError(f"sleep takes a time in seconds, 0 or more, got {seconds!r}")
         time.sleep(seconds)
@@ -5984,10 +5947,10 @@ class BenchPod:
         (default 1 us; ``polarity="low"`` pulses low on a pin that is already driven high), or with
         ``level`` drive it (``1`` asserts it, ``0`` puts it back to idle). It always runs at the
         ``bounded`` timing level inside a sequence, and is a sequence step only: use it in a
-        ``with benchpod.sequence()`` block (an ``@on_pod`` function writes ``bp.trigger_out(...)``).
-        Outside one it raises :class:`~embeddedci.benchpod.SequenceRecordError`; for a single pulse
+        ``with benchpod.timeline()`` block (an ``@on_pod`` function writes ``bp.trigger_out(...)``).
+        Outside one it raises :class:`~embeddedci.benchpod.TimelineError`; for a single pulse
         use ``benchpod.gpio(la).pulse(width)``."""
-        from .sequences import SequenceRecordError
+        from .sequences import TimelineError
 
         if polarity not in ("high", "low"):
             raise ValueError(f"polarity is 'high' or 'low', got {polarity!r}")
@@ -5999,8 +5962,8 @@ class BenchPod:
             raise ValueError("give a pulse or a level, not both")
         rec = self._recorder
         if rec is None or not rec.recording():
-            raise SequenceRecordError(
-                "trigger_out is a step of a timed sequence: call it inside `with benchpod.sequence()` or write "
+            raise TimelineError(
+                "trigger_out is a step of a timed sequence: call it inside `with benchpod.timeline()` or write "
                 "bp.trigger_out(...) in an @on_pod function. For a single pulse outside a sequence use "
                 "benchpod.gpio(pin).pulse(width).")
         req: Dict[str, Any] = {"cmd": "gpio", "la": self._resolve_las(la)[0], "trigger": True,

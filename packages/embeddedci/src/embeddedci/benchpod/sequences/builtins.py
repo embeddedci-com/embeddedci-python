@@ -2,9 +2,8 @@
 
 ``builtins.json`` is generated in benchpod-firmware from one table (``seq/builtins.toml``) shared
 by the pod's compiler, the WASM engine, the SDK, the MCP server and the docs
-(``scripts/sync-seq-builtins.sh`` copies it here). The SDK uses it for one thing: the recorder
-(``with bp.sequence()``) turns each request an SDK method sends back into the call that makes it,
-so ``seq.source`` shows the language text.
+(``scripts/sync-seq-builtins.sh`` copies it here). The SDK uses it for one thing: timeline mode
+(``with benchpod.timeline()``) turns each request an SDK method sends back into the call that makes it.
 
 One entry::
 
@@ -24,7 +23,7 @@ or ``reply``.
 
 A request maps back to the entry whose constants it carries and whose arguments it binds. An entry
 whose required argument is in no request member (``gpio.read``: the pin only picks the reply bit)
-cannot be recovered from a request, so the recorder does not offer it.
+cannot be recovered from a request, so timeline mode does not offer it.
 """
 
 from __future__ import annotations

@@ -814,7 +814,7 @@ class PlannedMonitor:
 
 @dataclass
 class SequenceResult:
-    """The outcome of calling an ``@on_pod`` function or leaving a ``with bp.sequence()`` block.
+    """The outcome of calling an ``@on_pod`` function or leaving a ``with benchpod.timeline()`` block.
 
     ``value`` is what the function returned, ``status`` is ``"done"``, ``"failed"``,
     ``"aborted"`` or ``"refused"``. ``verdict`` is what the fault policy made of it: ``"passed"``,

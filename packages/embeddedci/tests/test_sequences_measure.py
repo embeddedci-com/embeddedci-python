@@ -103,17 +103,6 @@ def test_bad_capture_options():
         on_pod(capture={"adc": "nope"})
 
 
-def test_recorder_takes_capture(with_plan):
-    pod, bp = make()
-    with_plan(gpio(3, 1), gpio(3, 0))
-    arm(pod, {3: [(0.0, 1), (0.001, 0)]})
-    with bp.sequence(capture=True) as seq:
-        bp.gpio(3).high()
-        seq.sleep(1 * ms)
-        bp.gpio(3).low()
-    assert seq.result.capture is not None and pod.capture_requests
-
-
 def test_capture_refused_without_the_feature():
     pod, bp = make(features_rev=31)
     with pytest.raises(UnsupportedFeatureError, match="capture="):
