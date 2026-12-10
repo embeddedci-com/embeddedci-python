@@ -1,4 +1,4 @@
-"""The offline engine on the real compiler: the WASM file the SDK bundles (built from the pod's own
+"""The sequence engine on the real compiler: the WASM file the SDK bundles (built from the pod's own
 compiler), the table it is built with, and the recorder's text going through both."""
 
 from __future__ import annotations

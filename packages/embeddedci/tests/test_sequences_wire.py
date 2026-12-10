@@ -1,4 +1,4 @@
-"""The ``sequence`` verb's messages (wire.py) and the offline engine's calling convention."""
+"""The ``sequence`` verb's messages (wire.py) and the sequence engine's calling convention."""
 
 from __future__ import annotations
 
@@ -151,7 +151,7 @@ def test_error_name_reads_the_catalog_not_the_text():
     assert W.error_name(ValueError("x")) == ""
 
 
-# -- the offline engine --------------------------------------------------------------------------
+# -- the sequence engine --------------------------------------------------------------------------
 
 _OK = json.dumps({"ok": True, "params": [], "steps": 2}, separators=(",", ":"))
 _ERR = json.dumps({"ok": False, "line": 3, "col": 5, "message": "bad", "fix": "do x"}, separators=(",", ":"))
@@ -255,9 +255,9 @@ def test_missing_wasmtime_gives_the_install_hint(monkeypatch):
     def f(bp):
         bp.gpio("A").high()
 
-    with pytest.raises(EngineUnavailableError, match=r"pip install 'embeddedci\[offline\]'"):
+    with pytest.raises(EngineUnavailableError, match=r"pip install 'embeddedci\[sequences\]'"):
         f.check()
-    with pytest.raises(EngineUnavailableError, match="offline"):
+    with pytest.raises(EngineUnavailableError, match="sequence engine"):
         f.timeline()
     pod, bp = make()
     assert f(bp).verdict == "passed"                 # running on a pod never needs it
