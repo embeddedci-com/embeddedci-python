@@ -84,20 +84,15 @@ Arguments after `benchpod` are numbers, strings, bytes or lists of those. Pin an
 of which the SDK sends the roles (`uart_rx`, `supply`, ...) and the signals the sequence, its arguments and its options name (the pod refuses more than 511 bytes); a pin can also be a number (`bp.gpio(5)`) or `"LA5"`.
 
 ```python
-@on_pod(faults={"bus": "warn"}, timeout=10, async_=None, require=None, trigger_out=None,
+@on_pod(faults={"bus": "warn"}, timeout=10, max_misses=None, require=None, trigger_out=None,
         mark_steps=None, allow_overlap=None, capture=None)
 def f(bp): ...
 ```
 
 * `faults`: the function's level of the fault policy (see below).
 * `timeout`: the longest body time in seconds (default 60, at most 600).
-* `async_`: `True` starts the run and polls it, `False` waits for one reply, `None` (default)
-  picks. A run planned to take more than 2 s (5 s over the cloud) is started and polled, so Ctrl-C
-  aborts it on the pod at once (`finally` runs, and the SDK waits briefly for it). The plan comes
-  from the sequence engine when it is installed; without it the `timeout` decides, and a run with
-  neither is one request. A short run is one request. An interrupt during a one-request run sends
-  `abort`, but the pod handles it after that run ends. On the cloud a function without a `timeout`
-  is polled.
+* `max_misses`: up to this many `timing` faults (a bounded step that started late) are warnings and the next one fails the test; the same as `faults={"timing": timing(max_misses=N)}`.
+* A run planned to take more than 2 s (5 s over the cloud) is started and polled, so Ctrl-C aborts it on the pod at once (`finally` runs). The SDK decides; there is no option for it.
 * `require`, `trigger_out`, `mark_steps`, `allow_overlap`: the timing options, see
   [Timing levels](sequences-reference.md#timing-levels).
 * `capture`: record the pins during the run and measure the steps, see [Measured runs](sequences-how-to.md#measured-runs).

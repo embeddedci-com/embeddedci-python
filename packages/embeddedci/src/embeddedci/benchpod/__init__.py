@@ -161,7 +161,7 @@ from .errors import (
 from .detect import DetectFinding, DetectResult
 from . import pod
 from .pod import (A, Hz, MHz, V, at, check, deadline, fail, kHz, mA, monitor, mV, task, ms, ns, s, safe_state,  # noqa: F401
-                  prepare, sleep, uA, us)
+                  prepare, setup, sleep, uA, us)
 from .sequences import (
     BenchPodFaultWarning,
     CaptureSpec,

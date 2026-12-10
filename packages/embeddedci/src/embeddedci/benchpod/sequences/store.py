@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Mapping
 from ..errors import BenchPodError
 from .checks import CheckResult
 from .measure import SequenceCapture
-from .result import (LinkReport, MaxDurationEntry, MonitorStats, SafeStateReport, SequenceCheck, SequenceFault,
+from .result import (_read_value, LinkReport, MaxDurationEntry, MonitorStats, SafeStateReport, SequenceCheck, SequenceFault,
                      SequenceResult, SequenceStep, SequenceTask, StepRef, SequenceTiming, FpgaTiming, FpgaBroken, YieldInfo, StartOn, StepsTruncated, TriggerOut)
 
 __all__ = ["save_result", "load_result", "dump_result", "FORMAT", "VERSION"]
@@ -36,13 +36,15 @@ def _plain(obj: Any) -> Dict[str, Any]:
 #: The saved file keeps the field names it was first written with (version 1), whatever the SDK calls them now:
 #: other readers (the web app) depend on them.
 _STEP_SAVED = {"started": "issued", "value": "data", "measured_offset": "error", "event_time": "edge_time",
-               "overlapped_with": "conflict_with"}
+               "overlapped_with": "conflict_with", "fpga_ticks": "fpga_ts"}
 _FAULT_SAVED = {"category": "cat"}
 _TASK_SAVED = {"number": "task"}
 
 
 def _saved_step(s: Any) -> Dict[str, Any]:
-    d = {_STEP_SAVED.get(k, k): v for k, v in _plain(s).items() if k not in ("task", "task_no", "waited_for")}
+    d = {_STEP_SAVED.get(k, k): v for k, v in _plain(s).items()
+         if k not in ("task", "task_no", "waited_for", "reply")}
+    d["data"] = s.reply                  # the saved file keeps the pod's reply under its first name
     d["task"] = s.task_no
     d["collided_with"] = ({"task": s.waited_for.task_no, "i": s.waited_for.i} if s.waited_for is not None else None)
     return d
@@ -69,7 +71,7 @@ def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]
         "timing": _plain(r.timing) if r.timing else None,
         "trigger_out": _plain(r.trigger_out) if r.trigger_out else None,
         "t0_source": r.t0_source, "start_on": _plain(r.start_on) if r.start_on else None,
-        "t0_edge_fpga_ts": r.t0_edge_fpga_ts, "steps_cut": r.steps_cut,
+        "t0_edge_fpga_ts": r.t0_edge_fpga_ticks, "steps_cut": r.steps_cut,
         "steps_truncated": r.steps_truncated.to_saved() if r.steps_truncated is not None else None,
         "capture": r.capture.to_saved() if r.capture is not None else None,
         "monitors": [_plain(m) for m in r.monitors], "safe_state": _plain(r.safe_state) if r.safe_state else None,
@@ -148,6 +150,8 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
 
     def build_step(d: Mapping[str, Any]) -> SequenceStep:
         d = renamed(d, _STEP_SAVED)
+        d["reply"] = d.get("value")      # saved as ``data``: the whole reply; ``value`` is derived from it
+        d["value"] = _read_value(d["reply"])
         cw = d.pop("collided_with", None)
         no = int(d.pop("task", 0) or 0)
         step = build(SequenceStep, {k: v for k, v in d.items() if k != "waited_for"})
@@ -175,7 +179,7 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
         trigger_out=build(TriggerOut, doc["trigger_out"]) if doc.get("trigger_out") else None,
         t0_source=str(doc.get("t0_source") or "timer"),
         start_on=build(StartOn, doc["start_on"]) if doc.get("start_on") else None,
-        t0_edge_fpga_ts=doc.get("t0_edge_fpga_ts"), steps_cut=int(doc.get("steps_cut", 0) or 0),
+        t0_edge_fpga_ticks=doc.get("t0_edge_fpga_ts"), steps_cut=int(doc.get("steps_cut", 0) or 0),
         steps_truncated=(StepsTruncated.from_saved(doc["steps_truncated"])
                          if isinstance(doc.get("steps_truncated"), Mapping) else None),
         capture=SequenceCapture.from_saved(doc["capture"]) if doc.get("capture") else None,

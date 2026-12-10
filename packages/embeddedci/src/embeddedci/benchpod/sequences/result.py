@@ -28,6 +28,13 @@ def _ns(ns: Any) -> Optional[float]:
     return None if ns is None else float(ns) / 1e9
 
 
+def _read_value(data: Any) -> Any:
+    """A step's ``value``: the number of a single-value reply (``{"value": 1.6}``), else the reply itself."""
+    if isinstance(data, Mapping) and set(data) == {"value"} and isinstance(data["value"], (int, float)):
+        return data["value"]
+    return data
+
+
 def _opt_int(v: Any) -> Optional[int]:
     return None if v is None or isinstance(v, bool) else int(v)
 
@@ -82,7 +89,7 @@ class StepRef:
 
 @dataclass
 class SequenceTask:
-    """One ``with task(...)`` of the run (``result.tasks``; pod firmware with ``sequence_tasks``). ``number`` is
+    """One ``with task(...)`` of the run (``result.tasks``; pod firmware 4.1.0 or later). ``number`` is
     its number (1 to 3, source order), ``name`` the ``name=`` it was given and ``line``
     the line of the ``with``. ``start`` and ``end`` are seconds since the start of the body (t0). ``outcome`` is
     how it ended: ``"done"`` (its last step ran), ``"cancelled"`` (``cancel_at_end=True`` stopped it when the
@@ -158,11 +165,16 @@ class SequenceStep:
     end: Optional[float] = None
     late: Optional[float] = None
     ok: bool = True
+    #: What the step returned: the number of a read (an ADC read in volts, a pin read as 0 or 1) and of a
+    #: call that reports one value, else the call's reply (see ``reply``).
     value: Any = None
+    #: The pod's whole reply for the step (a dict such as ``{"value": 1.6}`` or ``bp.power_status()``'s fields);
+    #: None when the call had no reply. ``value`` is ``reply["value"]`` when that is the only key.
+    reply: Any = None
     #: True when the pod ran the whole command at the step's deadline (a best-effort step).
     unsplit: bool = False
     #: The timing level of a body step: ``"hard"`` (the FPGA applies frames armed before the deadline,
-    #: gateware 70 and later), ``"bounded"`` (only a write the pod built before the run happens at the
+    #: pod firmware 4.1.0 or later), ``"bounded"`` (only a write the pod built before the run happens at the
     #: deadline) or ``"best_effort"``; ``""`` for setup and ``finally`` steps and for results of
     #: firmware without timing levels.
     level: str = ""
@@ -178,7 +190,7 @@ class SequenceStep:
     late_ns: Optional[int] = None
     #: Hard steps: when the effect happened on the FPGA's counter, in 24 MHz clocks, on the same scale as
     #: ``timing.fpga.t0_ts``; None for other steps (and for a hard step that ran bounded).
-    fpga_ts: Optional[int] = None
+    fpga_ticks: Optional[int] = None
     #: A hard step whose arm failed or came too late: it ran bounded instead, late (``level`` stays
     #: ``"hard"``). The run has a ``timing`` fault with ``guarantee_broken`` for it.
     ran_bounded: bool = False
@@ -215,14 +227,14 @@ class SequenceStep:
     edge: str = ""
     timeout: Optional[float] = None
     #: A wait that saw its edge: when the edge happened, seconds since t0 (on the FPGA's clock when
-    #: ``fpga_ts`` is set), and how long the wait took from setting the edge latch, seconds.
+    #: ``fpga_ticks`` is set), and how long the wait took from setting the edge latch, seconds.
     event_time: Optional[float] = None
     waited: Optional[float] = None
     #: A wait whose edge the pod saw later than its detection time (a step before the wait raised the pin
     #: early in its write): the steps after the wait moved by this much, seconds.
     seen_late: Optional[float] = None
     #: A wait whose edge time is when the pod saw the edge, because the FPGA sync edges failed
-    #: (``fpga_ts`` is None).
+    #: (``fpga_ticks`` is None).
     edge_from_poll: bool = False
     #: The first step after a wait (or after ``start_on``'s edge) that was planned closer than the reaction
     #: time and moved to it (``planned`` is the moved time).
@@ -243,7 +255,7 @@ class SequenceStep:
     expired: Optional[bool] = None
     #: The call that made the step (``"gpio.high"``), from the plan; set in measured runs, else "".
     call: str = ""
-    #: Tasks (pod firmware with ``sequence_tasks``): the name of the task the step belongs to, ``"body"`` for a
+    #: Tasks (pod firmware 4.1.0 or later): the name of the task the step belongs to, ``"body"`` for a
     #: step of the body (an unnamed task is ``"task 1"``, ``"task 2"``...). A task's steps have ``section == "body"``.
     task: str = "body"
     #: The pod's number for ``task``: 0 for the body, else 1 to 3 (source order).
@@ -258,7 +270,7 @@ class SequenceStep:
 
     #: The fields that describe how the pod's executor ran the step, not what the test asked for. They can change
     #: with the firmware; :attr:`diagnostics` lists them.
-    _DIAGNOSTIC = ("unsplit", "resource", "effect", "masked", "late_ns", "fpga_ts", "ran_bounded", "guarantee_broken",
+    _DIAGNOSTIC = ("unsplit", "resource", "effect", "masked", "late_ns", "fpga_ticks", "ran_bounded", "guarantee_broken",
                    "overlapped_with", "chained", "capture_missed", "seen_late", "edge_from_poll", "after_edge",
                    "after_decision", "anchor", "iter", "task_no", "measured_end", "measured_ok", "tol")
 
@@ -268,6 +280,8 @@ class SequenceStep:
         starts...). Only the ones that are set. Unstable: they follow the firmware, so do not build tests on them."""
         out: Dict[str, Any] = {}
         for name in self._DIAGNOSTIC:
+            if name == "late_ns":
+                continue                     # ``late`` already has the nanoseconds
             v = getattr(self, name)
             if v not in (None, False, 0, 0.0, "", ()):
                 out[name] = v
@@ -307,10 +321,10 @@ class SequenceStep:
         return cls(**waitkw, **flowkw, after_edge=d.get("after_edge") is True, i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
                    section=_section(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
                    started=_sec(d.get("issued_us")), end=_sec(d.get("end_us")),
-                   late=late, ok=d.get("ok", True) is not False, value=d.get("data"),
+                   late=late, ok=d.get("ok", True) is not False, value=_read_value(d.get("data")), reply=d.get("data"),
                    unsplit=bool(d.get("unsplit", False)), level="wait" if wait else str(d.get("level", "") or ""),
                    resource=str(d.get("resource", "") or ""), effect=_sec(d.get("effect_us")),
-                   masked=_ns(d.get("masked_ns")), late_ns=late_ns, fpga_ts=_opt_int(d.get("fpga_ts")),
+                   masked=_ns(d.get("masked_ns")), late_ns=late_ns, fpga_ticks=_opt_int(d.get("fpga_ts")),
                    ran_bounded=d.get("ran_bounded") is True, guarantee_broken=d.get("guarantee_broken") is True,
                    overlapped_with=_opt_int(d.get("conflict_with")), trigger=bool(d.get("trigger", False)),
                    chained=bool(d.get("chained", False)), raw=dict(d))
@@ -428,17 +442,18 @@ class SequenceFault:
                    code=str(d.get("code", "") or ""), guarantee_broken=d.get("guarantee_broken") is True,
                    raw=dict(d))
 
+    def describe(self, wiring_names: Optional[Mapping[str, str]] = None, path: str = "") -> str:
+        """The fault in one line, in the test's words: the line, the category and the message, with times in
+        natural units and the pin names of the wiring (``READY (LA4)``)."""
+        from .messages import polish
+
+        where = (f"{path}:{self.line}: " if path else f"line {self.line}: ") if self.line else ""
+        task = f" (task {self.task})" if self.task != "body" else ""
+        code = f"{self.code} " if self.code else ""
+        return f"{where}{self.category}{task}: {code}{polish(self.message, wiring_names)}".rstrip(": ")
+
     def __str__(self) -> str:
-        where = []
-        if self.step is not None:
-            where.append(f"step {self.step}")
-        if self.line:
-            where.append(f"line {self.line}")
-        if self.task != "body":
-            where.append(f"task {self.task}")
-        head = f"{self.category}" + (f" ({', '.join(where)})" if where else "")
-        code = f" {self.code}:" if self.code else ":"
-        return f"{head}{code} {self.message}".rstrip(":").rstrip()
+        return self.describe()
 
 
 @dataclass
@@ -513,7 +528,7 @@ class YieldInfo:
 @dataclass
 class FpgaTiming:
     """``result.timing.fpga``: the FPGA clock of a run with hard steps. ``clk_hz`` is its rate (24 MHz),
-    ``t0_ts`` where t0 falls on its counter (the scale of a step's ``fpga_ts``), ``ppm`` its rate
+    ``t0_ts`` where t0 falls on its counter (the scale of a step's ``fpga_ticks``), ``ppm`` its rate
     against the sequence clock. The ``*_ns`` fields are the executor's own times over the hard steps,
     in nanoseconds: the longest arm (``arm_ns``) and status read (``status_ns``), the least time left
     between an arm's end and its edge (``slack_ns``), the longest preparation of a step (``prep_ns``)
@@ -915,18 +930,18 @@ class SequenceResult:
     steps_truncated: Optional["StepsTruncated"] = None
     #: Control flow: how many occurrences at the end of the list did not fit in the pod's reply (0 normally).
     steps_cut: int = 0
-    #: Phase 5b (pod firmware with ``sequence_safety``): each ``monitor``'s counts and times, what ``safe_state`` did
+    #: each ``monitor``'s counts and times, what ``safe_state`` did
     #: (None when it did not run), the link supervision, and the outputs that had a ``max_duration``. Empty or None
     #: for a program without them.
     monitors: List["MonitorStats"] = field(default_factory=list)
     safe_state: Optional["SafeStateReport"] = None
     link: Optional["LinkReport"] = None
     max_duration: List["MaxDurationEntry"] = field(default_factory=list)
-    #: Tasks (pod firmware with ``sequence_tasks``): each ``with task(...)`` of the run, in source order
+    #: Tasks (pod firmware 4.1.0 or later): each ``with task(...)`` of the run, in source order
     #: (``tasks[k].number == k + 1``); ``tasks["heartbeat"]`` finds one by name. Empty for a program without tasks.
     tasks: List["SequenceTask"] = field(default_factory=list)
-    #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ts``), for a ``start_on`` run that saw it.
-    t0_edge_fpga_ts: Optional[int] = None
+    #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ticks``), for a ``start_on`` run that saw it.
+    t0_edge_fpga_ticks: Optional[int] = None
     #: Measured runs: the capture the pod took during the run (traces with t0), None without ``capture=``.
     capture: Optional["SequenceCapture"] = None
     #: Why the verdict is ``inconclusive`` (empty otherwise).
@@ -970,7 +985,7 @@ class SequenceResult:
                    steps_truncated=StepsTruncated.from_json(trunc) if isinstance(trunc, dict) else None,
                    steps_cut=int(doc.get("steps_cut", 0) or 0), t0_source=str(doc.get("t0_source", "timer") or "timer"),
                    start_on=StartOn.from_json(so) if isinstance(so, dict) else None,
-                   t0_edge_fpga_ts=_opt_int(doc.get("t0_edge_fpga_ts")), capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
+                   t0_edge_fpga_ticks=_opt_int(doc.get("t0_edge_fpga_ts")), capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
                    timing=SequenceTiming.from_json(timing) if isinstance(timing, dict) else None,
                    trigger_out=TriggerOut.from_json(trig) if isinstance(trig, dict) else None,
                    mark_steps=_opt_int(mark.get("la")) if isinstance(mark, dict) else None,
@@ -1085,10 +1100,27 @@ class SequenceResult:
         firmware."""
         out: Dict[str, Any] = {}
         if self.timing is not None:
-            for name in ("fpga", "yield_info"):
-                v = getattr(self.timing, name, None)
-                if v is not None:
-                    out[name] = v
+            f = getattr(self.timing, "fpga", None)
+            if f is not None:
+                d: Dict[str, Any] = {"clock_hz": f.clk_hz}
+                if f.ppm is not None:
+                    d["ppm"] = f.ppm
+                for name in ("arm", "status", "slack", "prep", "check", "gap", "lead_min"):
+                    ns = getattr(f, name + "_ns", None)
+                    if ns is not None:
+                        d[name] = ns / 1e9              # seconds, like every public time
+                if f.lead_min_step is not None:
+                    d["lead_min_step"] = f.lead_min_step
+                if f.broken is not None:
+                    d["broken"] = f.broken
+                out["fpga"] = d
+            y = getattr(self.timing, "yield_info", None)
+            if y is not None:
+                yd: Dict[str, Any] = {"ticks": y.tick, "monitor_sleeps": y.mon_sleep, "served": y.served,
+                                      "commands_held": y.busy}
+                if y.serve_max_ns is not None:
+                    yd["serve_max"] = y.serve_max_ns / 1e9
+                out["yield"] = yd
         if self.link is not None:
             out["link"] = self.link
         return out

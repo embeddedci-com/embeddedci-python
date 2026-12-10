@@ -31,7 +31,7 @@ device under test, so it is DUT-owned like ``wait_timeout`` and fails by default
 when the test wrote ``fault=True``; a deadline without it just ends the loop). ``wait_timeout`` also covers
 a polled ``bp.wait_for(condition, ...)``, ``bp.uart.wait_for`` and ``bp.can.wait_for`` that ran out.
 
-Safety (pod firmware with ``sequence_safety``): ``monitor`` is a ``monitor(...)`` whose condition failed
+Safety (pod firmware 4.1.0 or later): ``monitor`` is a ``monitor(...)`` whose condition failed
 (``on_fail="fault"``; DUT-owned, fails by default); ``max_duration`` is an output held past its
 ``max_duration=`` (DUT-owned, fails by default); ``safe_state`` is a step of the safe state that failed (bench,
 fails by default); ``connection`` is also reported by the pod when the run's link was lost. A run that tripped
@@ -71,6 +71,37 @@ class BenchPodFaultWarning(BenchPodWarning):
     every one an error."""
 
 
+def _where(result: SequenceResult) -> str:
+    """``test_x.py:`` for the first part of a fault line: the file the sequence is in, relative to the
+    working directory when it is under it (so the editor and CI annotations jump to it)."""
+    import os
+
+    path = result.filename
+    if not path:
+        return ""
+    try:
+        rel = os.path.relpath(path)
+        path = rel if not rel.startswith("..") else path
+    except ValueError:
+        pass
+    return path
+
+
+def _why(f: SequenceFault, bench: bool) -> str:
+    """The second line of a fault: whose it is and what the policy did."""
+    who = "bench fault (the pod, the link or the SDK); reported as an ERROR" if f.owner == "bench" \
+        else "device fault"
+    if "(" in f.action:
+        what = f.action
+    elif f.level == "default":
+        what = f"fails the test by default (faults={{\"{f.category}\": \"warn\"}} to allow it)"
+    elif f.action.startswith("fail"):
+        what = f"fails the test (set at the {f.level} level)"
+    else:
+        what = f"{f.action} (set at the {f.level} level)"
+    return f"{who}; {what}" if f.owner == "dut" else f"{who}; {what}"
+
+
 class SequenceFaultError(BenchPodError, AssertionError):
     """The fault policy failed the run because of the device under test. ``result`` is the
     :class:`~embeddedci.benchpod.SequenceResult`, ``faults`` the faults that failed it."""
@@ -84,6 +115,11 @@ class SequenceFaultError(BenchPodError, AssertionError):
 class SequenceBenchError(SequenceFaultError):
     """The fault policy failed the run because of the bench (the pod, the link or the SDK), not
     the device under test. pytest reports it as ERROR instead of FAILED."""
+
+
+# pytest's one-line summary prints the class by its module path: keep that short.
+for _cls in (SequenceFaultError, SequenceBenchError):
+    _cls.__module__ = "embeddedci.benchpod"
 
 
 #: Categories reported in this release, with their default action.
@@ -392,10 +428,11 @@ def finish(result: SequenceResult, outcome: Outcome, *, stacklevel: int = 3) -> 
     if outcome.failing:
         bench = any(f.owner == "bench" for f in outcome.failing)
         result.verdict = "error" if bench else "failed"
-        lines = [f"sequence {result.verdict}: " + ("a bench fault" if bench else "the device under test")
-                 + f" ({len(outcome.failing)} fault{'s' if len(outcome.failing) != 1 else ''})"]
+        lines: List[str] = []
+        where = _where(result)
         for f in outcome.failing:
-            lines.append(f"  {f}  [{f.owner}, {f.action} from {f.level}]")
+            lines.append(f.describe(result.wiring_names, where))
+            lines.append(f"  {_why(f, bench)}")
         if result.attempt > 1:
             lines.append(f"  after {result.attempt} attempts")
         err = (SequenceBenchError if bench else SequenceFaultError)("\n".join(lines), result, outcome.failing)

@@ -175,7 +175,7 @@ def test_what_a_guard_may_hold():
 def test_a_pod_without_the_guard_feature_is_refused_before_anything_is_sent(monkeypatch):
     t, pod, bp = make(monkeypatch)
     monkeypatch.setattr(tl_mod, "pod_has_timeline", lambda bp, feature=tl_mod.FEATURE: feature == tl_mod.FEATURE)
-    with pytest.raises(UnsupportedFeatureError, match=GUARD_FEATURE):
+    with pytest.raises(UnsupportedFeatureError, match="pod firmware 4\.1\.0 or later"):
         with bp.timeline(alongside=monitor_only):
             bp.set_gpio(3, 1)
     assert not [q for q in pod.requests if q["cmd"] == "sequence"]
@@ -188,7 +188,7 @@ def test_a_pod_without_the_guard_feature_is_refused_before_anything_is_sent(monk
 def test_a_task_needs_the_tasks_feature(monkeypatch):
     t, pod, bp = make(monkeypatch)
     monkeypatch.setattr(tl_mod, "pod_has_timeline", lambda bp, feature=tl_mod.FEATURE: feature != TASKS_FEATURE)
-    with pytest.raises(UnsupportedFeatureError, match=TASKS_FEATURE):
+    with pytest.raises(UnsupportedFeatureError, match="pod firmware 4\.1\.0 or later"):
         with bp.timeline(alongside=charger_guard):
             bp.set_gpio(3, 1)
     with bp.timeline(alongside=monitor_only):             # no task: fine

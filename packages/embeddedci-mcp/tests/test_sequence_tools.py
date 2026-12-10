@@ -204,13 +204,13 @@ def test_run_sequence_schedule_conflict_and_level_refusals_are_tool_errors_at_th
     with pytest.raises(ToolError) as err:
         call("run_sequence", steps="all", source=TIMED)
     text = str(err.value)
-    assert re.search(r"SequenceScheduleError: (line 4|.*line 4)", text) and ("come too close" in text or "collides" in text)
+    assert "BP0110 schedule conflict, line 4" in text and ("come too close" in text or "collides" in text)
     assert "allow_overlap" in text
     seq_pod.run_error = firmware_error("", cmd="sequence", code="BP0111", values={
         "step": 4, "line": 6, "level": "best_effort", "required": "bounded", "detail": "power_status is not split"})
     with pytest.raises(ToolError) as err:
         call("run_sequence", steps="all", source=TIMED, require="bounded")
-    assert "SequenceLevelError: line 6" in str(err.value) and "would run best effort" in str(err.value)
+    assert "BP0111 timing level not met, line 6" in str(err.value) and "would run best effort" in str(err.value)
 
 
 def test_run_sequence_bad_timing_arguments(seq_pod):
@@ -239,11 +239,11 @@ def test_check_sequence_shows_levels_and_runs_the_schedule_check():
     assert r.get("plan")[0].get("effect_us") is not None and "level" in r.get("table").splitlines()[0]
     with pytest.raises(ToolError) as err:
         call("check_sequence", source=TIMED, args={}, require="bounded")
-    assert "SequenceLevelError: line 6" in str(err.value) and "Fix:" in str(err.value)
+    assert "BP0111 timing level not met, line 6" in str(err.value) and "Fix:" in str(err.value)
     tight = "def tight(bp):\n    bp.gpio(3).high()\n    sleep(1 * us)\n    bp.gpio(4).low()\n"
     with pytest.raises(ToolError) as err:
         call("check_sequence", source=tight, args={})
-    assert "SequenceScheduleError" in str(err.value) and "line 4" in str(err.value) and "FPGA" in str(err.value).replace("fpga", "FPGA")
+    assert "BP0110" in str(err.value) and "line 4" in str(err.value) and "FPGA" in str(err.value).replace("fpga", "FPGA")
     ok = call("check_sequence", source=tight, args={}, allow_overlap=True)
     assert [s.get("overlapped_with") for s in ok.get("plan")] == [None, 0]
     chained = call("check_sequence", source="def c(bp):\n    bp.gpio(3).high()\n    bp.gpio(3).low()\n", args={})
@@ -297,7 +297,7 @@ def test_run_sequence_capture_object_is_passed_on(captured):
 
 
 def test_run_sequence_checks_pass_and_fail(captured):
-    ok = call("run_sequence", steps="all", source=PULSE, capture=True, checks=[
+    ok = call("run_sequence", steps="all", source=PULSE, capture=True, capture_checks=[
         {"check": "assert_timing", "tol": 10e-6},
         {"check": "responds_within", "signal": 3, "edge": "falling", "within": 1.1e-3, "after": {"step": 0}},
         {"check": "stays_in", "signal": 3, "lo": 0, "hi": 1, "during": [0, 0.0005]}])
@@ -306,11 +306,11 @@ def test_run_sequence_checks_pass_and_fail(captured):
     assert all(c.get("status") == "passed" for c in ok.get("capture_checks"))
     assert 1.0e-3 < ok.get("capture_checks")[1].get("measured") < 1.01e-3
 
-    bad = call("run_sequence", steps="all", source=PULSE, capture=True, checks=[{"check": "assert_timing", "tol": 1e-6}])
+    bad = call("run_sequence", steps="all", source=PULSE, capture=True, capture_checks=[{"check": "assert_timing", "tol": 1e-6}])
     assert bad.get("verdict") == "error"            # a timing fault is the bench's
     assert bad.get("capture_checks")[0].get("status") == "failed" and bad.get("capture_checks")[0].get("measured") > 1e-6
     assert {f.get("category") for f in bad.get("faults")} == {"timing"}
-    bad = call("run_sequence", steps="all", source=PULSE, capture=True, checks=[
+    bad = call("run_sequence", steps="all", source=PULSE, capture=True, capture_checks=[
         {"check": "responds_within", "signal": 3, "edge": "falling", "within": 0.5e-3, "after": {"step": 0}}])
     assert bad.get("verdict") == "failed" and bad.get("capture_checks")[0].get("message")
     assert {f.get("category") for f in bad.get("faults")} == {"expect"}
@@ -318,10 +318,10 @@ def test_run_sequence_checks_pass_and_fail(captured):
 
 def test_run_sequence_dut_check_failure_is_failed(captured):
     r = call("run_sequence", steps="all", source=PULSE, capture=True,
-             checks=[{"check": "cycle_time", "signal": 3, "period": 1e-3, "tol": 1e-4}])
+             capture_checks=[{"check": "cycle_time", "signal": 3, "period": 1e-3, "tol": 1e-4}])
     assert r.get("verdict") in ("failed", "inconclusive")
     r = call("run_sequence", steps="all", source=PULSE, capture=True,
-             checks=[{"check": "responds_within", "signal": 3, "edge": "rising", "within": 1e-6,
+             capture_checks=[{"check": "responds_within", "signal": 3, "edge": "rising", "within": 1e-6,
                       "after": 0.002}])
     assert r.get("verdict") == "failed" and r.get("capture_checks")[0].get("status") == "failed"
 
@@ -329,7 +329,7 @@ def test_run_sequence_dut_check_failure_is_failed(captured):
 def test_run_sequence_check_without_data_is_inconclusive(captured):
     captured.capture_report = seq_capture.report(4000, error={"reason": "overflow", "message": "PSRAM overflow"})
     captured.capture_words = []
-    r = call("run_sequence", steps="all", source=PULSE, capture=True, checks=[{"check": "stays_in", "signal": 3, "lo": 0, "hi": 1}])
+    r = call("run_sequence", steps="all", source=PULSE, capture=True, capture_checks=[{"check": "stays_in", "signal": 3, "lo": 0, "hi": 1}])
     assert r.get("verdict") == "inconclusive" and r.get("verdict_reason")
     assert r.get("capture_checks")[0].get("status") == "inconclusive"
     assert any(f.get("category") == "capture" for f in r.get("faults"))
@@ -337,12 +337,12 @@ def test_run_sequence_check_without_data_is_inconclusive(captured):
 
 def test_run_sequence_checks_need_capture_and_valid_fields(captured):
     with pytest.raises(ToolError, match="checks need capture"):
-        call("run_sequence", steps="all", source=PULSE, checks=[{"check": "assert_timing"}])
+        call("run_sequence", steps="all", source=PULSE, capture_checks=[{"check": "assert_timing"}])
     with pytest.raises(ToolError, match="needs signal, lo, hi"):
-        call("run_sequence", steps="all", source=PULSE, capture=True, checks=[{"check": "stays_in"}])
+        call("run_sequence", steps="all", source=PULSE, capture=True, capture_checks=[{"check": "stays_in"}])
     with pytest.raises(ToolError, match="after is"):
         call("run_sequence", steps="all", source=PULSE, capture=True,
-             checks=[{"check": "responds_within", "signal": 3, "edge": "rising", "within": 1e-3, "after": {"x": 1}}])
+             capture_checks=[{"check": "responds_within", "signal": 3, "edge": "rising", "within": 1e-3, "after": {"x": 1}}])
 
 
 def test_check_sequence_shows_the_capture_window():
@@ -354,3 +354,14 @@ def test_check_sequence_shows_the_capture_window():
     long = call("check_sequence", source=PULSE, args={"width": 0.5}, capture={"rate": 12000000})
     assert long.get("capture_window").get("truncated") is True
     assert call("check_sequence", source=PULSE, args={"width": 0.002}).get("capture_window") is None
+
+
+def test_check_sequence_simulates_with_inputs_and_hides_the_json_unless_debug():
+    plain = call("check_sequence", source=TIMED, args={})
+    assert all("request" not in st for st in plain["plan"]) and not plain.get("prog_bytes")
+    dbg = call("check_sequence", source=TIMED, args={}, detail="debug")
+    assert any(st.get("request") for st in dbg["plan"]) and dbg.get("prog_bytes")
+    sim = call("check_sequence", source=TIMED, args={}, simulate={"inputs": {}})
+    assert sim["simulated"]["verdict"] == "passed" and "PASSED" in sim["simulated"]["summary"]
+    with pytest.raises(ToolError, match="simulate takes inputs and replies"):
+        call("check_sequence", source=TIMED, args={}, simulate={"nope": 1})

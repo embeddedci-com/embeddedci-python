@@ -25,7 +25,7 @@ The guard is an ``@on_pod`` function whose body holds only what runs next to the
 setup():``, ``with safe_state():``, ``monitor(...)`` statements (they watch the whole timeline), ``with
 task(...):`` blocks, and optionally a ``try:`` around the monitors and tasks with a ``finally:``. The
 timed commands are the Python code in the ``with benchpod.timeline()`` block, which the pod runs as the
-body's open end, after its own statements. Needs pod firmware with ``sequence_timeline_guard``
+body's open end, after its own statements. Needs pod firmware 4.1.0 or later
 (and ``sequence_tasks`` for a task).
 """
 

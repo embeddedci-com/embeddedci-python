@@ -41,7 +41,7 @@ def test_defaults_fail_and_owner_decides_the_verdict():
     with pytest.raises(SequenceFaultError) as ei:
         seq(bp)
     assert not isinstance(ei.value, SequenceBenchError) and ei.value.result.verdict == "failed"
-    assert "bus" in str(ei.value) and "[dut, fail from default]" in str(ei.value)
+    assert "bus" in str(ei.value) and "device fault; fails the test by default" in str(ei.value)
     pod.inject = [fault("step_error", code="BP0012")]
     with pytest.raises(SequenceBenchError) as ei:
         seq(bp)
@@ -52,7 +52,7 @@ def test_defaults_fail_and_owner_decides_the_verdict():
 def test_failed_check_is_an_expect_fault():
     pod, bp = make()
     pod.checks = [{"line": seq.line_offset + 4, "ok": False, "message": "VBAT too low"}]
-    with pytest.raises(SequenceFaultError, match="expect .*VBAT too low"):
+    with pytest.raises(SequenceFaultError, match="expect: VBAT too low"):
         seq(bp)
     pod.checks = [{"line": 3, "ok": True, "message": "fine"}]
     assert seq(bp).faults == []

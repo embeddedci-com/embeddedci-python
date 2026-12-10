@@ -11,8 +11,15 @@ from embeddedci.benchpod.sequences.names import SequenceWordError, translate
 def test_prepare_is_harmless_outside_a_sequence():
     with prepare():                       # a test module can call it (pytest 7 calls a module-level `setup`)
         pass
+
+
+def test_the_old_setup_name_says_what_to_write_instead():
+    from embeddedci.benchpod import setup           # imports, so the error is a hint and not an ImportError
     import embeddedci.benchpod as bp_mod
-    assert not hasattr(bp_mod, "setup")
+    assert "setup" not in bp_mod.__all__
+    with pytest.raises(RuntimeError, match=r"setup\(\) is now prepare\(\)"):
+        with setup():
+            pass
 
 
 def test_prepare_becomes_the_compilers_setup_on_the_same_line():

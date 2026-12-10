@@ -1255,6 +1255,15 @@
           "default": null,
           "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix."
         },
+        "detail": {
+          "default": "normal",
+          "description": "debug adds the JSON command of every planned step and the program size; the default leaves them out.",
+          "enum": [
+            "normal",
+            "debug"
+          ],
+          "type": "string"
+        },
         "mark_steps": {
           "anyOf": [
             {
@@ -1290,6 +1299,19 @@
           ],
           "default": null,
           "description": "Refuse the program (a tool error at the step's line, nothing runs) when a body step would run below this timing level: 'bounded' (within 2 us of its plan), 'hard' (within 84 ns), or a tolerance in seconds (0.000001 for 1 us) that maps to the level that keeps it; none is that tight below 84 ns."
+        },
+        "simulate": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Also run the program on a model of the pod, without a pod: {'inputs': {...}, 'replies': {...}} as for the SDK's fn.simulate(): pin and ADC values over time, UART bytes, CAN frames. The result is `simulated`, a run result. Use it to try the branches and waits of a program before it touches the bench. A missing input comes back as a tool error naming it."
         },
         "source": {
           "description": "The sequence source, as for run_sequence: one `def`, optionally with `@on_pod` above it. Line 1 is the first line of this text.",
@@ -4959,7 +4981,7 @@
           "default": null,
           "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix."
         },
-        "checks": {
+        "capture_checks": {
           "anyOf": [
             {
               "items": {
@@ -4973,6 +4995,15 @@
           ],
           "default": null,
           "description": "Checks evaluated on the capture after the run (needs `capture`): assert_timing (tol), stays_in (signal, lo, hi, during, strictness), settles_within (signal, target, tol, within, after), responds_within (signal, edge, within, after) and cycle_time (signal, period, tol, during). A failed check becomes a fault (expect, owner DUT, for the signal checks; timing, owner bench, for assert_timing) and sets the verdict; one that needs data the capture lacks is inconclusive. The outcomes come back in capture_checks."
+        },
+        "detail": {
+          "default": "normal",
+          "description": "debug adds the executor's own numbers (FPGA lead and slack, yield counters); the default leaves them out.",
+          "enum": [
+            "normal",
+            "debug"
+          ],
+          "type": "string"
         },
         "faults": {
           "anyOf": [
@@ -4989,7 +5020,7 @@
           "default": null,
           "description": "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, connection, safe_state, monitor, max_duration, start_timeout, timing, unsplit, expect, bus, power, wait_timeout, deadline, capture. Default: everything fails except unsplit (ignored), capture (a warning) and timing (a warning: a bounded step started more than 2 us late; a tolerance you gave and a hard step that broke its guarantee still fail). Set timing to fail to make late steps fail, or {'timing': 'timing(max_misses=2)'} to let two misses through and stop the body (safe_state, then finally) on the third."
         },
-        "link_timeout": {
+        "link_timeout_s": {
           "anyOf": [
             {
               "maximum": 600,

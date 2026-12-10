@@ -123,7 +123,7 @@ def test_the_pods_resource_refusal_is_a_tool_error(pod):
     pod.run_error = firmware_error("", cmd="sequence", code="BP0114", values={
         "step": 5, "line": 4, "col": 9, "task": "blink", "resource": "LA13", "other": 3, "other_task": "body",
         "other_line": 6, "fix": "move both steps into one task"})
-    with pytest.raises(ToolError, match="SequenceResourceError: line 4"):
+    with pytest.raises(ToolError, match="BP0114 shared resource, line 4"):
         call("run_sequence", steps="all", source=CLASH)
 
 
@@ -140,7 +140,7 @@ def test_check_sequence_lists_tasks_and_possible_conflicts():
 
 def test_check_sequence_refuses_two_cursors_on_one_pin():
     pytest.importorskip("wasmtime")
-    with pytest.raises(ToolError, match="SequenceResourceError: line 4") as info:
+    with pytest.raises(ToolError, match="BP0114 shared resource, line 4") as info:
         call("check_sequence", source=CLASH, args={})
     assert "LA13" in str(info.value)
 

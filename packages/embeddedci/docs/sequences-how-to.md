@@ -43,7 +43,7 @@ never missed; that step runs bounded or best effort, not hard.
 
 **Result.** The wait is a step with `cmd == "wait_for"` (`r.waits` lists them; `step.is_wait`). It has
 `la`, `edge`, `timeout`, `planned`, `issued` (when the latch was set), `end` (when the pod saw the edge),
-`event_time` (when the edge happened, seconds since t0), `waited` (from the latch to the edge) and `fpga_ts`
+`event_time` (when the edge happened, seconds since t0), `waited` (from the latch to the edge) and `fpga_ticks`
 (the edge on the FPGA counter, the scale of `timing.fpga.t0_ts`; `edge_from_poll` is True instead when the sync
 edges failed and the time is when the pod saw it). `seen_late` is set when the pod saw the edge later than its
 detection time (a step before the wait that raised the pin early in its write): the steps after the wait move
@@ -54,7 +54,7 @@ column.
 ```python
 r = handshake(bp)
 w = r.waits[0]
-w.event_time, w.waited, w.fpga_ts      # 0.001204, 0.0012, 28884
+w.event_time, w.waited, w.fpga_ticks      # 0.001204, 0.0012, 28884
 r.steps[2].planned                    # event_time + 60 us, if BOOT0 was planned right after the wait
 ```
 
@@ -77,7 +77,7 @@ def after_trigger(bp):
 r = after_trigger(bp)
 r.t0_source        # "start_on" ("timer" for a run without it)
 r.start_on         # StartOn(la=6, edge="rising", timeout=2.0, seen=True, waited=0.0034, seen_late=None)
-r.t0_edge_fpga_ts  # the edge on the FPGA counter
+r.t0_edge_fpga_ticks  # the edge on the FPGA counter
 ```
 
 `start_on` takes `rising(pin)`, `falling(pin)`, `edge(pin)`, a bare pin (rising) or `{"la": pin, "edge": ...}`;
@@ -182,8 +182,10 @@ for s in r.steps:
   the one of that occurrence, so `late` is measured against it. `step.anchor` (seconds, 0 when not) is how far
   jumps and late decisions moved the timeline before that occurrence: its offset in the program is
   `planned - anchor`. `step.after_decision` is set for a step moved by the 20 us rule.
-* `step.value` carries a read's value (`{"value": 1.6}`) or the reply of a call (`bp.power_status()`), each pass
-  its own (the pod keeps at most 2 KB of them a run).
+* `step.value` is a read's number (`1.6` for an ADC read in volts, `0` or `1` for a pin) or, for a call with several
+  fields (`bp.power_status()`), its reply; `step.reply` is always the pod's whole reply (`{"value": 1.6}`), None when
+  the call had none. Each pass has its own (the pod keeps at most 2 KB of them a run). Saved runs keep the reply
+  under `data`, as before.
 * A `with deadline` block and a polled `bp.wait_for(condition)` are entries of their own, `step.is_deadline` and
   `step.is_wait` (`wait_kind` `"poll"`), with `waited` (seconds) and `expired`. A step in a branch that was not
   taken is not listed.
@@ -518,10 +520,11 @@ tl = pin_pulse.plan(width=2 * ms)       # planned steps and times
 print(tl)
 ```
 
-`check()` and `timeline()` run the pod's compiler as WebAssembly in your process (the SDK carries
+`compile()`, `plan()` and `simulate()` run the pod's compiler as WebAssembly in your process (the SDK carries
 the file, `sequences/sensor_def.wasm`; `sensor_def.wasm.json` beside it records the firmware commit
 it was built from). They need the optional engine: `pip install 'embeddedci[sequences]'`. Without it
-they raise `EngineUnavailableError` with that hint. Calling a function on a pod never needs it.
+they raise `EngineUnavailableError` with that hint. The extra is for working without a pod (check, plan,
+simulate, matching a capture to steps); calling a function on a pod never needs it.
 `plan(*args, wiring=None, **kwargs)` takes the function's arguments and, optionally, a
 `Wiring` to resolve names against (without one, a name that is not a number is an error). It
 returns a `Plan` with `steps` (each has `cmd`, the call such as `gpio.high`, `section`,
@@ -561,8 +564,8 @@ print(r.table())         # the wait saw the edge at 3 ms; the read ran at 3.1 ms
 ```
 
 `simulate(*args, inputs=None, replies=None, wiring=None, **kwargs)` takes the function's arguments
-(those after `benchpod`) and `wiring` as `timeline()` does. The program is compiled and planned by
-the pod's compiler first, so it raises the same errors as `timeline()` (`SequenceCompileError`,
+(those after `benchpod`) and `wiring` as `plan()` does. The program is compiled and planned by
+the pod's compiler first, so it raises the same errors as `plan()` (`SequenceCompileError`,
 `SequenceScheduleError`, `SequenceLevelError`). Then a model of the pod's executor runs it:
 
 * `inputs` is what the program reads and waits on. A key is a pin (a wiring name, an LA number or

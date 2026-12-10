@@ -78,7 +78,7 @@ def _step_row(s: Any) -> m.SequenceStepRow:
         measured_width_us=us(s.measured_width), measured_end_us=us(s.measured_end), measured_ok=s.measured_ok,
         tol_us=us(s.tol), iter=list(s.iter), after_decision=s.after_decision, after_edge=s.after_edge,
         wait=s.wait_kind, event_time_us=us(s.event_time), waited_us=us(s.waited),
-        expired=s.expired, ran_bounded=s.ran_bounded, guarantee_broken=s.guarantee_broken, value=s.value,
+        expired=s.expired, ran_bounded=s.ran_bounded, guarantee_broken=s.guarantee_broken, value=s.reply,
         task=s.task, waited_for=None if s.waited_for is None else {"task": s.waited_for.task,
                                                                          "line": s.waited_for.line})
 
@@ -240,7 +240,7 @@ def render_run(result: Any, notes: List[str], capture_row: Any, check_outcomes: 
         summary=summary(result), status=result.status, verdict=result.verdict, value=result.value,
         steps=[_step_row(s) for s in listed], steps_listed=steps,
         faults=[_fault_row(f) for f in result.faults],
-        checks=[m.SequenceCheckRow(line=c.line, ok=c.ok, message=c.message) for c in result.checks],
+        program_checks=[m.SequenceCheckRow(line=c.line, ok=c.ok, message=c.message) for c in result.checks],
         worst_late_us=None if worst is None else us(worst.late),
         worst_late_line=None if worst is None else worst.line,
         timing=None if t is None else _timing_row(t),
@@ -268,9 +268,9 @@ def render_run(result: Any, notes: List[str], capture_row: Any, check_outcomes: 
         warnings=notes)
 
 
-def plan_step(s: Any) -> m.SequencePlanStep:
+def plan_step(s: Any, debug: bool = False) -> m.SequencePlanStep:
     return m.SequencePlanStep(
-        i=s.i, line=s.line, section=s.section, command=s.cmd, planned_us=us(s.planned), request=s.request,
+        i=s.i, line=s.line, section=s.section, command=s.cmd, planned_us=us(s.planned), request=s.request if debug else {},
         refusal=s.refusal, level=s.level, resource=s.resource, effect_us=us(s.effect),
         overlapped_with=s.overlapped_with, chained=s.chained, loops=s.loops, after_edge=s.after_edge,
         after_decision=s.after_decision, wait=s.wait or None, max_duration_us=us(s.max_duration), task=s.task)
@@ -296,3 +296,15 @@ def plan_flow(tl: Any) -> List[m.SequenceFlowRow]:
     return [m.SequenceFlowRow(i=f.i, line=f.line, kind=f.kind, range=list(f.range) if f.range else None,
                               timeout_us=us(f.timeout), while_loop=f.while_loop, wait_for=f.wait_for,
                               fault=f.fault) for f in tl.flow]
+
+
+def drop_debug(result: m.SequenceRunResult) -> None:
+    """Take the executor's own numbers out of a run result (``detail="debug"`` keeps them)."""
+    t = result.timing
+    if t is None:
+        return
+    t.yield_info = None
+    if t.fpga is not None:
+        t.fpga.lead_min_ns = None
+        t.fpga.lead_min_step = None
+        t.fpga.slack_ns = None

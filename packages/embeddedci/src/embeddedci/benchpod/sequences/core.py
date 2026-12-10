@@ -35,7 +35,8 @@ from ..errors import BenchPodError, FirmwareError, PodBusyError, DeviceBusyError
 from . import faults as _faults
 from .engine import load_engine
 from .faults import Resolver
-from .names import SequenceWordError, pod_words, translate
+from .messages import keyword_hint, level_fix, polish, schedule_message
+from .names import SequenceWordError, translate
 from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
 from .result import Plan, SequenceFault, SequenceResult
 from .wire import (AUTO, LEVEL_NOT_MET, NO_PROGRAM, RESOURCE_SHARED, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
@@ -91,7 +92,7 @@ class SequenceLevelError(SequenceCompileError):
 
 
 class SequenceResourceError(SequenceCompileError):
-    """Two cursors use one resource while both run (``BP0114``, pod firmware with ``sequence_tasks``): a task and
+    """Two cursors use one resource while both run (``BP0114``, pod firmware 4.1.0 or later): a task and
     the body's later steps, or two tasks, write the same LA pin, or share a bus, a rail, the DAC path. Nothing
     ran. A program error at the later step's line. ``task`` and ``other_task`` name the two cursors (a task's
     ``name=``, or ``"body"``), ``step`` and ``other`` number the steps, ``other_line`` is the other step's line
@@ -399,12 +400,21 @@ class OnPodFunction:
 
     # -- offline ------------------------------------------------------------------------
 
-    def compile(self) -> CompiledSequence:
+    def _refuse_pod(self, method: str, args: Tuple[Any, ...]) -> None:
+        """``fn.simulate(bp)`` is the call's habit (``fn(bp)``): say what to write instead of a bare TypeError."""
+        from .. import BenchPod
+
+        if args and isinstance(args[0], BenchPod):
+            raise TypeError(f"{method}() does not take the pod: call {self.__name__}.{method}(args...), "
+                            f"with the function's own arguments only (the ones after the pod)")
+
+    def compile(self, *args: Any) -> CompiledSequence:
         """Compile with the sequence engine, without a pod: raises :class:`SequenceCompileError` at
         the bad line, returns the parameters and step count. A program with tasks is also planned with its default
         arguments, so two cursors sharing a pin raise :class:`SequenceResourceError` (BP0114) as on the pod (pins named in the wiring profile need ``timeline(wiring=...)``). Needs ``pip install
         'embeddedci[sequences]'``."""
         __tracebackhide__ = True
+        self._refuse_pod("compile", args)
         doc = load_engine().compile(self._program.source, self._program.line_offset)
         _raise_if_error(doc, self._program)
         if re.search(r"\bwith\s+task\(", self._program.source):
@@ -413,7 +423,7 @@ class OnPodFunction:
                             steps=int(doc.get("steps") or 0), prog_bytes=int(doc.get("prog_bytes") or 0))
 
     def _check_resources(self) -> None:
-        """Two cursors sharing a pin, bus or rail (BP0114) is found by the planner, so ``check()`` plans the
+        """Two cursors sharing a pin, bus or rail (BP0114) is found by the planner, so ``compile()`` plans the
         program with its default arguments (a required parameter or a name only the wiring knows skips this)."""
         __tracebackhide__ = True
         try:
@@ -437,6 +447,7 @@ class OnPodFunction:
         a program the pod would refuse at prepare. Needs ``pip install 'embeddedci[sequences]'``.
         Print it for a table."""
         __tracebackhide__ = True
+        self._refuse_pod("plan", args)
         arguments = self._program.bind(args, kwargs)
         w: Dict[str, Any] = {}
         if wiring is not None:
@@ -483,7 +494,8 @@ class OnPodFunction:
         :class:`SequenceSimulationError` for an input the program needs and ``inputs`` lacks. Needs ``pip
         install 'embeddedci[sequences]'``."""
         __tracebackhide__ = True
-        from .simulate import Simulation
+        self._refuse_pod("simulate", args)
+        from .simulate import Simulation, SequenceSimulationError
 
         arguments = self._program.bind(args, kwargs)
         w: Dict[str, Any] = wiring_map(wiring) if wiring is not None else {}
@@ -497,7 +509,13 @@ class OnPodFunction:
         _raise_if_error(doc, self._program)
         sim = Simulation(self._program.source, doc, arguments, wiring=w, inputs=inputs, replies=replies,
                          options=self.options, timeout=self.timeout, line_offset=shift)
-        result = SequenceResult.from_json(sim.run(), source=self._program.source)
+        try:
+            run_doc = sim.run()
+        except SequenceSimulationError as exc:
+            # the simulator counts lines in the program text: say the user's file line
+            text = re.sub(r"\bline (\d+)\b", lambda m: f"line {int(m.group(1)) + shift}", str(exc), count=1)
+            raise SequenceSimulationError(text) from None
+        result = SequenceResult.from_json(run_doc, source=self._program.source)
         result.simulated = True
         result.name, result.args, result.wiring_names = self._program.name, dict(arguments), dict(w)
         result.options = dict(self.options)
@@ -572,22 +590,43 @@ def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
 
 def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileError:
     filename, line = program.where(exc.line)
-    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=pod_words(exc.fix),
+    message, fix = exc.message, exc.fix
+    if message.count("`") % 2 == 1 and fix.startswith("`"):
+        # the engine split one sentence at its closing backtick: put it back together
+        message, fix = message + fix, ""
+    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=polish(fix),
                               code=exc.code)
+    if "has no argument" in message and program.linemap is None:
+        try:
+            from .engine import load_engine
+            engine = load_engine()
+            _, hint = keyword_hint(message, program.source, exc.line - program.line_offset, exc.col, engine.compile)
+            if hint:
+                kw["fix"] = hint
+        except Exception:
+            pass
     v = exc.values
     if exc.name == SCHEDULE_CONFLICT:
-        return SequenceScheduleError(pod_words(exc.message), step=_int(v.get("step")), other=_int(v.get("other")),
+        message, kw["fix"] = schedule_message(v)
+        return SequenceScheduleError(message, step=_int(v.get("step")), other=_int(v.get("other")),
                                      resource=str(v.get("resource") or ""), **kw)
     if exc.name == RESOURCE_SHARED:
         other_line = v.get("other_line")
+        who = lambda t: "the body" if t in ("", "body") else f"task {t}"        # noqa: E731
+        other_line_no = v.get("other_line")
+        message = (f"{who(str(v.get('task') or ''))} and {who(str(v.get('other_task') or ''))} both use "
+                   f"{v.get('resource')}"
+                   + (f" (lines {line} and {other_line_no})" if other_line_no else "")
+                   + ": only one of them may while both run")
         return SequenceResourceError(
-            exc.message, step=_int(v.get("step")), other=_int(v.get("other")), resource=str(v.get("resource") or ""),
+            message, step=_int(v.get("step")), other=_int(v.get("other")), resource=str(v.get("resource") or ""),
             task=str(v.get("task") or ""), other_task=str(v.get("other_task") or ""),
             other_line=other_line if isinstance(other_line, int) and not isinstance(other_line, bool) else 0, **kw)
     if exc.name == LEVEL_NOT_MET:
-        return SequenceLevelError(exc.message, step=_int(v.get("step")), level=str(v.get("level") or ""),
+        kw["fix"] = level_fix(str(v.get("required") or ""))
+        return SequenceLevelError(polish(exc.message), step=_int(v.get("step")), level=str(v.get("level") or ""),
                                   required=str(v.get("required") or ""), **kw)
-    return SequenceCompileError(pod_words(exc.message), **kw)
+    return SequenceCompileError(polish(message), **kw)
 
 
 def _int(v: Any) -> int:
@@ -598,32 +637,33 @@ def _int(v: Any) -> int:
 def on_pod(fn: Callable[..., Any]) -> OnPodFunction: ...
 @overload
 def on_pod(*, faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
-           async_: Optional[bool] = None, require: Union[str, float, None] = None, trigger_out: Any = None,
+           require: Union[str, float, None] = None, trigger_out: Any = None,
            mark_steps: Any = None, allow_overlap: Optional[bool] = None, capture: Any = None,
            start_on: Any = None, start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
-           link_timeout: Any = AUTO) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
+           link_timeout: Any = AUTO, max_misses: Optional[int] = None) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
 
 
 def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[str, Any]] = None,
-           timeout: Optional[float] = None, async_: Optional[bool] = None, require: Union[str, float, None] = None,
+           timeout: Optional[float] = None, require: Union[str, float, None] = None,
            trigger_out: Any = None, mark_steps: Any = None, allow_overlap: Optional[bool] = None,
            capture: Any = None, start_on: Any = None, start_timeout: Optional[float] = None,
-           safe_state_on: Optional[str] = None, link_timeout: Any = AUTO) -> Any:
+           safe_state_on: Optional[str] = None, link_timeout: Any = AUTO, max_misses: Optional[int] = None,
+           **private: Any) -> Any:
     """Make a function run on the pod. The first parameter is the pod (``bp``); calling the
     function runs it and returns a :class:`~embeddedci.benchpod.SequenceResult`.
 
     Options (all optional)::
 
-        @on_pod(faults={"bus": "warn"}, timeout=10 * s, async_=None)
+        @on_pod(faults={"bus": "warn"}, timeout=10 * s, max_misses=2)
 
     * ``faults``: the function-level fault policy (``{"bench": "retry(2)", "expect": "fail"}``; see
       the module :mod:`~embeddedci.benchpod.sequences.faults`)
     * ``timeout``: the longest body time in seconds (default 60, at most 600)
-    * ``async_``: ``True`` runs it as a start-and-poll run, ``False`` waits for one reply, ``None``
-      (default) picks by ``timeout``: async over 5 s on the cloud or 60 s elsewhere
+    * ``max_misses``: up to this many ``timing`` faults (a bounded step that started late) are warnings and the
+      next one fails the test; the same as ``faults={"timing": timing(max_misses=N)}``
     * ``require``: ``"bounded"`` refuses the run (``BP0111``, :class:`SequenceLevelError`, at the
       step's line) when a body step would run best effort; ``"hard"`` when one would run below
-      hard (gateware 70 and later). See "Timing levels" and "Hard timing" in the user guide
+      hard (pod firmware 4.1.0 or later). See "Timing levels" and "Hard timing" in the user guide
     * ``trigger_out``: a pin that gets a 1 us pulse at t0, for a scope or logic analyzer
     * ``mark_steps``: a pin that toggles with every timed body step
     * ``allow_overlap``: ``True`` runs steps that collide on one resource (``BP0110``,
@@ -652,7 +692,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     ``bp.can.wait_for(id, timeout=...)`` and ``bp.wait_for(condition, timeout=..., every=...)`` wait the same way
     for serial traffic and a condition. The pod also decides: ``if`` / ``elif`` / ``else``, ``for i in
     range(...)``, ``while`` inside ``with deadline(T, fault=True):`` (``from embeddedci.benchpod.pod import
-    deadline``), ``break``, ``continue`` and variables (pod firmware with ``sequence_flow``; "Control flow" in
+    deadline``), ``break``, ``continue`` and variables (pod firmware 4.1.0 or later; "Control flow" in
     the user guide).
 
     Examples (more in the user guide, "Timed sequences")::
@@ -691,6 +731,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     file (a test module, a script). For text built at run time use :func:`on_pod_source`.
     """
 
+    async_, faults = _private_options(private, faults, max_misses)
     parse_capture(capture)                 # a bad option fails where it is written
 
     def wrap(f: Callable[..., Any]) -> OnPodFunction:
@@ -710,15 +751,30 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     return wrap(fn) if fn is not None else wrap
 
 
+def _private_options(private: Dict[str, Any], faults: Optional[Mapping[str, Any]],
+                     max_misses: Optional[int]) -> Tuple[Optional[bool], Optional[Mapping[str, Any]]]:
+    """``async_`` is not public (the SDK starts and polls a run that is planned to be long) but still accepted;
+    ``max_misses=N`` is the timing action ``timing(max_misses=N)``."""
+    async_ = private.pop("async_", None)
+    if private:
+        raise TypeError(f"on_pod() got an unexpected keyword argument {next(iter(private))!r}")
+    if max_misses is not None:
+        if faults and "timing" in faults:
+            raise ValueError("max_misses= and faults={'timing': ...} both set the timing action: use one")
+        faults = {**(faults or {}), "timing": _faults.timing(max_misses=max_misses)}
+    return async_, faults
+
+
 def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int = 0,
                   faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
-                  async_: Optional[bool] = None, require: Union[str, float, None] = None, trigger_out: Any = None,
+                  require: Union[str, float, None] = None, trigger_out: Any = None,
                   mark_steps: Any = None, allow_overlap: Optional[bool] = None,
                   capture: Any = None, start_on: Any = None,
                   start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
-                  link_timeout: Any = AUTO) -> OnPodFunction:
+                  link_timeout: Any = AUTO, max_misses: Optional[int] = None, **private: Any) -> OnPodFunction:
     """The same as :func:`on_pod` for source text: a string, or a file the web app or CLI saved.
     ``filename`` and ``line_offset`` say where the text lives, so errors point there."""
+    async_, faults = _private_options(private, faults, max_misses)
     text = textwrap.dedent(source)
     tree = ast.parse(text)
     fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef)), None)
@@ -773,7 +829,7 @@ def _require_sequences(bp: Any) -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"timed sequences need newer pod firmware (this pod runs {fw}): update it with "
+            f"timed sequences need pod firmware 4.1.0 or later (this pod runs {fw}): update it with "
             "`benchpod flash-self`", cmd="sequence", feature="sequences", firmware_version=fw)
 
 
@@ -792,7 +848,7 @@ def _require_timing(bp: Any, options: Mapping[str, Any]) -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"start_on needs newer pod firmware (this pod runs {fw}): update it with `benchpod flash-self`, "
+            f"start_on needs pod firmware 4.1.0 or later (this pod runs {fw}): update it with `benchpod flash-self`, "
             "or leave start_on out",
             cmd="sequence", feature="sequence_wait", firmware_version=fw)
     options = {k: v for k, v in options.items() if k not in ("start_on", "start_timeout_ms")}
@@ -803,7 +859,7 @@ def _require_timing(bp: Any, options: Mapping[str, Any]) -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"the sequence options {', '.join(sorted(options))} need newer pod firmware (this pod runs "
+            f"the sequence options {', '.join(sorted(options))} need pod firmware 4.1.0 or later (this pod runs "
             f"{fw}): update it with `benchpod flash-self`, or leave the options out",
             cmd="sequence", feature="sequence_timing", firmware_version=fw)
 
@@ -870,8 +926,8 @@ def _require_tasks(bp: Any, program: "Program") -> None:
 
     fw = getattr(caps, "firmware_version", "") or "unknown"
     raise UnsupportedFeatureError(
-        f"this sequence uses `with task(...)` ({', '.join(used)}), which needs newer pod firmware with "
-        f"`sequence_tasks` (this pod runs {fw}): update it with `benchpod flash-self`, or write the sequence "
+        f"this sequence uses `with task(...)` ({', '.join(used)}), which needs pod firmware 4.1.0 or later "
+        f"(this pod runs {fw}): update it with `benchpod flash-self`, or write the sequence "
         f"without tasks",
         cmd="sequence", feature="sequence_tasks", firmware_version=fw)
 
@@ -900,7 +956,7 @@ def _require_safety(bp: Any, program: "Program", options: Mapping[str, Any]) -> 
 
     fw = getattr(bp.capabilities, "firmware_version", "") or "unknown"
     raise UnsupportedFeatureError(
-        f"this sequence uses {', '.join(used)}, which needs newer pod firmware with `sequence_safety` (this pod "
+        f"this sequence uses {', '.join(used)}, which needs pod firmware 4.1.0 or later (this pod "
         f"runs {fw}): update it with `benchpod flash-self`, or leave them out",
         cmd="sequence", feature="sequence_safety", firmware_version=fw)
 
@@ -916,7 +972,7 @@ def _require_capture(bp: Any) -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"a capture during a run (capture=) needs newer pod firmware (this pod runs {fw}): update it with "
+            f"a capture during a run (capture=) needs pod firmware 4.1.0 or later (this pod runs {fw}): update it with "
             "`benchpod flash-self`, or leave capture out",
             cmd="sequence", feature="sequence_capture", firmware_version=fw)
 
@@ -935,7 +991,7 @@ def _require_waits(bp: Any, program: "Program") -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"bp.wait_for needs newer pod firmware (this pod runs {fw}): update it with `benchpod flash-self`",
+            f"bp.wait_for needs pod firmware 4.1.0 or later (this pod runs {fw}): update it with `benchpod flash-self`",
             cmd="sequence", feature="sequence_wait", firmware_version=fw)
 
 
@@ -1003,7 +1059,7 @@ def _require_flow(bp: Any, program: "Program") -> None:
 
     fw = getattr(caps, "firmware_version", "") or "unknown"
     raise UnsupportedFeatureError(
-        f"this sequence uses {', '.join(used)}, which needs newer pod firmware with `sequence_flow` (this pod "
+        f"this sequence uses {', '.join(used)}, which needs pod firmware 4.1.0 or later (this pod "
         f"runs {fw}): update it with `benchpod flash-self`, or write the sequence without them",
         cmd="sequence", feature="sequence_flow", firmware_version=fw)
 

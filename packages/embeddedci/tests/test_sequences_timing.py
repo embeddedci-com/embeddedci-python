@@ -227,7 +227,7 @@ def test_a_schedule_conflict_is_a_program_error_at_the_steps_line():
     assert isinstance(e, SequenceCompileError) and e.code == "BP0110"
     assert (e.step, e.other, e.resource) == (1, 0, "fpga")
     assert e.filename == __file__ and e.line == blip.line_offset + 5
-    assert "collides with step 0 on fpga" in str(e) and "allow_overlap=True" in str(e)
+    assert "too close" in str(e) and "allow_overlap=True" in str(e)
     assert traceback.extract_tb(e.__traceback__)[-1].filename == __file__
     assert traceback.extract_tb(e.__traceback__)[-1].lineno == blip.line_offset + 5
 
@@ -312,7 +312,7 @@ def test_the_timeline_reports_a_schedule_conflict_at_its_line():
         tight.plan(wiring=WIRING)
     e = ei.value
     assert (e.step, e.other, e.resource) == (2, 0, "fpga") and e.line == tight.line_offset + 5
-    assert e.filename == __file__ and "collides with step 0 on fpga" in str(e) and e.code == "BP0110"
+    assert e.filename == __file__ and "come 1 us apart" in str(e) and "need 17 us" in str(e) and e.code == "BP0110"
     assert traceback.extract_tb(e.__traceback__)[-1].lineno == tight.line_offset + 5
 
     @on_pod(allow_overlap=True)
@@ -432,7 +432,7 @@ def test_hard_step_fields_and_the_fpga_timing_in_the_result():
                                    "max_masked_ns": 0, "fpga": fpga}}
     r = blip(bp)
     a, b = r.steps
-    assert a.level == "hard" and a.hard and not a.bounded and a.fpga_ts == 24000720 and b.fpga_ts == 48000720
+    assert a.level == "hard" and a.hard and not a.bounded and a.fpga_ticks == 24000720 and b.fpga_ticks == 48000720
     assert a.late_ns == 30 and a.masked == 0 and not a.ran_bounded and not a.guarantee_broken
     t = r.timing
     assert t.hard_steps == 2 and t.bounded_steps == 0 and t.fpga.clk_hz == 24000000 and t.fpga.t0_ts == 720
@@ -501,7 +501,7 @@ def test_a_hard_step_that_ran_bounded_says_so():
          "late_ns": 5200, "effect_us": 1005.2, "masked_ns": 9000}
     from embeddedci.benchpod.sequences.result import SequenceStep
     s = SequenceStep.from_json(d)
-    assert s.hard and s.ran_bounded and s.guarantee_broken and s.fpga_ts is None
+    assert s.hard and s.ran_bounded and s.guarantee_broken and s.fpga_ticks is None
 
 
 def test_require_hard_is_sent_to_the_pod():
@@ -526,7 +526,7 @@ def test_a_saved_run_keeps_the_hard_fields(tmp_path):
     path = r.save(tmp_path / "hard.seq.json.gz")
     back = SequenceResult.load(path)
     a, b = back.steps
-    assert a.fpga_ts == 720 and a.guarantee_broken and a.hard and b.ran_bounded and b.fpga_ts is None
+    assert a.fpga_ticks == 720 and a.guarantee_broken and a.hard and b.ran_bounded and b.fpga_ticks is None
     assert back.faults[0].guarantee_broken
     assert back.timing.hard_steps == 2 and back.timing.fpga.t0_ts == 720 and back.timing.fpga.gap_ns == 8000
     assert back.timing.fpga.ppm == pytest.approx(39.2)

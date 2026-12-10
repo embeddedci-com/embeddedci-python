@@ -88,10 +88,10 @@ def last_run(p):
 # -- the run options ------------------------------------------------------------------------------------
 
 def test_the_safety_and_start_options_reach_the_pod(pod):
-    call("run_sequence", steps="all", source=LONG, safe_state_on="any_fault", link_timeout=5, require="hard")
+    call("run_sequence", steps="all", source=LONG, safe_state_on="any_fault", link_timeout_s=5, require="hard")
     run = last_run(pod)
     assert run.get("safe_state_on") == "any_fault" and run.get("link_timeout_ms") == 5000 and run.get("require") == "hard"
-    call("run_sequence", steps="all", source=LONG, link_timeout=0)
+    call("run_sequence", steps="all", source=LONG, link_timeout_s=0)
     assert last_run(pod).get("link_timeout_ms") == 0
     call("run_sequence", steps="all", source=SAFE, start_on="READY", start_timeout_s=0.05)
     run = last_run(pod)
@@ -101,7 +101,7 @@ def test_the_safety_and_start_options_reach_the_pod(pod):
 
 
 def test_the_link_timeout_is_sent_for_polled_runs_only(pod):
-    call("run_sequence", steps="all", source=SAFE, link_timeout=5)               # a short run is one request: no heartbeat
+    call("run_sequence", steps="all", source=SAFE, link_timeout_s=5)               # a short run is one request: no heartbeat
     assert "link_timeout_ms" not in last_run(pod)
 
 
@@ -115,7 +115,7 @@ def test_bad_option_values_are_tool_errors(pod):
     with pytest.raises(ToolError, match="start_timeout_s needs start_on"):
         call("run_sequence", steps="all", source=SAFE, start_timeout_s=1)
     with pytest.raises(ToolError, match="invalid argument"):
-        call("run_sequence", steps="all", source=SAFE, link_timeout=0.1)       # 0.2 to 600 seconds, or 0
+        call("run_sequence", steps="all", source=SAFE, link_timeout_s=0.1)       # 0.2 to 600 seconds, or 0
     with pytest.raises(ToolError):
         call("run_sequence", steps="all", source=SAFE, safe_state_on="never")
     with pytest.raises(ToolError, match="start_timeout_s needs start_on"):
@@ -162,8 +162,10 @@ def test_a_tripped_run_returns_monitors_safe_state_max_duration_and_a_summary(po
 
 def test_the_timing_section_has_the_load_misses_fpga_and_yield_info(pod):
     pod.result_extra = RESULT_EXTRA
-    r = call("run_sequence", steps="all", source=SAFE, faults={"timing": "warn", "monitor": "warn", "max_duration": "warn"})
+    r = call("run_sequence", steps="all", detail="debug", source=SAFE, faults={"timing": "warn", "monitor": "warn", "max_duration": "warn"})
     t = r["timing"]
+    plain = call("run_sequence", steps="all", source=SAFE, faults={"timing": "warn", "monitor": "warn", "max_duration": "warn"})["timing"]
+    assert "yield_info" not in plain and "lead_min_ns" not in plain.get("fpga", {}) and plain["fpga"]["ppm"] == 39.2
     assert (t.get("hard_steps"), t.get("misses"), t.get("max_misses"), t.get("load_pct"), t.get("monitor_us"), t.get("yields")) == \
         (1, 3, 2, 72.5, 780.0, 4)
     assert t.get("fpga").get("ppm") == 39.2 and t.get("fpga").get("lead_min_ns") == 2100 and t.get("fpga").get("lead_min_step") == 2
