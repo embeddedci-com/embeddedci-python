@@ -137,6 +137,11 @@ def prepare() -> Any:
     return contextlib.nullcontext()
 
 
+def setup() -> Any:
+    """Removed: ``setup()`` is now :func:`prepare`. Kept so an old import fails with that hint."""
+    raise RuntimeError("setup() is now prepare(): write `with prepare():` (from embeddedci.benchpod import prepare)")
+
+
 def deadline(timeout: float, fault: bool = False) -> Any:
     """``with deadline(50 * ms):`` bounds a ``while`` loop (a ``while`` runs only inside one, so every
     sequence ends in a known time). When the time runs out the run goes on after the block; with

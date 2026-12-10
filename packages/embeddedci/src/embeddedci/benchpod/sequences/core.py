@@ -400,12 +400,21 @@ class OnPodFunction:
 
     # -- offline ------------------------------------------------------------------------
 
-    def compile(self) -> CompiledSequence:
+    def _refuse_pod(self, method: str, args: Tuple[Any, ...]) -> None:
+        """``fn.simulate(bp)`` is the call's habit (``fn(bp)``): say what to write instead of a bare TypeError."""
+        from .. import BenchPod
+
+        if args and isinstance(args[0], BenchPod):
+            raise TypeError(f"{method}() does not take the pod: call {self.__name__}.{method}(args...), "
+                            f"with the function's own arguments only (the ones after the pod)")
+
+    def compile(self, *args: Any) -> CompiledSequence:
         """Compile with the sequence engine, without a pod: raises :class:`SequenceCompileError` at
         the bad line, returns the parameters and step count. A program with tasks is also planned with its default
         arguments, so two cursors sharing a pin raise :class:`SequenceResourceError` (BP0114) as on the pod (pins named in the wiring profile need ``timeline(wiring=...)``). Needs ``pip install
         'embeddedci[sequences]'``."""
         __tracebackhide__ = True
+        self._refuse_pod("compile", args)
         doc = load_engine().compile(self._program.source, self._program.line_offset)
         _raise_if_error(doc, self._program)
         if re.search(r"\bwith\s+task\(", self._program.source):
@@ -414,7 +423,7 @@ class OnPodFunction:
                             steps=int(doc.get("steps") or 0), prog_bytes=int(doc.get("prog_bytes") or 0))
 
     def _check_resources(self) -> None:
-        """Two cursors sharing a pin, bus or rail (BP0114) is found by the planner, so ``check()`` plans the
+        """Two cursors sharing a pin, bus or rail (BP0114) is found by the planner, so ``compile()`` plans the
         program with its default arguments (a required parameter or a name only the wiring knows skips this)."""
         __tracebackhide__ = True
         try:
@@ -438,6 +447,7 @@ class OnPodFunction:
         a program the pod would refuse at prepare. Needs ``pip install 'embeddedci[sequences]'``.
         Print it for a table."""
         __tracebackhide__ = True
+        self._refuse_pod("plan", args)
         arguments = self._program.bind(args, kwargs)
         w: Dict[str, Any] = {}
         if wiring is not None:
@@ -484,6 +494,7 @@ class OnPodFunction:
         :class:`SequenceSimulationError` for an input the program needs and ``inputs`` lacks. Needs ``pip
         install 'embeddedci[sequences]'``."""
         __tracebackhide__ = True
+        self._refuse_pod("simulate", args)
         from .simulate import Simulation, SequenceSimulationError
 
         arguments = self._program.bind(args, kwargs)

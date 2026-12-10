@@ -94,7 +94,7 @@ step.effect                             # seconds from t0 until the change reach
 step.masked, step.late_ns               # how long interrupts were off; how late the write started
 step.overlapped_with, step.trigger        # an allow_overlap pair; a trigger_out step
 step.chained                            # moved after the previous step (no sleep or at before it)
-step.fpga_ts, step.ran_bounded         # hard steps: the effect on the FPGA counter; arm failed, ran bounded
+step.fpga_ticks, step.ran_bounded         # hard steps: the effect on the FPGA counter; arm failed, ran bounded
 step.guarantee_broken                   # a hard step off its plan by more than one FPGA clock
 t = r.timing                            # bounded_steps, hard_steps, max_late, max_late_step, max_masked, max_post
 t.fpga                                  # clk_hz, t0_ts, ppm, arm_ns, status_ns, slack_ns, prep_ns, check_ns, gap_ns, lead_min_ns, lead_min_step, broken
@@ -136,7 +136,7 @@ bound of its level.
 
 A step's `diagnostics` holds how the pod ran it: the executor's own numbers (masked interrupt time, FPGA
 timestamps, moved starts). They follow the firmware: read them to understand a run, do not build tests on
-them. `r.diagnostics` does the same for the whole run. The older `step.masked`, `step.fpga_ts` and the like
+them. `r.diagnostics` does the same for the whole run. The older `step.masked`, `step.fpga_ticks` and the like
 are the same values. `task_no` (and `other_task_no` on a possible conflict) is the task's number, for code that
 needs it; use the name otherwise.
 

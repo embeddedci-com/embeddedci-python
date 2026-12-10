@@ -46,6 +46,14 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
   returns `None`. Pods without the feature keep the old rule (only read-only commands are resent, any other
   raises `ConnectionClosedError` "may have run"). No option: it follows the pod's features. A send on a socket another
   thread closed is now a `ConnectionClosedError`, not a plain `TransportError`. See "Connection drops" in the README.
+- `step.fpga_ts` is `step.fpga_ticks` and `result.t0_edge_fpga_ts` is `result.t0_edge_fpga_ticks`: the attribute now
+  has the name `step.diagnostics` already used. Saved runs keep their file keys.
+- `step.value` of a read is the number (`1.6`, `0`/`1`) when the pod's reply is a single `{"value": n}`; the whole
+  reply is `step.reply` (a call with several fields keeps the dict in both). Saved runs still store it as `data`.
+- `from embeddedci.benchpod import setup` and `setup()` raise "setup() is now prepare()" instead of an ImportError.
+  (`setup` is not in `__all__`; a sequence source that still says `with setup():` compiles as before.)
+- `fn.simulate(bp)`, `fn.plan(bp)` and `fn.compile(bp)` say that they do not take the pod, and what to call.
+- `compile()`'s docstring no longer says `check()`.
 - A reused connection that the pod drops before any reply byte is no longer resent for commands that
   change state.
 

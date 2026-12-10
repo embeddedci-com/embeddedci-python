@@ -432,7 +432,7 @@ def test_hard_step_fields_and_the_fpga_timing_in_the_result():
                                    "max_masked_ns": 0, "fpga": fpga}}
     r = blip(bp)
     a, b = r.steps
-    assert a.level == "hard" and a.hard and not a.bounded and a.fpga_ts == 24000720 and b.fpga_ts == 48000720
+    assert a.level == "hard" and a.hard and not a.bounded and a.fpga_ticks == 24000720 and b.fpga_ticks == 48000720
     assert a.late_ns == 30 and a.masked == 0 and not a.ran_bounded and not a.guarantee_broken
     t = r.timing
     assert t.hard_steps == 2 and t.bounded_steps == 0 and t.fpga.clk_hz == 24000000 and t.fpga.t0_ts == 720
@@ -501,7 +501,7 @@ def test_a_hard_step_that_ran_bounded_says_so():
          "late_ns": 5200, "effect_us": 1005.2, "masked_ns": 9000}
     from embeddedci.benchpod.sequences.result import SequenceStep
     s = SequenceStep.from_json(d)
-    assert s.hard and s.ran_bounded and s.guarantee_broken and s.fpga_ts is None
+    assert s.hard and s.ran_bounded and s.guarantee_broken and s.fpga_ticks is None
 
 
 def test_require_hard_is_sent_to_the_pod():
@@ -526,7 +526,7 @@ def test_a_saved_run_keeps_the_hard_fields(tmp_path):
     path = r.save(tmp_path / "hard.seq.json.gz")
     back = SequenceResult.load(path)
     a, b = back.steps
-    assert a.fpga_ts == 720 and a.guarantee_broken and a.hard and b.ran_bounded and b.fpga_ts is None
+    assert a.fpga_ticks == 720 and a.guarantee_broken and a.hard and b.ran_bounded and b.fpga_ticks is None
     assert back.faults[0].guarantee_broken
     assert back.timing.hard_steps == 2 and back.timing.fpga.t0_ts == 720 and back.timing.fpga.gap_ns == 8000
     assert back.timing.fpga.ppm == pytest.approx(39.2)

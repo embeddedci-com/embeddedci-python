@@ -385,3 +385,16 @@ def test_a_long_planned_body_goes_async_by_itself_when_the_engine_is_there():
     slow(bp)
     runs = [q["async"] for q in pod.requests if q.get("op") == "run"]
     assert runs == [False, True]
+
+
+def test_compile_plan_and_simulate_refuse_the_pod_with_a_hint():
+    import pytest
+    from embeddedci.benchpod import BenchPod
+
+    @on_pod
+    def blink(bp):
+        bp.gpio(1).high()
+    pod = BenchPod.__new__(BenchPod)                 # only the type matters: nothing is sent
+    for method in ("compile", "plan", "simulate"):
+        with pytest.raises(TypeError, match=rf"{method}\(\) does not take the pod: call blink\.{method}\(args"):
+            getattr(blink, method)(pod)

@@ -38,7 +38,7 @@ r.timing.hard_steps, r.timing.fpga.ppm      # 3, 39.2
 ```
 
 What the result says about a hard step: `level="hard"`, `late_ns` from the FPGA timestamp (the edge
-against the plan), `effect` (the plan plus `late_ns`), `fpga_ts` (the effect on the FPGA counter, in
+against the plan), `effect` (the plan plus `late_ns`), `fpga_ticks` (the effect on the FPGA counter, in
 24 MHz clocks, on the same scale as `timing.fpga.t0_ts`) and `masked` of 0. `r.timing` adds
 `hard_steps` (`bounded_steps` counts the bounded ones only) and `fpga`, an `FpgaTiming` with `clk_hz`,
 `t0_ts`, `ppm` and the executor's own times over the hard steps, in nanoseconds: the longest arm

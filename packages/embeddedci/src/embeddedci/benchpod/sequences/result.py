@@ -28,6 +28,13 @@ def _ns(ns: Any) -> Optional[float]:
     return None if ns is None else float(ns) / 1e9
 
 
+def _read_value(data: Any) -> Any:
+    """A step's ``value``: the number of a single-value reply (``{"value": 1.6}``), else the reply itself."""
+    if isinstance(data, Mapping) and set(data) == {"value"} and isinstance(data["value"], (int, float)):
+        return data["value"]
+    return data
+
+
 def _opt_int(v: Any) -> Optional[int]:
     return None if v is None or isinstance(v, bool) else int(v)
 
@@ -158,7 +165,12 @@ class SequenceStep:
     end: Optional[float] = None
     late: Optional[float] = None
     ok: bool = True
+    #: What the step returned: the number of a read (an ADC read in volts, a pin read as 0 or 1) and of a
+    #: call that reports one value, else the call's reply (see ``reply``).
     value: Any = None
+    #: The pod's whole reply for the step (a dict such as ``{"value": 1.6}`` or ``bp.power_status()``'s fields);
+    #: None when the call had no reply. ``value`` is ``reply["value"]`` when that is the only key.
+    reply: Any = None
     #: True when the pod ran the whole command at the step's deadline (a best-effort step).
     unsplit: bool = False
     #: The timing level of a body step: ``"hard"`` (the FPGA applies frames armed before the deadline,
@@ -178,7 +190,7 @@ class SequenceStep:
     late_ns: Optional[int] = None
     #: Hard steps: when the effect happened on the FPGA's counter, in 24 MHz clocks, on the same scale as
     #: ``timing.fpga.t0_ts``; None for other steps (and for a hard step that ran bounded).
-    fpga_ts: Optional[int] = None
+    fpga_ticks: Optional[int] = None
     #: A hard step whose arm failed or came too late: it ran bounded instead, late (``level`` stays
     #: ``"hard"``). The run has a ``timing`` fault with ``guarantee_broken`` for it.
     ran_bounded: bool = False
@@ -215,14 +227,14 @@ class SequenceStep:
     edge: str = ""
     timeout: Optional[float] = None
     #: A wait that saw its edge: when the edge happened, seconds since t0 (on the FPGA's clock when
-    #: ``fpga_ts`` is set), and how long the wait took from setting the edge latch, seconds.
+    #: ``fpga_ticks`` is set), and how long the wait took from setting the edge latch, seconds.
     event_time: Optional[float] = None
     waited: Optional[float] = None
     #: A wait whose edge the pod saw later than its detection time (a step before the wait raised the pin
     #: early in its write): the steps after the wait moved by this much, seconds.
     seen_late: Optional[float] = None
     #: A wait whose edge time is when the pod saw the edge, because the FPGA sync edges failed
-    #: (``fpga_ts`` is None).
+    #: (``fpga_ticks`` is None).
     edge_from_poll: bool = False
     #: The first step after a wait (or after ``start_on``'s edge) that was planned closer than the reaction
     #: time and moved to it (``planned`` is the moved time).
@@ -258,7 +270,7 @@ class SequenceStep:
 
     #: The fields that describe how the pod's executor ran the step, not what the test asked for. They can change
     #: with the firmware; :attr:`diagnostics` lists them.
-    _DIAGNOSTIC = ("unsplit", "resource", "effect", "masked", "late_ns", "fpga_ts", "ran_bounded", "guarantee_broken",
+    _DIAGNOSTIC = ("unsplit", "resource", "effect", "masked", "late_ns", "fpga_ticks", "ran_bounded", "guarantee_broken",
                    "overlapped_with", "chained", "capture_missed", "seen_late", "edge_from_poll", "after_edge",
                    "after_decision", "anchor", "iter", "task_no", "measured_end", "measured_ok", "tol")
 
@@ -272,7 +284,7 @@ class SequenceStep:
                 continue                     # ``late`` already has the nanoseconds
             v = getattr(self, name)
             if v not in (None, False, 0, 0.0, "", ()):
-                out["fpga_ticks" if name == "fpga_ts" else name] = v
+                out[name] = v
         return out
 
     def __repr__(self) -> str:
@@ -309,10 +321,10 @@ class SequenceStep:
         return cls(**waitkw, **flowkw, after_edge=d.get("after_edge") is True, i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
                    section=_section(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
                    started=_sec(d.get("issued_us")), end=_sec(d.get("end_us")),
-                   late=late, ok=d.get("ok", True) is not False, value=d.get("data"),
+                   late=late, ok=d.get("ok", True) is not False, value=_read_value(d.get("data")), reply=d.get("data"),
                    unsplit=bool(d.get("unsplit", False)), level="wait" if wait else str(d.get("level", "") or ""),
                    resource=str(d.get("resource", "") or ""), effect=_sec(d.get("effect_us")),
-                   masked=_ns(d.get("masked_ns")), late_ns=late_ns, fpga_ts=_opt_int(d.get("fpga_ts")),
+                   masked=_ns(d.get("masked_ns")), late_ns=late_ns, fpga_ticks=_opt_int(d.get("fpga_ts")),
                    ran_bounded=d.get("ran_bounded") is True, guarantee_broken=d.get("guarantee_broken") is True,
                    overlapped_with=_opt_int(d.get("conflict_with")), trigger=bool(d.get("trigger", False)),
                    chained=bool(d.get("chained", False)), raw=dict(d))
@@ -516,7 +528,7 @@ class YieldInfo:
 @dataclass
 class FpgaTiming:
     """``result.timing.fpga``: the FPGA clock of a run with hard steps. ``clk_hz`` is its rate (24 MHz),
-    ``t0_ts`` where t0 falls on its counter (the scale of a step's ``fpga_ts``), ``ppm`` its rate
+    ``t0_ts`` where t0 falls on its counter (the scale of a step's ``fpga_ticks``), ``ppm`` its rate
     against the sequence clock. The ``*_ns`` fields are the executor's own times over the hard steps,
     in nanoseconds: the longest arm (``arm_ns``) and status read (``status_ns``), the least time left
     between an arm's end and its edge (``slack_ns``), the longest preparation of a step (``prep_ns``)
@@ -928,8 +940,8 @@ class SequenceResult:
     #: Tasks (pod firmware 4.1.0 or later): each ``with task(...)`` of the run, in source order
     #: (``tasks[k].number == k + 1``); ``tasks["heartbeat"]`` finds one by name. Empty for a program without tasks.
     tasks: List["SequenceTask"] = field(default_factory=list)
-    #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ts``), for a ``start_on`` run that saw it.
-    t0_edge_fpga_ts: Optional[int] = None
+    #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ticks``), for a ``start_on`` run that saw it.
+    t0_edge_fpga_ticks: Optional[int] = None
     #: Measured runs: the capture the pod took during the run (traces with t0), None without ``capture=``.
     capture: Optional["SequenceCapture"] = None
     #: Why the verdict is ``inconclusive`` (empty otherwise).
@@ -973,7 +985,7 @@ class SequenceResult:
                    steps_truncated=StepsTruncated.from_json(trunc) if isinstance(trunc, dict) else None,
                    steps_cut=int(doc.get("steps_cut", 0) or 0), t0_source=str(doc.get("t0_source", "timer") or "timer"),
                    start_on=StartOn.from_json(so) if isinstance(so, dict) else None,
-                   t0_edge_fpga_ts=_opt_int(doc.get("t0_edge_fpga_ts")), capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
+                   t0_edge_fpga_ticks=_opt_int(doc.get("t0_edge_fpga_ts")), capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
                    timing=SequenceTiming.from_json(timing) if isinstance(timing, dict) else None,
                    trigger_out=TriggerOut.from_json(trig) if isinstance(trig, dict) else None,
                    mark_steps=_opt_int(mark.get("la")) if isinstance(mark, dict) else None,

@@ -155,9 +155,9 @@ def test_a_wait_step_and_a_start_on_result_have_their_fields():
     s = w[0]
     assert (s.la, s.edge) == (2, "rising") and s.timeout == pytest.approx(0.01)
     assert s.event_time == pytest.approx(1203.5e-6) and s.waited == pytest.approx(1199.5e-6)
-    assert s.seen_late == pytest.approx(2.5e-6) and s.fpga_ts == 28884 and not s.edge_from_poll
+    assert s.seen_late == pytest.approx(2.5e-6) and s.fpga_ticks == 28884 and not s.edge_from_poll
     assert r.steps[0].is_wait is False and r.steps[0].after_edge is True
-    assert r.t0_source == "start_on" and r.t0_edge_fpga_ts == 123456789012
+    assert r.t0_source == "start_on" and r.t0_edge_fpga_ticks == 123456789012
     so = r.start_on
     assert isinstance(so, StartOn) and (so.la, so.edge, so.seen) == (6, "rising", True)
     assert so.timeout == pytest.approx(10.0) and so.waited == pytest.approx(3.4e-3)
@@ -171,7 +171,7 @@ def test_a_wait_step_and_a_start_on_result_have_their_fields():
 def test_a_run_without_start_on_has_a_timer_t0():
     pod, bp = make()
     r = handshake(bp)
-    assert r.t0_source == "timer" and r.start_on is None and r.t0_edge_fpga_ts is None and r.waits[0].event_time is None
+    assert r.t0_source == "timer" and r.start_on is None and r.t0_edge_fpga_ticks is None and r.waits[0].event_time is None
     assert "note" not in r.table() and not r.table().startswith("t0:")
 
 
@@ -184,7 +184,7 @@ def test_an_edge_from_the_poll_and_a_timed_out_wait_are_said():
          "planned_us": 1500, "issued_us": 1503, "end_us": 6503, "ok": False}],
         "t0_source": "start_on", "start_on": {"la": 6, "edge": "falling", "timeout_us": 1000, "seen": False}})
     a, b = r.waits
-    assert a.edge_from_poll and a.fpga_ts is None and a.event_time == pytest.approx(1490e-6)
+    assert a.edge_from_poll and a.fpga_ticks is None and a.event_time == pytest.approx(1490e-6)
     assert not b.ok and b.event_time is None
     text = r.table()
     assert "(pod's poll time)" in text and "no falling edge on LA2 within 5 ms" in text
@@ -199,7 +199,7 @@ def test_a_saved_run_keeps_the_wait_fields(tmp_path):
     r = handshake(bp)
     path = r.save(tmp_path / "w.seq.json.gz")
     back = SequenceResult.load(path)
-    assert back.t0_source == "start_on" and back.t0_edge_fpga_ts == 99
+    assert back.t0_source == "start_on" and back.t0_edge_fpga_ticks == 99
     assert (back.start_on.la, back.start_on.edge, back.start_on.seen) == (6, "edge", True)
     assert back.start_on.waited == pytest.approx(50e-6)
     w = back.waits[0]
