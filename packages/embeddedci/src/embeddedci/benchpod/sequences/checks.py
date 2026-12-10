@@ -30,20 +30,35 @@ class StepRef:
 
     by: str
     ref: Union[int, str]
+    #: Control flow: the occurrence of the step, by its iteration numbers (``(2,)`` is the third pass of the
+    #: loop around it); None is the first one.
+    iteration: Optional[Tuple[int, ...]] = None
 
 
-def step(ref: Union[int, str]) -> StepRef:
-    """The step with this index (``step(4)``), or the first step of this call (``step("power_on")``)."""
+def _iteration(iter: Any) -> Optional[Tuple[int, ...]]:
+    if iter is None:
+        return None
+    if isinstance(iter, int) and not isinstance(iter, bool):
+        return (iter,)
+    if isinstance(iter, (tuple, list)) and all(isinstance(x, int) and not isinstance(x, bool) for x in iter):
+        return tuple(iter)
+    raise ValueError(f"iter is an iteration number (2) or one per loop around the step ((1, 0)), got {iter!r}")
+
+
+def step(ref: Union[int, str], *, iter: Any = None) -> StepRef:
+    """The step with this index (``step(4)``), or the first step of this call (``step("power_on")``). A step
+    in a loop has one occurrence per pass: the first one, or with ``iter=2`` (``iter=(1, 0)`` in nested
+    loops, outermost first) the one in that pass."""
     if isinstance(ref, bool) or not isinstance(ref, (int, str)):
         raise ValueError(f"step() takes a step index or a call name, got {ref!r}")
-    return StepRef("index" if isinstance(ref, int) else "name", ref)
+    return StepRef("index" if isinstance(ref, int) else "name", ref, _iteration(iter))
 
 
-def line(n: int) -> StepRef:
-    """The first step on line ``n`` of the function's file: ``after=line(12)``."""
+def line(n: int, *, iter: Any = None) -> StepRef:
+    """The first step on line ``n`` of the function's file: ``after=line(12)`` (``iter=`` as for :func:`step`)."""
     if isinstance(n, bool) or not isinstance(n, int):
         raise ValueError(f"line() takes a line number, got {n!r}")
-    return StepRef("line", n)
+    return StepRef("line", n, _iteration(iter))
 
 
 @dataclass
@@ -163,6 +178,8 @@ def _time(result: Any, ref: Any) -> float:
     for s in result.steps:
         if s.section != "body":
             continue
+        if ref.iteration is not None and tuple(getattr(s, "iter", ()) or ()) != ref.iteration:
+            continue
         if ref.by == "index" and s.i == ref.ref:
             found = s
         elif ref.by == "line" and s.line == ref.ref:
@@ -173,7 +190,8 @@ def _time(result: Any, ref: Any) -> float:
         if found is not None:
             break
     if found is None:
-        raise ValueError(f"no step matches {ref.by} {ref.ref!r}")
+        at = f" in iteration {ref.iteration}" if ref.iteration is not None else ""
+        raise ValueError(f"no step matches {ref.by} {ref.ref!r}{at}")
     for v in (found.measured, found.effect, found.issued, found.planned):
         if v is not None:
             return float(v)
@@ -371,5 +389,5 @@ def _ref_text(after: Any) -> str:
     if after is None:
         return "t0"
     if isinstance(after, StepRef):
-        return f"{after.by} {after.ref}"
+        return f"{after.by} {after.ref}" + (f" (iteration {after.iteration})" if after.iteration is not None else "")
     return _fmt(float(after))

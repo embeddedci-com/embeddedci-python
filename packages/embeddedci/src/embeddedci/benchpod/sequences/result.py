@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from .measure import SequenceCapture
 from .checks import CheckResult
 
 __all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
-           "SequenceTiming", "FpgaTiming", "TriggerOut", "StartOn", "Timeline", "PlannedStep"]
+           "SequenceTiming", "FpgaTiming", "TriggerOut", "StartOn", "Timeline", "PlannedStep", "FlowStep",
+           "StepStats", "StepsTruncated"]
 
 #: The timing levels a body step runs at (``level`` on a step), best timing first.
 LEVELS = ("hard", "bounded", "best_effort")
+#: The commands of the result's wait entries: an edge wait (or a polled wait on a condition, which has no pin),
+#: a UART wait and a CAN wait. They are what ``SequenceStep.is_wait`` means.
+WAIT_CMDS = ("wait_for", "uart.wait_for", "can.wait_for")
 
 
 def _sec(us: Any) -> Optional[float]:
@@ -130,23 +134,46 @@ class SequenceStep:
     #: The first step after a wait (or after ``start_on``'s edge) that was planned closer than the reaction
     #: time and moved to it (``planned`` is the moved time).
     after_edge: bool = False
+    #: Control flow: the iteration numbers of the loops around this occurrence, outermost first (a ``while``
+    #: loop counts its passes from 0 like a ``for``); empty outside loops. With control flow ``steps`` lists
+    #: every occurrence of a step, ``i`` is the step's index in the program (``static``).
+    iter: Tuple[int, ...] = ()
+    #: Control flow: how far jumps and late decisions moved the timeline before this occurrence, seconds (0
+    #: when they did not). ``planned`` and the other times are on the run's own timeline; ``planned - anchor``
+    #: is the step's offset in the program.
+    anchor: float = 0.0
+    #: The step was planned less than 20 us after the decision before it (an ``if``, a loop's end test, a
+    #: deadline's expiry) and moved later (``planned`` is the moved time).
+    after_decision: bool = False
+    #: A ``with deadline`` block or a polled ``bp.wait_for(condition, ...)``: True when it ran out (a wait
+    #: that ran out is a ``wait_timeout`` fault), False when the loop ended or the condition was met first.
+    expired: Optional[bool] = None
     #: The call that made the step (``"gpio.high"``), from the plan; set in measured runs, else "".
     call: str = ""
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self.iter = tuple(int(x) for x in self.iter or ())
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceStep":
         late_ns = _opt_int(d.get("late_ns"))
         # late_us is whole microseconds; late_ns (bounded steps) is finer
         late = late_ns / 1e9 if late_ns is not None else _sec(d.get("late_us"))
-        wait = str(d.get("cmd", "")) == "wait_for"
+        wait = str(d.get("cmd", "")) in WAIT_CMDS
         waitkw: Dict[str, Any] = {}
-        if wait:
+        if wait:                       # a UART or CAN wait, or a polled one, has no pin: la is None
             waitkw = dict(la=_opt_int(d.get("la")), edge=str(d.get("edge", "") or ""),
                           timeout=_sec(d.get("timeout_us")), edge_time=_sec(d.get("measured_us")),
                           waited=_sec(d.get("waited_us")), seen_late=_sec(d.get("seen_late_us")),
                           edge_from_poll=d.get("edge_from_poll") is True)
-        return cls(**waitkw, after_edge=d.get("after_edge") is True, i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
+        elif str(d.get("cmd", "")) == "deadline":
+            waitkw = dict(waited=_sec(d.get("waited_us")))
+        flowkw: Dict[str, Any] = dict(
+            iter=tuple(int(x) for x in d.get("iter") or [] if isinstance(x, int) and not isinstance(x, bool)),
+            anchor=(_sec(d.get("anchor_us")) or 0.0), after_decision=d.get("after_decision") is True,
+            expired=d.get("expired") if isinstance(d.get("expired"), bool) else None)
+        return cls(**waitkw, **flowkw, after_edge=d.get("after_edge") is True, i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
                    section=str(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
                    issued=_sec(d.get("issued_us")), end=_sec(d.get("end_us")),
                    late=late, ok=d.get("ok", True) is not False, data=d.get("data"),
@@ -168,9 +195,33 @@ class SequenceStep:
         return self.level == "hard"
 
     @property
+    def static(self) -> int:
+        """The step's index in the program (the same as ``i``): with control flow one step has many
+        occurrences in ``result.steps``, each with its own ``iter``."""
+        return self.i
+
+    @property
     def is_wait(self) -> bool:
-        """True for a ``bp.wait_for`` step."""
-        return self.cmd == "wait_for"
+        """True for a wait entry: ``bp.wait_for`` (an edge or a polled condition), ``bp.uart.wait_for`` or
+        ``bp.can.wait_for``."""
+        return self.cmd in WAIT_CMDS
+
+    @property
+    def is_deadline(self) -> bool:
+        """True for the entry of a ``with deadline(...)`` block (``expired`` says whether it ran out)."""
+        return self.cmd == "deadline"
+
+    @property
+    def wait_kind(self) -> str:
+        """What a wait entry waited for: ``"edge"`` (a pin), ``"poll"`` (a condition read until true),
+        ``"uart"`` or ``"can"``; ``""`` for any other step."""
+        if self.cmd == "uart.wait_for":
+            return "uart"
+        if self.cmd == "can.wait_for":
+            return "can"
+        if self.cmd == "wait_for":
+            return "edge" if self.la is not None or self.edge else "poll"
+        return ""
 
     @property
     def _edge_seen(self) -> bool:
@@ -184,6 +235,9 @@ FAULT_OWNERS = {
     "step_error": "bench", "timing": "bench", "start_timeout": "bench", "capture": "bench",
     "connection": "bench", "unsplit": "bench",
     "wait_timeout": "dut", "expect": "dut", "bus": "dut", "power": "dut",
+    # a `with deadline(T, fault=True)` that ran out: the test's own limit on the DUT (the pod reports it
+    # only when the test asked for the fault, so it fails by default like wait_timeout)
+    "deadline": "dut",
 }
 
 
@@ -302,12 +356,18 @@ class SequenceTiming:
     #: The longest stretch the pod spent recording steps' state between writes (it does that only when no
     #: masked window is due within 50 us), when it reports it.
     max_post: Optional[float] = None
+    #: Control flow: how many times the pod moved the timeline because a decision came late (a slow read
+    #: before it, a best-effort step that ran long), and the largest move, seconds. The next step then keeps
+    #: its time from the decision instead of running late (its ``anchor`` says where the timeline was).
+    late_decisions: int = 0
+    late_decision_max: Optional[float] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceTiming":
         fpga = d.get("fpga")
-        return cls(bounded_steps=int(d.get("bounded_steps", 0) or 0), hard_steps=int(d.get("hard_steps", 0) or 0),
+        return cls(late_decisions=int(d.get("late_decisions", 0) or 0),
+                   late_decision_max=_sec(d.get("late_decision_max_us")), bounded_steps=int(d.get("bounded_steps", 0) or 0), hard_steps=int(d.get("hard_steps", 0) or 0),
                    fpga=FpgaTiming.from_json(fpga) if isinstance(fpga, dict) else None,
                    max_late=_sec(d.get("max_late_us")),
                    max_late_step=_opt_int(d.get("max_late_step")), max_masked=_ns(d.get("max_masked_ns")),
@@ -362,6 +422,59 @@ class StartOn:
 
 
 @dataclass
+class StepStats:
+    """What the pod counted of a step that ran more than once, when the result could not list every
+    occurrence (:class:`StepsTruncated`): how many times it ran (``count``), how many ended in a fault
+    and how late it started (``late_min``, ``late_max``, ``late_mean``; seconds, against each
+    occurrence's own planned time)."""
+
+    i: int
+    count: int = 0
+    faults: int = 0
+    late_min: Optional[float] = None
+    late_max: Optional[float] = None
+    late_mean: Optional[float] = None
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "StepStats":
+        return cls(i=int(d.get("i", 0) or 0), count=int(d.get("count", 0) or 0), faults=int(d.get("faults", 0) or 0),
+                   late_min=_ns(d.get("late_min_ns")), late_max=_ns(d.get("late_max_ns")),
+                   late_mean=_ns(d.get("late_mean_ns")))
+
+
+@dataclass
+class StepsTruncated:
+    """``result.steps_truncated``: a run with control flow listed its first 128 step occurrences (then
+    each step's last one) and counted the rest. ``dropped`` is how many occurrences are not listed;
+    ``per_step`` has the counts of every step that ran more than once. The faults and the checks of the
+    run cover every occurrence, listed or not."""
+
+    dropped: int = 0
+    per_step: List[StepStats] = field(default_factory=list)
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "StepsTruncated":
+        return cls(dropped=int(d.get("dropped", 0) or 0),
+                   per_step=[StepStats.from_json(x) for x in d.get("per_step") or [] if isinstance(x, dict)])
+
+    def stats(self, i: int) -> Optional[StepStats]:
+        """The counts of step ``i`` (its index in the program), or None when it ran once."""
+        return next((s for s in self.per_step if s.i == i), None)
+
+    def to_saved(self) -> Dict[str, Any]:
+        return {"dropped": self.dropped, "per_step": [
+            {"i": s.i, "count": s.count, "faults": s.faults, "late_min": s.late_min, "late_max": s.late_max,
+             "late_mean": s.late_mean} for s in self.per_step]}
+
+    @classmethod
+    def from_saved(cls, d: Mapping[str, Any]) -> "StepsTruncated":
+        return cls(dropped=int(d.get("dropped", 0) or 0), per_step=[
+            StepStats(i=int(x["i"]), count=int(x.get("count", 0) or 0), faults=int(x.get("faults", 0) or 0),
+                      late_min=x.get("late_min"), late_max=x.get("late_max"), late_mean=x.get("late_mean"))
+            for x in d.get("per_step") or [] if isinstance(x, dict)])
+
+
+@dataclass
 class SequenceResult:
     """The outcome of calling an ``@on_pod`` function or leaving a ``with bp.sequence()`` block.
 
@@ -397,6 +510,11 @@ class SequenceResult:
     t0_source: str = "timer"
     #: The ``start_on`` run option as it ran (None without it).
     start_on: Optional["StartOn"] = None
+    #: Control flow: set when the run had more step occurrences than the pod lists (the first 128, then each
+    #: step's last): how many are missing and every step's counts and lateness. None otherwise.
+    steps_truncated: Optional["StepsTruncated"] = None
+    #: Control flow: how many occurrences at the end of the list did not fit in the pod's reply (0 normally).
+    steps_cut: int = 0
     #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ts``), for a ``start_on`` run that saw it.
     t0_edge_fpga_ts: Optional[int] = None
     #: Measured runs: the capture the pod took during the run (traces with t0), None without ``capture=``.
@@ -428,7 +546,9 @@ class SequenceResult:
     def from_json(cls, doc: Mapping[str, Any], *, source: str = "") -> "SequenceResult":
         timing, trig, mark = doc.get("timing"), doc.get("trigger_out"), doc.get("mark_steps")
         cap, so = doc.get("capture"), doc.get("start_on")
-        return cls(t0_source=str(doc.get("t0_source", "timer") or "timer"),
+        trunc = doc.get("steps_truncated")
+        return cls(steps_truncated=StepsTruncated.from_json(trunc) if isinstance(trunc, dict) else None,
+                   steps_cut=int(doc.get("steps_cut", 0) or 0), t0_source=str(doc.get("t0_source", "timer") or "timer"),
                    start_on=StartOn.from_json(so) if isinstance(so, dict) else None,
                    t0_edge_fpga_ts=_opt_int(doc.get("t0_edge_fpga_ts")), capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
                    timing=SequenceTiming.from_json(timing) if isinstance(timing, dict) else None,
@@ -438,7 +558,16 @@ class SequenceResult:
                    steps=[SequenceStep.from_json(s) for s in doc.get("steps") or [] if isinstance(s, dict)],
                    faults=[SequenceFault.from_json(f) for f in doc.get("faults") or [] if isinstance(f, dict)],
                    checks=[SequenceCheck.from_json(c) for c in doc.get("checks") or [] if isinstance(c, dict)],
-                   source=source, run_id=int(doc.get("run_id", 0) or 0), raw=dict(doc))
+                   source=source, run_id=int(doc.get("run_id", 0) or 0), raw=dict(doc))._with_clock()
+
+    def _with_clock(self) -> "SequenceResult":
+        """Give the capture the FPGA clock's rate (``timing.fpga.ppm``): the capture's samples run on the FPGA's
+        clock and the step times on the sequence clock, tens of ppm apart, so a captured time is scaled by it to
+        compare with a step's time (about 90 us after a 2 s wait)."""
+        if self.capture is not None and self.capture.ppm is None and self.timing is not None \
+                and self.timing.fpga is not None:
+            self.capture.ppm = self.timing.fpga.ppm
+        return self
 
     @property
     def ok(self) -> bool:
@@ -447,29 +576,72 @@ class SequenceResult:
 
     @property
     def waits(self) -> List[SequenceStep]:
-        """The ``bp.wait_for`` steps, in order."""
+        """The wait entries (``bp.wait_for``, ``bp.uart.wait_for``, ``bp.can.wait_for``), in order."""
         return [s for s in self.steps if s.is_wait]
+
+    @property
+    def deadlines(self) -> List[SequenceStep]:
+        """The entries of the ``with deadline(...)`` blocks that ran, in order (``expired`` says whether
+        a block ran out)."""
+        return [s for s in self.steps if s.is_deadline]
+
+    def occurrences(self, step: Union[int, str]) -> List[SequenceStep]:
+        """Every listed occurrence of one step of the program: ``step`` is its index (``i``) or its call
+        (``"gpio.pulse"``). Without control flow that is the one step. A run with ``steps_truncated`` lists
+        the first 128 occurrences and each step's last one; its counts are in ``steps_truncated.per_step``."""
+        if isinstance(step, int) and not isinstance(step, bool):
+            return [s for s in self.steps if s.i == step]
+        return [s for s in self.steps if step in (s.call, s.cmd)]
 
     def timeline(self) -> str:
         """The steps as a text table: the timing level, planned, issued and end times and how late
-        each started. A wait shows the edge it saw and how long it waited in a ``note`` column; a run
-        started by ``start_on`` says so in a line above the table."""
+        each started. A wait shows the edge, bytes or frame it saw and how long it waited in a ``note``
+        column; a run with control flow lists every occurrence, with an ``iter`` column (the iteration
+        numbers of the loops around it); a run started by ``start_on`` says so in a line above the table."""
         measured = any(s.measured is not None for s in self.steps)
+        looped = any(s.iter for s in self.steps)
         notes = [_step_note(s) for s in self.steps]
         noted = any(notes)
-        head = ("step", "line", "section", "command", "level", "planned", "issued", "late", "end", "ok")
-        rows = [head + (("measured", "error") if measured else ()) + (("note",) if noted else ())]
+        head = ("step", "line", "section", "command") + (("iter",) if looped else ()) + (
+            "level", "planned", "issued", "late", "end", "ok")
+        head += (("measured", "error") if measured else ()) + (("note",) if noted else ())
+        rows = [head]
         for s, note in zip(self.steps, notes):
-            row = (str(s.i), str(s.line), s.section, s.cmd, _level_text(s.level, s.unsplit),
-                   _fmt_time(s.planned), _fmt_time(s.issued), _fmt_time(s.late), _fmt_time(s.end),
-                   "yes" if s.ok else "NO")
+            row = (str(s.i), str(s.line), s.section, s.cmd) + ((",".join(str(n) for n in s.iter) or "-",)
+                                                                if looped else ()) + (
+                _level_text(s.level, s.unsplit), _fmt_time(s.planned), _fmt_time(s.issued), _fmt_time(s.late),
+                _fmt_time(s.end), "yes" if s.ok else "NO")
             if measured:
                 row += (_fmt_time(s.measured), _fmt_time(s.error))
             if noted:
                 row += (note,)
             rows.append(row)
-        text = _table(rows, right=(0, 1, 5, 6, 7, 8) + ((10, 11) if measured else ()))
+        right = tuple(n for n, h in enumerate(head) if h in _RIGHT_COLUMNS)
+        text = _table(rows, right=right)
+        text += self._flow_notes()
         return (self._t0_line() + "\n" + text) if self.start_on is not None else text
+
+    def _flow_notes(self) -> str:
+        """The lines under the table about the occurrences the pod did not list, and the decisions that came late."""
+        out = ""
+        by_i = {s.i: s for s in self.steps}
+        if self.steps_truncated is not None and self.steps_truncated.dropped:
+            tr = self.steps_truncated
+            out += (f"\n{tr.dropped} step occurrences are not listed (the pod lists the first 128, then each "
+                    f"step's last); counts of the steps that ran more than once:")
+            for st in tr.per_step:
+                s = by_i.get(st.i)
+                late = (f", late {_fmt_time(st.late_min)} to {_fmt_time(st.late_max)} (mean {_fmt_time(st.late_mean)})"
+                        if st.late_max is not None else "")
+                out += (f"\n  step {st.i}" + (f" line {s.line} {s.cmd}" if s is not None else "") +
+                        f": ran {st.count} times" + (f", {st.faults} with a fault" if st.faults else "") + late)
+        if self.steps_cut:
+            out += f"\n{self.steps_cut} more occurrences did not fit in the pod's reply."
+        tm = self.timing
+        if tm is not None and tm.late_decisions:
+            out += (f"\n{tm.late_decisions} decisions came late and moved the timeline (the largest by "
+                    f"{_fmt_time(tm.late_decision_max)}); the next step kept its time from the decision.")
+        return out
 
     def _t0_line(self) -> str:
         """One line on what t0 was: ``t0: timer`` or ``t0: rising edge on LA6 after waiting 1.234 ms``."""
@@ -556,15 +728,46 @@ class SequenceResult:
 
 
 def _step_note(s: "SequenceStep") -> str:
-    if s.is_wait:
-        if s._edge_seen:
+    notes: List[str] = []
+    if s.is_deadline:
+        if s.expired:
+            notes.append(f"deadline ran out after {_fmt_time(s.waited)}" + ("" if s.ok else " (fault)"))
+        else:
+            notes.append(f"left after {_fmt_time(s.waited)}, before the deadline")
+    elif s.is_wait:
+        notes.append(_wait_note(s))
+    if s.after_edge:
+        notes.append("after the edge")
+    if s.after_decision:
+        notes.append("after the decision (moved later)")
+    return "; ".join(n for n in notes if n)
+
+
+def _wait_note(s: "SequenceStep") -> str:
+    kind = s.wait_kind
+    seen = s._edge_seen
+    if kind == "edge":
+        if seen:
             how = " (pod's poll time)" if s.edge_from_poll else ""
             late = f", seen {_fmt_time(s.seen_late)} late" if s.seen_late else ""
             return f"{s.edge} edge on LA{s.la} at {_fmt_time(s.edge_time)}{how}, waited {_fmt_time(s.waited)}{late}"
         if s.ok is False and s.end is not None:
             return f"no {s.edge} edge on LA{s.la} within {_fmt_time(s.timeout)}"
         return ""
-    return "after the edge" if s.after_edge else ""
+    what = {"uart": "UART bytes", "can": "CAN frame", "poll": "condition"}[kind]
+    if seen:
+        verb = "met" if kind == "poll" else "matched"
+        return f"{what} {verb} at {_fmt_time(s.edge_time)}, waited {_fmt_time(s.waited)}"
+    if s.ok is False:
+        within = f" within {_fmt_time(s.timeout)}" if s.timeout else ""
+        if kind == "poll":
+            return f"condition not met{within or f' after {_fmt_time(s.waited)}'}"
+        return f"no {what}{within}"
+    return ""
+
+
+#: The columns of the result table that are numbers (right aligned).
+_RIGHT_COLUMNS = frozenset({"step", "line", "planned", "issued", "late", "end", "measured", "error"})
 
 
 def _table(rows: List[Tuple[str, ...]], right: Tuple[int, ...] = (0, 1, 4, 5, 6, 7)) -> str:
@@ -579,11 +782,94 @@ def _table(rows: List[Tuple[str, ...]], right: Tuple[int, ...] = (0, 1, 4, 5, 6,
 
 
 def _plan_note(s: "PlannedStep") -> str:
+    notes: List[str] = []
     if s.wait:
-        edge = {"edge": "either edge"}.get(str(s.wait.get("edge")), f"{s.wait.get('edge')} edge")
         t = s.wait.get("timeout_us")
-        return f"waits for a {edge} on LA{s.wait.get('la')}" + (f", up to {_fmt_time(_sec(t))}" if t else "")
-    return "after the edge, at its reaction time" if s.after_edge else ""
+        upto = f", up to {_fmt_time(_sec(t))}" if t else ""
+        if s.cmd == "uart.wait_for":
+            notes.append(f"waits for the UART bytes {_bytes_text(s.request.get('data'))}{upto}")
+        elif s.cmd == "can.wait_for":
+            rq = s.request
+            frame = f"id {int(rq.get('id') or 0):#x}" + (" (29 bit)" if rq.get("ext") else "")
+            if rq.get("data"):
+                frame += f" starting {_bytes_text(rq.get('data'))}"
+            notes.append(f"waits for a CAN frame {frame}{upto}")
+        else:
+            edge = {"edge": "either edge"}.get(str(s.wait.get("edge")), f"{s.wait.get('edge')} edge")
+            notes.append(f"waits for a {edge} on LA{s.wait.get('la')}{upto}")
+    elif s.after_edge:
+        notes.append("after the edge, at its reaction time")
+    if s.after_decision:
+        notes.append("after the decision (at least 20 us, moved later)")
+    if s.loops:
+        notes.append(f"in {s.loops} loop{'s' if s.loops != 1 else ''}")
+    return "; ".join(notes)
+
+
+def _bytes_text(v: Any) -> str:
+    """A planned request's bytes (base64url text) as ``b'APP_OK'``."""
+    import base64
+
+    if not isinstance(v, str):
+        return "?"
+    try:
+        return repr(base64.urlsafe_b64decode(v + "=" * (-len(v) % 4)))
+    except ValueError:
+        return "?"
+
+
+def _plan_wait(w: Any) -> Dict[str, Any]:
+    """A planned wait's pin, edge and timeout; a wait with no pin (a CAN wait) has ``la`` None."""
+    if not isinstance(w, dict):
+        return {}
+    out = dict(w)
+    la = out.get("la")
+    if isinstance(la, int) and not 1 <= la <= 14:
+        out["la"] = None
+    return out
+
+
+@dataclass
+class FlowStep:
+    """A control-flow step of the planned program (``Timeline.flow``): ``kind`` is ``"loop"`` (a ``for``, or
+    a ``while`` with ``while_loop`` set; ``range`` is a ``for``'s ``(start, stop, step)``), ``"loop_end"``,
+    ``"branch"`` (a decision: an ``if``/``elif``, a loop's test), ``"jump"``, ``"deadline"`` (a ``with
+    deadline`` block, or a polled ``bp.wait_for(condition)`` with ``wait_for`` set; ``timeout`` in seconds,
+    ``fault`` for ``fault=True`` and the wait's expiry) or ``"deadline_end"``. ``target`` is the step it
+    jumps to. Flow steps take no time on the plan."""
+
+    i: int
+    line: int
+    kind: str
+    target: Optional[int] = None
+    range: Optional[Tuple[int, int, int]] = None
+    timeout: Optional[float] = None
+    while_loop: bool = False
+    wait_for: bool = False
+    fault: bool = False
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "FlowStep":
+        r = d.get("range")
+        return cls(i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), kind=str(d.get("kind", "") or ""),
+                   target=_opt_int(d.get("target")),
+                   range=tuple(int(x) for x in r) if isinstance(r, (list, tuple)) and len(r) == 3 else None,  # type: ignore[arg-type]
+                   timeout=_sec(d.get("timeout_us")), while_loop=d.get("while") is True,
+                   wait_for=d.get("wait_for") is True, fault=d.get("fault") is True)
+
+    def __str__(self) -> str:
+        where = f"line {self.line}: "
+        if self.kind == "loop":
+            if self.while_loop:
+                return where + "while loop"
+            a, b, c = self.range or (0, 0, 1)
+            return where + f"for loop over range({a}, {b}, {c}) ({max(0, -(-(b - a) // c)) if c > 0 else 0} passes)"
+        if self.kind == "deadline":
+            what = "polled wait_for" if self.wait_for else "deadline"
+            return where + f"{what}, {_fmt_time(self.timeout)}" + (", expiry is a fault" if self.fault else "")
+        if self.kind == "branch":
+            return where + "decision"
+        return where + self.kind
 
 
 @dataclass
@@ -618,6 +904,12 @@ class PlannedStep:
     #: The first step after a wait (or after ``start_on``'s edge) was planned closer than the reaction time
     #: (60 us, or 2.06 ms when the wait's timeout is over 100 ms) and moved to it; ``planned`` is the moved time.
     after_edge: bool = False
+    #: Control flow: the step is planned less than 20 us after a decision and moved later (``planned`` is the
+    #: moved time). ``require="bounded"`` and ``"hard"`` refuse such a step: put a ``sleep(20 * us)`` before it.
+    after_decision: bool = False
+    #: Control flow: how many loops (``for`` or ``while``) are around the step. A planned step is one entry
+    #: however often the loops run it; its time is that of the first pass.
+    loops: int = 0
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "PlannedStep":
@@ -630,8 +922,8 @@ class PlannedStep:
                    level=str(d.get("level", "") or ""), resource=str(d.get("resource", "") or ""),
                    effect=_sec(d.get("effect_us")), conflict_with=_opt_int(d.get("conflict_with")),
                    chained=bool(d.get("chained", False)),
-                   wait=dict(d["wait"]) if isinstance(d.get("wait"), dict) else {},
-                   after_edge=d.get("after_edge") is True)
+                   wait=_plan_wait(d.get("wait")), loops=_opt_int(d.get("loops")) or 0,
+                   after_edge=d.get("after_edge") is True, after_decision=d.get("after_decision") is True)
 
 
 @dataclass
@@ -640,6 +932,8 @@ class Timeline:
 
     steps: List[PlannedStep] = field(default_factory=list)
     refusals: List[Dict[str, Any]] = field(default_factory=list)
+    #: The control-flow steps of the program (loops, decisions, deadlines): empty for a program without any.
+    flow: List["FlowStep"] = field(default_factory=list)
     #: Where the body ends, seconds (a trailing ``sleep`` counts); None when the engine did not say.
     total: Optional[float] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
@@ -648,6 +942,7 @@ class Timeline:
     def from_json(cls, doc: Mapping[str, Any]) -> "Timeline":
         return cls(steps=[PlannedStep.from_json(s) for s in doc.get("steps") or [] if isinstance(s, dict)],
                    refusals=[r for r in doc.get("refusals") or [] if isinstance(r, dict)],
+                   flow=[FlowStep.from_json(f) for f in doc.get("flow") or [] if isinstance(f, dict)],
                    total=_sec(doc.get("total_us")), raw=dict(doc))
 
     @property
@@ -659,7 +954,7 @@ class Timeline:
 
     def __str__(self) -> str:
         rows = [("step", "line", "section", "command", "level", "resource", "planned", "effect")]
-        noted = any(s.wait or s.after_edge for s in self.steps)
+        noted = any(s.wait or s.after_edge or s.after_decision or s.loops for s in self.steps)
         if noted:
             rows[0] += ("note",)
         for s in self.steps:
@@ -669,6 +964,9 @@ class Timeline:
                 row += (_plan_note(s),)
             rows.append(row)
         text = _table(rows, right=(0, 1, 6, 7))
+        shown = [f for f in self.flow if f.kind in ("loop", "deadline", "branch")]
+        if shown:
+            text += "\nflow (a planned step is listed once, at its first pass):\n" + "\n".join(f"  {f}" for f in shown)
         for r in self.refusals:
             text += f"\nrefused: line {r.get('line', '?')}: {r.get('message', '')}"
         return text

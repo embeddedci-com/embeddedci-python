@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "table_hash": "0xFFE58098",
+ "table_hash": "0x551CB7E0",
  "builtins": [
   {
    "name": "gpio.high",
@@ -269,6 +269,82 @@
    "class": "W",
    "returns": "none",
    "sdk": "BenchPod.wait_for"
+  },
+  {
+   "name": "uart.wait_for",
+   "verb": "sequence",
+   "args": [
+    {
+     "name": "pattern",
+     "kind": "bytes",
+     "enc": "b64url"
+    },
+    {
+     "name": "timeout",
+     "kind": "seconds"
+    },
+    {
+     "name": "rx",
+     "kind": "pin",
+     "wire": "uart_rx"
+    },
+    {
+     "name": "tx",
+     "kind": "pin",
+     "wire": "uart_tx"
+    },
+    {
+     "name": "baud",
+     "kind": "int",
+     "wire": "uart_baud"
+    }
+   ],
+   "request": {
+    "op": "uart_wait",
+    "data": "$pattern",
+    "timeout_us": "$timeout|us",
+    "la": "$rx",
+    "tx": "$tx",
+    "baud": "$baud"
+   },
+   "class": "W",
+   "returns": "none",
+   "sdk": "BenchPod.uart.wait_for"
+  },
+  {
+   "name": "can.wait_for",
+   "verb": "sequence",
+   "args": [
+    {
+     "name": "id",
+     "kind": "int"
+    },
+    {
+     "name": "timeout",
+     "kind": "seconds"
+    },
+    {
+     "name": "data",
+     "kind": "bytes",
+     "enc": "b64url",
+     "optional": true
+    },
+    {
+     "name": "ext",
+     "kind": "bool",
+     "default": false
+    }
+   ],
+   "request": {
+    "op": "can_wait",
+    "id": "$id",
+    "ext": "$ext",
+    "data": "$data",
+    "timeout_us": "$timeout|us"
+   },
+   "class": "W",
+   "returns": "none",
+   "sdk": "BenchPod.can.wait_for"
   },
   {
    "name": "pull",

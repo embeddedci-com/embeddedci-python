@@ -135,6 +135,11 @@ class SequenceCapture:
     adc: Optional[Capture] = None
     #: Why the SDK could not read the samples back (empty when it did, or did not try).
     read_error: str = ""
+    #: The FPGA clock's rate against the sequence clock, parts per million (``timing.fpga.ppm`` of the run;
+    #: None without hard steps). The samples run on the FPGA's clock and the steps' times on the sequence
+    #: clock; every time this class gives is on the sequence clock, so the two compare (the pod's rule: a
+    #: step at ``e`` seconds is at sample ``t0_sample + e * rate * (1 + ppm / 1e6)``).
+    ppm: Optional[float] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
@@ -147,7 +152,7 @@ class SequenceCapture:
                    adc_source=str(d.get("adc_source") or ""), adc_range=str(d.get("adc_range") or ""),
                    pre_us=_f(d.get("pre_us")), post_us=_f(d.get("post_us")), start_us=_f(d.get("start_us")),
                    stop_us=_f(d.get("stop_us")), t0_uncertainty_ns=_f(d.get("t0_uncertainty_ns")),
-                   truncated=bool(d.get("truncated", False)),
+                   truncated=bool(d.get("truncated", False)), ppm=_f(d.get("ppm")),
                    error=dict(err) if isinstance(err, dict) else None, la_channels=chans, raw=dict(d))
 
     # -- state ---------------------------------------------------------------------------------
@@ -176,12 +181,22 @@ class SequenceCapture:
 
     # -- times relative to t0 ------------------------------------------------------------------
 
+    @property
+    def clock_scale(self) -> float:
+        """How much faster the capture's clock runs than the sequence clock: ``1 + ppm / 1e6`` (1 without
+        a ``ppm``)."""
+        return 1.0 + float(self.ppm or 0.0) / 1e6
+
     def la_time(self, index: float) -> float:
-        """Seconds since t0 of LA sample ``index``."""
-        return (index - float(self.la_t0_sample or 0.0)) / float(self.la_rate_hz or 1.0)
+        """Seconds since t0 of LA sample ``index``, on the sequence clock (the samples' own clock corrected by ``ppm``)."""
+        return (index - float(self.la_t0_sample or 0.0)) / float(self.la_rate_hz or 1.0) / self.clock_scale
 
     def adc_time(self, index: float) -> float:
-        return (index - float(self.adc_t0_sample or 0.0)) / float(self.adc_rate_hz or 1.0)
+        return (index - float(self.adc_t0_sample or 0.0)) / float(self.adc_rate_hz or 1.0) / self.clock_scale
+
+    def la_index(self, seconds: float) -> float:
+        """The LA sample (with a fraction) at ``seconds`` since t0 on the sequence clock: the inverse of :meth:`la_time`."""
+        return float(self.la_t0_sample or 0.0) + seconds * float(self.la_rate_hz or 1.0) * self.clock_scale
 
     def la_span(self) -> Optional[Tuple[float, float]]:
         """First and last LA sample times since t0."""
@@ -243,6 +258,8 @@ class SequenceCapture:
     def to_saved(self) -> Dict[str, Any]:
         doc: Dict[str, Any] = {k: v for k, v in self.raw.items()}
         doc["read_error"] = self.read_error
+        if self.ppm is not None:
+            doc["ppm"] = self.ppm
         if self.la is not None:
             edges: List[List[int]] = []
             prev = None
@@ -293,9 +310,15 @@ class SequenceCapture:
 def pair_steps(steps: Sequence[Any], plan: Sequence[Mapping[str, Any]]) -> Dict[int, Mapping[str, Any]]:
     """The planned entry of each body step, by position in ``steps`` (a result's step list): the body steps
     and the planned body steps are in program order, so they pair one to one; when their counts differ
-    (a refused or unfinished run) the file line pairs them."""
+    (a refused or unfinished run) the file line pairs them. A run with control flow lists a step once per
+    occurrence (and not at all when its branch was not taken), so its occurrences pair by the step's index
+    in the program (``i``, the plan's too)."""
     body = [(k, s) for k, s in enumerate(steps) if s.section == "body"]
     pbody = [p for p in plan if p.get("section") in (None, "body")]
+    if any(getattr(s, "iter", ()) or getattr(s, "anchor", 0.0) or getattr(s, "is_deadline", False)
+           or getattr(s, "after_decision", False) or getattr(s, "wait_kind", "") == "poll" for _, s in body):
+        by_i = {int(p["i"]): p for p in pbody if p.get("i") is not None}
+        return {k: by_i[s.i] for k, s in body if s.i in by_i}
     if len(body) == len(pbody):
         return {k: p for (k, _), p in zip(body, pbody)}
     by_line: Dict[int, List[Mapping[str, Any]]] = {}
@@ -509,8 +532,9 @@ def _words_between(cap: SequenceCapture, t_lo: float, t_hi: float) -> Tuple[List
     assert cap.la is not None
     n = len(cap.la.words)
     rate = float(cap.la_rate_hz or 1.0)
-    i0 = max(0, int(cap.la_t0_sample or 0) + int(t_lo * rate) - 2)
-    i1 = min(n, int(cap.la_t0_sample or 0) + int(t_hi * rate) + 3)
+    scale = cap.clock_scale
+    i0 = max(0, int(cap.la_t0_sample or 0) + int(t_lo * rate * scale) - 2)
+    i1 = min(n, int(cap.la_t0_sample or 0) + int(t_hi * rate * scale) + 3)
     return cap.la.words[i0:i1], i0
 
 

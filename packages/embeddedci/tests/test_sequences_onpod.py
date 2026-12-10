@@ -134,7 +134,7 @@ def test_while_is_refused_with_the_phase_hint():
         while True:
             bp.gpio(1).low()
 
-    _, bp = make()
+    _, bp = make(features_rev=35)           # a pod with sequence_flow compiles it (the fake still refuses a while)
     with pytest.raises(SequenceCompileError, match="not supported in sequences yet"):
         loop(bp)
 
@@ -209,7 +209,7 @@ def test_the_run_carries_the_connections_wiring():
         "version": 2, "uart_rx": 3, "supply": "3v3",
         "signals": [{"name": "WAKE", "la": 5, "direction": "output"}]})
     pulse(bp)
-    assert pod.wirings[-1] == {"uart_rx": "LA3", "WAKE": "LA5", "supply": "3v3"}
+    assert pod.wirings[-1] == {"uart_rx": "LA3", "WAKE": "LA5", "supply": "3v3", "uart_baud": "115200"}
     plain, bp2 = make()
     pulse(bp2)
     assert plain.wirings[-1] in (None, {})                      # no profile: the pod uses its default

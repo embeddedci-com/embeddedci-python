@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple, NoReturn, Optional
 
-__all__ = ["sleep", "at", "check", "fail", "setup", "rising", "falling", "edge", "EdgeSpec",
+__all__ = ["sleep", "at", "check", "fail", "setup", "deadline", "rising", "falling", "edge", "EdgeSpec",
            "s", "ms", "us", "ns", "V", "mV", "A", "mA", "uA", "Hz", "kHz", "MHz", "UNITS"]
 
 #: Seconds.
@@ -119,3 +119,11 @@ def fail(message: str = "") -> None:
 def setup() -> Any:
     """``with setup():`` marks the untimed part of a sequence (open a UART, configure CAN)."""
     _only_on_the_pod("setup")
+
+
+def deadline(timeout: float, fault: bool = False) -> Any:
+    """``with deadline(50 * ms):`` bounds a ``while`` loop (a ``while`` runs only inside one, so every
+    sequence ends in a known time). When the time runs out the run goes on after the block; with
+    ``fault=True`` it is a ``deadline`` fault instead (the body stops, ``finally`` runs). ``timeout``
+    counts from the block's place on the timeline and is known before the run (a number, a parameter)."""
+    _only_on_the_pod("deadline")

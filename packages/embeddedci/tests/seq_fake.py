@@ -41,8 +41,12 @@ class SeqPod:
     """``bp = BenchPod(transport=SeqPod(), lease=False, api_key="", api_base="")``."""
 
     def __init__(self, *, late_us: int = 3, result_chunk: int = 0, async_polls: int = 2,
-                 features_rev: int = 32) -> None:
+                 features_rev: int = 32, flow: bool = False) -> None:
         self.features_rev = features_rev
+        #: Program format 2: ``compile`` accepts if, for, while and with. The fake cannot run them: a test
+        #: puts the steps the pod would list in ``canned_steps`` (the result's ``steps``, as the pod writes them).
+        self.flow = flow
+        self.canned_steps: Optional[List[Dict[str, Any]]] = None
         #: Extra keys for a step by command name (timing level fields), and for the whole result.
         self.step_extra: Dict[str, Dict[str, Any]] = {}
         self.result_extra: Dict[str, Any] = {}
@@ -116,7 +120,8 @@ class SeqPod:
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef))
         for node in ast.walk(fn):
             bad = None
-            if isinstance(node, (ast.While, ast.For, ast.If, ast.Import, ast.ImportFrom, ast.Lambda, ast.ClassDef)):
+            if isinstance(node, (ast.While, ast.For, ast.If, ast.Import, ast.ImportFrom, ast.Lambda, ast.ClassDef)) \
+                    and not (self.flow and isinstance(node, (ast.While, ast.For, ast.If))):
                 bad = ("not supported in sequences yet", "if, for and while come in a later release")
             if isinstance(node, ast.Call) and _chain(node) == "time.sleep":
                 bad = ("time.sleep runs on the PC; use sleep(1 * ms) here", "use sleep(...) from embeddedci.benchpod")
@@ -130,6 +135,8 @@ class SeqPod:
         return {"ok": True, "prog_bytes": len(data), "params": params, "steps": len(fn.body)}
 
     def _walk(self, args: Dict[str, Any]) -> List[Dict[str, Any]]:
+        if self.canned_steps is not None:
+            return [dict(s) for s in self.canned_steps]
         fn = next(n for n in ast.parse(self.source or "").body if isinstance(n, ast.FunctionDef))
         env = dict(UNITS)
         for a, d in zip(reversed(fn.args.args), reversed(fn.args.defaults)):

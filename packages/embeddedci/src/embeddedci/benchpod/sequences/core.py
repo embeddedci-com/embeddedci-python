@@ -35,8 +35,8 @@ from .engine import load_engine
 from .faults import Resolver
 from .measure import CaptureSpec, SequenceCapture, measure_steps, parse_capture
 from .result import SequenceFault, SequenceResult, Timeline
-from .wire import (LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, error_name,
-                   gate_refusal, program_failure, run_options, timing_failure, wiring_map)
+from .wire import (LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
+                   error_name, gate_refusal, program_failure, run_options, timing_failure, wiring_map)
 
 __all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceScheduleError",
            "SequenceLevelError", "SequenceSourceError", "SequenceInfo"]
@@ -405,7 +405,9 @@ class OnPodFunction:
             doc = {**doc, "line": int(doc["line"]) + shift}
         _raise_if_error(doc, self._program)
         doc = {**doc, "steps": [{**st, "line": int(st.get("line") or 0) + shift} if st.get("line") else st
-                                for st in doc.get("steps") or [] if isinstance(st, dict)]}
+                                for st in doc.get("steps") or [] if isinstance(st, dict)],
+               "flow": [{**fl, "line": int(fl.get("line") or 0) + shift} if fl.get("line") else fl
+                        for fl in doc.get("flow") or [] if isinstance(fl, dict)]}
         return Timeline.from_json(doc)
 
     def __repr__(self) -> str:
@@ -524,7 +526,12 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
       ``start_timeout`` fault (owner bench, fails by default) and nothing ran
 
     Inside the function ``bp.wait_for(rising("ACK"), timeout=10 * ms)`` waits for an edge on the pod, and the
-    steps after it keep their offsets from that edge.
+    steps after it keep their offsets from that edge. ``bp.uart.wait_for(b"OK", timeout=...)``,
+    ``bp.can.wait_for(id, timeout=...)`` and ``bp.wait_for(condition, timeout=..., every=...)`` wait the same way
+    for serial traffic and a condition. The pod also decides: ``if`` / ``elif`` / ``else``, ``for i in
+    range(...)``, ``while`` inside ``with deadline(T, fault=True):`` (``from embeddedci.benchpod.pod import
+    deadline``), ``break``, ``continue`` and variables (pod firmware with ``sequence_flow``; "Control flow" in
+    the user guide).
 
     Examples (more in the user guide, "Timed sequences")::
 
@@ -716,18 +723,78 @@ def _require_waits(bp: Any, program: "Program") -> None:
             cmd="sequence", feature="sequence_wait", firmware_version=fw)
 
 
+_EDGE_FORMS = ("rising", "falling", "edge")
+
+
+def flow_features(source: str) -> List[str]:
+    """What a program uses that needs program format 2 (the pod's ``sequence_flow`` feature): ``if``, ``for``,
+    ``while``, ``break``, ``continue``, ``with deadline(...)``, a polled ``bp.wait_for(condition, ...)``,
+    ``bp.uart.wait_for`` and ``bp.can.wait_for``. Empty for a program without any (or one Python cannot
+    parse: the pod reports the syntax error)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    found: List[str] = []
+
+    def add(name: str) -> None:
+        if name not in found:
+            found.append(name)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If):
+            add("if")
+        elif isinstance(node, ast.For):
+            add("for")
+        elif isinstance(node, ast.While):
+            add("while")
+        elif isinstance(node, ast.Break):
+            add("break")
+        elif isinstance(node, ast.Continue):
+            add("continue")
+        elif isinstance(node, ast.With):
+            for item in node.items:
+                c = item.context_expr
+                if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "deadline":
+                    add("with deadline")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "wait_for":
+            owner = node.func.value
+            if isinstance(owner, ast.Attribute) and owner.attr in ("uart", "can"):
+                add(f"bp.{owner.attr}.wait_for")
+                continue
+            a0 = node.args[0] if node.args else None
+            edge_form = isinstance(a0, ast.Call) and isinstance(a0.func, ast.Name) and a0.func.id in _EDGE_FORMS
+            if (isinstance(a0, (ast.Compare, ast.BoolOp, ast.UnaryOp)) or (isinstance(a0, ast.Call) and not edge_form)) \
+                    and not any(k.arg == "edge" for k in node.keywords):
+                add("a polled bp.wait_for(condition)")
+    return found
+
+
+def _require_flow(bp: Any, program: "Program") -> None:
+    """Refuse ahead when the program has control flow or a UART, CAN or polled wait and the pod's features
+    table says its firmware has no ``sequence_flow`` (rev 35): its compiler would answer with a confusing
+    "not supported" at the first ``if``."""
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if not getattr(caps, "features_rev", 0) or caps.has("sequence_flow"):
+        return
+    used = flow_features(program.source)
+    if not used:
+        return
+    from ..errors import UnsupportedFeatureError
+
+    fw = getattr(caps, "firmware_version", "") or "unknown"
+    raise UnsupportedFeatureError(
+        f"this sequence uses {', '.join(used)}, which needs newer pod firmware with `sequence_flow` (this pod "
+        f"runs {fw}): update it with `benchpod flash-self`, or write the sequence without them",
+        cmd="sequence", feature="sequence_flow", firmware_version=fw)
+
+
 def _wiring_of(bp: Any) -> Dict[str, str]:
     """The connection's active wiring as the names a sequence resolves (empty when it has none)."""
-    w = getattr(bp, "_wiring", None)
-    if w is None:
-        try:
-            w = bp.wiring
-        except Exception:                     # no profile to read: the pod falls back to its default
-            return {}
-    try:
-        return wiring_map(w)
-    except (TypeError, ValueError):
-        return {}
+    return default_wiring(bp)
 
 
 _plans: Dict[Tuple[str, str], Optional[float]] = {}
@@ -802,7 +869,7 @@ def _driven_channels(plan: List[Dict[str, Any]], names: Mapping[str, str], optio
             buses.add("spi")
         if verb.startswith("i2c"):
             buses.add("i2c")
-        if verb.startswith("uart"):
+        if verb.startswith("uart") or req.get("op") == "uart_wait":
             buses.add("uart")
     wanted = {"spi": ("spi_sclk", "spi_mosi", "spi_miso", "spi_cs"), "i2c": ("i2c_sda", "i2c_scl"),
               "uart": ("uart_tx", "uart_rx")}
@@ -934,6 +1001,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     opts = dict(options or {})
     _require_timing(bp, opts)
     _require_waits(bp, program)
+    _require_flow(bp, program)
     plan: List[Dict[str, Any]] = []
     if capture is not None:
         _require_capture(bp)

@@ -692,6 +692,20 @@
       "warning_code"
     ]
   },
+  "FlowStep": {
+    "__fields__": [
+      "i",
+      "line",
+      "kind",
+      "target",
+      "range",
+      "timeout",
+      "while_loop",
+      "wait_for",
+      "fault"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'FlowStep'\""
+  },
   "FpgaImage": {
     "__members__": {
       "DEEP_REPLAY": 1,
@@ -1315,11 +1329,13 @@
       "la",
       "adc",
       "read_error",
+      "ppm",
       "raw"
     ],
     "adc_span": "(self) -> 'Optional[Tuple[float, float]]'",
     "adc_time": "(self, index: 'float') -> 'float'",
     "adc_trace": "(self) -> 'Tuple[List[float], List[float]]'",
+    "clock_scale": "property",
     "error_reason": "property",
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceCapture'\"",
     "from_saved": "(cls, doc: 'Mapping[str, Any]') -> \"'SequenceCapture'\"",
@@ -1327,6 +1343,7 @@
     "has_la": "property",
     "kept": "property",
     "la_edges": "(self, ch: 'int', edge: 'str' = 'both') -> 'List[Tuple[float, int]]'",
+    "la_index": "(self, seconds: 'float') -> 'float'",
     "la_span": "(self) -> 'Optional[Tuple[float, float]]'",
     "la_time": "(self, index: 'float') -> 'float'",
     "la_trace": "(self, ch: 'int') -> 'Tuple[List[float], List[int]]'",
@@ -1404,6 +1421,8 @@
       "mark_steps",
       "t0_source",
       "start_on",
+      "steps_truncated",
+      "steps_cut",
       "t0_edge_fpga_ts",
       "capture",
       "verdict_reason",
@@ -1422,8 +1441,10 @@
     ],
     "assert_timing": "(self, tol: 'float' = 0.0001) -> \"'CheckResult'\"",
     "cycle_time": "(self, signal: 'Any', period: 'float', *, tol: 'float', during: 'Optional[Tuple[float, float]]' = None) -> \"'CheckResult'\"",
+    "deadlines": "property",
     "from_json": "(cls, doc: 'Mapping[str, Any]', *, source: 'str' = '') -> \"'SequenceResult'\"",
     "load": "(cls, path: 'Any') -> \"'SequenceResult'\"",
+    "occurrences": "(self, step: 'Union[int, str]') -> 'List[SequenceStep]'",
     "ok": "property",
     "responds_within": "(self, signal: 'Any', edge: 'str', *, within: 'float', after: 'Any' = None) -> \"'CheckResult'\"",
     "save": "(self, path: 'Any') -> 'str'",
@@ -1474,13 +1495,20 @@
       "seen_late",
       "edge_from_poll",
       "after_edge",
+      "iter",
+      "anchor",
+      "after_decision",
+      "expired",
       "call",
       "raw"
     ],
     "bounded": "property",
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceStep'\"",
     "hard": "property",
-    "is_wait": "property"
+    "is_deadline": "property",
+    "is_wait": "property",
+    "static": "property",
+    "wait_kind": "property"
   },
   "SequenceTiming": {
     "__fields__": [
@@ -1491,6 +1519,8 @@
       "max_late_step",
       "max_masked",
       "max_post",
+      "late_decisions",
+      "late_decision_max",
       "raw"
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceTiming'\""
@@ -1613,6 +1643,27 @@
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'StartOn'\""
   },
+  "StepStats": {
+    "__fields__": [
+      "i",
+      "count",
+      "faults",
+      "late_min",
+      "late_max",
+      "late_mean"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'StepStats'\""
+  },
+  "StepsTruncated": {
+    "__fields__": [
+      "dropped",
+      "per_step"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'StepsTruncated'\"",
+    "from_saved": "(cls, d: 'Mapping[str, Any]') -> \"'StepsTruncated'\"",
+    "stats": "(self, i: 'int') -> 'Optional[StepStats]'",
+    "to_saved": "(self) -> 'Dict[str, Any]'"
+  },
   "SupplyPower": {
     "__fields__": [
       "ok",
@@ -1644,6 +1695,7 @@
     "__fields__": [
       "steps",
       "refusals",
+      "flow",
       "total",
       "raw"
     ],
@@ -2126,6 +2178,7 @@
     "FirmwareTooOldError",
     "FlashError",
     "FlashResult",
+    "FlowStep",
     "FpgaImage",
     "FpgaImageInfo",
     "FpgaTiming",
@@ -2239,6 +2292,8 @@
     "SpiSession",
     "SpiStreamResult",
     "StartOn",
+    "StepStats",
+    "StepsTruncated",
     "SupplyPower",
     "SupplyState",
     "TargetStatus",
