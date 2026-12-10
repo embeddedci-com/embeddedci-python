@@ -233,7 +233,7 @@ def pytest_addoption(parser: "pytest.Parser") -> None:
         help="Fault policy for timed sequences, as key=action pairs: --benchpod-faults "
         "bench=retry(2),dut=fail,bus=warn. Keys: a category (step_error, expect, bus, power, "
         "connection, unsplit, wait_timeout, start_timeout), bench, dut, or a BP code. Actions: fail, "
-        "warn, ignore, retry(n). Overrides [tool.benchpod.faults] in pyproject.toml.",
+        "warn, ignore, retry(n). Overrides [tool.benchpod.faults] in pyproject.toml and the benchpod_faults ini key.",
     )
     group.addoption(
         "--benchpod-inconclusive",
@@ -273,6 +273,12 @@ def pytest_addoption(parser: "pytest.Parser") -> None:
         "benchpod_html",
         help="Path of the HTML report of the session's timed-sequence runs (same as --benchpod-html).",
         default=None,
+    )
+    parser.addini(
+        "benchpod_faults",
+        help="Fault policy for timed sequences, the same text as --benchpod-faults (for example "
+        "'bench=retry(2),bus=warn'). The command line wins key by key.",
+        default="",
     )
     parser.addini(
         "benchpod_connection",
@@ -360,8 +366,13 @@ def _configure_faults(config: "pytest.Config") -> None:
 
     try:
         cli = config.getoption("benchpod_faults", None)
-        _faults.set_project_faults(_pyproject_faults(config),
-                                   _faults.parse_faults_option(cli) if cli else None)
+        ini = config.getini("benchpod_faults")
+        merged: Dict[str, Any] = {}
+        if ini:
+            merged.update(_faults.parse_faults_option(ini))
+        if cli:
+            merged.update(_faults.parse_faults_option(cli))        # the command line wins
+        _faults.set_project_faults(_pyproject_faults(config), merged or None)
     except ValueError as exc:
         raise pytest.UsageError(f"benchpod faults: {exc}") from None
 

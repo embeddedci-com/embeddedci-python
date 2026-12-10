@@ -29,7 +29,7 @@ import re
 import textwrap
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, overload
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union, overload
 
 from ..errors import BenchPodError, FirmwareError, PodBusyError, DeviceBusyError, PodLeaseLostError, TransportError
 from . import faults as _faults
@@ -345,7 +345,7 @@ class OnPodFunction:
 
     def __init__(self, program: Program, *, faults: Optional[Mapping[str, Any]] = None,
                  timeout: Optional[float] = None, async_: Optional[bool] = None,
-                 require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
+                 require: Union[str, float, None] = None, trigger_out: Any = None, mark_steps: Any = None,
                  allow_overlap: Optional[bool] = None, capture: Any = None, start_on: Any = None,
                  start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
                  link_timeout: Any = AUTO, wrapped: Optional[Callable[..., Any]] = None) -> None:
@@ -598,14 +598,14 @@ def _int(v: Any) -> int:
 def on_pod(fn: Callable[..., Any]) -> OnPodFunction: ...
 @overload
 def on_pod(*, faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
-           async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
+           async_: Optional[bool] = None, require: Union[str, float, None] = None, trigger_out: Any = None,
            mark_steps: Any = None, allow_overlap: Optional[bool] = None, capture: Any = None,
            start_on: Any = None, start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
            link_timeout: Any = AUTO) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
 
 
 def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[str, Any]] = None,
-           timeout: Optional[float] = None, async_: Optional[bool] = None, require: Optional[str] = None,
+           timeout: Optional[float] = None, async_: Optional[bool] = None, require: Union[str, float, None] = None,
            trigger_out: Any = None, mark_steps: Any = None, allow_overlap: Optional[bool] = None,
            capture: Any = None, start_on: Any = None, start_timeout: Optional[float] = None,
            safe_state_on: Optional[str] = None, link_timeout: Any = AUTO) -> Any:
@@ -712,7 +712,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
 
 def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int = 0,
                   faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
-                  async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
+                  async_: Optional[bool] = None, require: Union[str, float, None] = None, trigger_out: Any = None,
                   mark_steps: Any = None, allow_overlap: Optional[bool] = None,
                   capture: Any = None, start_on: Any = None,
                   start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
