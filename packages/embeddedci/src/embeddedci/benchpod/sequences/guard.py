@@ -172,7 +172,7 @@ def parse_guard(fn: Any) -> Guard:
         return f"{program.filename}:{getattr(node, 'lineno', 1) + program.line_offset}"
 
     def bad(node: ast.AST, what: str) -> GuardError:
-        return GuardError(f"{where(node)}: {what}. A guard holds only `with setup():`, `with safe_state():`, "
+        return GuardError(f"{where(node)}: {what}. A guard holds only `with prepare():`, `with safe_state():`, "
                           f"`monitor(...)` statements and `with task(...):` blocks (and a `try:` around the "
                           f"monitors and tasks with a `finally:`); the timed commands go in the "
                           f"`with benchpod.timeline()` block")

@@ -27,7 +27,7 @@ if not hasattr(__import__("embeddedci.benchpod", fromlist=["SequenceTask"]), "Se
 
 TASK = '''def beat(bp):
     bp.gpio(6).high()
-    with task(name="heartbeat", join=True):
+    with task(name="heartbeat"):
         for i in range(3):
             bp.gpio(13).high()
             sleep(500 * us)
@@ -39,7 +39,7 @@ TASK = '''def beat(bp):
 
 CLASH = '''def clash(bp):
     bp.gpio(13).high()
-    with task(name="blink", join=True):
+    with task(name="blink"):
         bp.gpio(13).high()
         sleep(1 * ms)
     bp.gpio(13).low()

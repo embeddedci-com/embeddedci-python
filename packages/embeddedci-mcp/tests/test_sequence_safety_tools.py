@@ -22,7 +22,7 @@ import embeddedci_mcp.session as session_mod  # noqa: E402
 from conftest import call  # noqa: E402
 
 SAFE = '''def charge(bp):
-    with setup():
+    with prepare():
         bp.power_on("5v")
     with safe_state():
         bp.gpio(13).low()

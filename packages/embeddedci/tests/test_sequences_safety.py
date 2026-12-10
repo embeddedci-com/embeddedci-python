@@ -56,7 +56,7 @@ def ops(pod, op):
 
 SRC = '''
 def charge(bp):
-    with setup():
+    with prepare():
         bp.power_on("5v")
     with safe_state():
         bp.gpio("CHG_EN").low()

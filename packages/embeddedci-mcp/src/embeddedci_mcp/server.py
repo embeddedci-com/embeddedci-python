@@ -4013,7 +4013,7 @@ async def run_sequence(
         "that mirror the SDK (bp.gpio('BOOT0').high(), .low(), .pulse(2 * ms), .release(), "
         "bp.power_on('3v3'), bp.power_off(), bp.can.write(0x7F, b'\\x01'), bp.i2c.write_read(0x48, b'\\x00', 2), "
         "bp.adc_read('ext')), sleep(5 * ms), at(10 * ms), x = expr, check(cond, 'message'), fail('message'), "
-        "one return, `with setup():` (untimed, before the clock starts) and try/finally (finally always "
+        "one return, `with prepare():` (untimed, before the clock starts) and try/finally (finally always "
         "runs, also after a fault or an abort). Control flow runs on the pod's clock: if/elif/else on any "
         "expression (a read of the pod in the condition runs as its own step first), `for` over range() with "
         "bounds known before the run (at most 10000 iterations in all, 4 nested), `while` only inside "

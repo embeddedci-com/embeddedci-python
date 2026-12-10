@@ -9,7 +9,7 @@ import pytest
 
 from embeddedci.benchpod import BenchPod, BenchPodFaultWarning, SequenceFaultError, TimelineError, ms, on_pod, us
 from embeddedci.benchpod.errors import UnsupportedFeatureError
-from embeddedci.benchpod.pod import monitor, safe_state, setup, sleep, task
+from embeddedci.benchpod.pod import monitor, safe_state, prepare, sleep, task
 from embeddedci.benchpod.sequences import timeline as tl_mod
 from embeddedci.benchpod.sequences.guard import GUARD_FEATURE, TASKS_FEATURE
 from tl_fake import FakeTime, TlPod, install
@@ -18,7 +18,7 @@ from tl_fake import FakeTime, TlPod, install
 @on_pod
 def charger_guard(bp):
     """Stop charging on ESTOP; keep the watchdog fed."""
-    with setup():
+    with prepare():
         bp.power_on("5v")
     with safe_state():
         bp.gpio(3).low()                                                          # marker: guard safe_state
@@ -164,7 +164,7 @@ def test_what_a_guard_may_hold():
     assert "guards.py:3" in msg and "with benchpod.timeline()" in msg
     assert "watches the whole timeline" in _guard_error(
         "def g(bp):\n    with monitor(bp.gpio(5).read() == 0):\n        sleep(1 * ms)\n")
-    assert "leave guard= out" in _guard_error("def g(bp):\n    with setup():\n        bp.power_on('5v')\n")
+    assert "leave guard= out" in _guard_error("def g(bp):\n    with prepare():\n        bp.power_on('5v')\n")
     assert "takes only the pod" in _guard_error("def g(bp, level):\n    monitor(bp.gpio(5).read() == level)\n")
     assert "second `with safe_state()" in _guard_error(
         "def g(bp):\n    with safe_state():\n        bp.gpio(3).low()\n    with safe_state():\n        bp.gpio(3).low()\n")
