@@ -15,10 +15,10 @@ def us(seconds: Optional[float]) -> Optional[float]:
 
 
 def _t(seconds: Optional[float]) -> str:
-    """A time for the summary: microseconds below 1 ms, else milliseconds."""
-    if seconds is None:
-        return "?"
-    return f"{seconds * 1e6:.0f} us" if abs(seconds) < 1e-3 else f"{seconds * 1e3:.2f} ms"
+    """A time for the summary, in the unit that reads best (800 ns, 3.2 us, 10 ms)."""
+    from embeddedci.benchpod.sequences.result import format_time
+
+    return "?" if seconds is None else format_time(seconds)
 
 
 def _fpga_row(f: Any) -> m.SequenceFpgaRow:
@@ -71,27 +71,50 @@ def _timing_row(t: Any) -> m.SequenceTimingRow:
 
 def _step_row(s: Any) -> m.SequenceStepRow:
     return m.SequenceStepRow(
-        i=s.i, line=s.line, section=s.section, command=s.cmd, planned_us=us(s.planned), issued_us=us(s.issued),
+        i=s.i, line=s.line, section=s.section, command=s.cmd, planned_us=us(s.planned), started_us=us(s.started),
         late_us=us(s.late), ok=s.ok, level=s.level, resource=s.resource, effect_us=us(s.effect),
         masked_us=us(s.masked), late_ns=s.late_ns, overlapped_with=s.overlapped_with, trigger=s.trigger,
-        chained=s.chained, measured_us=us(s.measured), error_us=us(s.error),
+        chained=s.chained, measured_us=us(s.measured), measured_offset_us=us(s.measured_offset),
         measured_width_us=us(s.measured_width), measured_end_us=us(s.measured_end), measured_ok=s.measured_ok,
         tol_us=us(s.tol), iter=list(s.iter), after_decision=s.after_decision, after_edge=s.after_edge,
-        wait=s.wait_kind, edge_time_us=us(s.edge_time), waited_us=us(s.waited),
-        expired=s.expired, ran_bounded=s.ran_bounded, guarantee_broken=s.guarantee_broken, data=s.data,
+        wait=s.wait_kind, event_time_us=us(s.event_time), waited_us=us(s.waited),
+        expired=s.expired, ran_bounded=s.ran_bounded, guarantee_broken=s.guarantee_broken, value=s.value,
         task=s.task, waited_for=None if s.waited_for is None else {"task": s.waited_for.task,
-                                                                         "i": s.waited_for.i})
+                                                                         "line": s.waited_for.line})
+
+
+def _fault_fix(f: Any) -> str:
+    """What to do about a fault: the catalog's MCP fix for its code, else the category's usual one."""
+    if f.code:
+        try:
+            from embeddedci.benchpod.errors import error_catalog
+
+            fix = ((error_catalog().get("codes", {}).get(f.code) or {}).get("fix") or {}).get("mcp")
+            if fix:
+                return str(fix)
+        except Exception:  # pragma: no cover - a catalog that cannot be read adds no fix
+            pass
+    return _CATEGORY_FIX.get(f.category, "")
+
+
+#: The usual next step for a fault category that has no BP code.
+_CATEGORY_FIX = {
+    "timing": "a step started late: allow it with faults={'timing': 'warn'}, give the steps more room, or use a command that runs bounded",
+    "expect": "the device did not do what the check expects: look at the capture and the device's own log",
+    "wait_timeout": "the device did not answer in time: check its wiring and power, or give the wait more time",
+    "deadline": "the code inside the deadline did not finish in time: give it more time or look at what it waits for",
+}
 
 
 def _fault_row(f: Any) -> m.SequenceFaultRow:
     return m.SequenceFaultRow(
         category=f.category, owner=f.owner, line=f.line, step=f.step, code=f.code, message=f.message, action=f.action,
-        monitor=f.monitor, task=f.task, guarantee_broken=f.guarantee_broken,
+        monitor=f.monitor, task=f.task, fix=_fault_fix(f), guarantee_broken=f.guarantee_broken,
         max_misses_exceeded=f.max_misses_exceeded)
 
 
 def _task_row(t: Any) -> m.SequenceTaskRow:
-    return m.SequenceTaskRow(task=t.task, name=t.name, line=t.line, start_us=us(t.start), end_us=us(t.end),
+    return m.SequenceTaskRow(name=t.name, line=t.line, start_us=us(t.start), end_us=us(t.end),
                              outcome=t.outcome)
 
 
@@ -113,16 +136,41 @@ def _truncated(tr: Any) -> Optional[dict]:
 
 
 def summary(result: Any) -> str:
-    """What to read first: the verdict and why, the faults that failed the run (line numbers are in the
-    `source` text), what safe_state did and what is wrong with the timing."""
-    lines = [f"{result.verdict} (status {result.status})" + (f": {result.verdict_reason}" if result.verdict_reason else "")]
-    for f in result.faults:
-        if f.action in ("fail", "") or f.action.startswith("retry"):
-            where = f" at line {f.line}" if f.line else ""
-            lines.append(f"fault {f.category} ({f.owner}){where}: {f.message}".rstrip(": "))
+    """What to read first: the verdict with the numbers or the first failing fault and its fix, then the tasks,
+    safe_state, monitors and timing problems (lines refer to the `source` text)."""
+    failing = [f for f in result.faults if f.action in ("fail", "") or f.action.startswith(("fail", "retry"))]
+    levels = ", ".join(f"{n} {lv}" for lv, n in result.levels.items())
+    nsteps = len([s for s in result.steps if s.section == "body"]) or len(result.steps)
+    if result.verdict == "passed":
+        bits = [f"{nsteps} steps" + (f" ({levels})" if levels else "")]
+        w = result.worst_late
+        if w is not None and not result.simulated:
+            bits.append(f"worst late {_t(w.late)} (line {w.line})")
+        bits.append(f"{len(result.faults)} fault{'s' if len(result.faults) != 1 else ''}")
+        end = max((s.planned for s in result.steps if s.section == "body" and s.planned is not None), default=None)
+        if end is not None:
+            bits.append(_t(end))
+        head = "PASSED: " + ", ".join(bits)
+    else:
+        who = {"failed": " (device)", "error": " (bench)"}.get(result.verdict, "")
+        head = result.verdict.upper() + who
+        first = failing[0] if failing else None
+        if first is not None:
+            where = f"line {first.line}: " if first.line else ""
+            code = f"{first.code} " if first.code else ""
+            head += f": {where}{first.category}: {code}{first.message}".rstrip(": ")
+            fix = _fault_fix(first)
+            if fix:
+                head += f". Fix: {fix}"
+        elif result.verdict_reason:
+            head += f": {result.verdict_reason}"
+    lines = [head]
+    for f in failing[1:]:
+        where = f" at line {f.line}" if f.line else ""
+        lines.append(f"fault {f.category} ({f.owner}){where}: {f.message}".rstrip(": "))
     for t in result.tasks:
         if not t.done:
-            who = f"task {t.task} '{t.name}'" if t.name else f"task {t.task}"
+            who = f"task '{t.name}'"
             if t.failed:
                 lines.append(f"{who} (line {t.line}) failed at {_t(t.end)}: its fault stopped the body and every "
                              "other task")
@@ -130,9 +178,8 @@ def summary(result: Any) -> str:
                 lines.append(f"{who} (line {t.line}) was cancelled at {_t(t.end)} before its last step")
     for s in result.steps:
         if s.waited_for is not None:
-            lines.append(f"step {s.i} (line {s.line}) waited for step {s.waited_for.i} of "
-                         + (f"task {s.waited_for.task}" if s.waited_for.task else "the body")
-                         + " (both needed the pod at once)")
+            lines.append(f"line {s.line} waited for line {s.waited_for.line} ({s.waited_for.task}): both needed "
+                         "the pod at once")
     mons = {x.m: x for x in result.monitors}
     ss = result.safe_state
     if ss is not None:
@@ -165,16 +212,33 @@ def summary(result: Any) -> str:
     return "\n".join(lines)
 
 
-def render_run(result: Any, notes: List[str], capture_row: Any, check_outcomes: Any) -> m.SequenceRunResult:
+#: How far a step of a level may start after its plan before it is worth a look, in seconds.
+_LEVEL_BOUND = {"hard": 84e-9, "bounded": 2e-6}
+
+
+def _needs_a_look(s: Any, faulted: set) -> bool:
+    if not s.ok or s.line in faulted or s.waited_for is not None or s.wait_kind or s.expired:
+        return True
+    if s.guarantee_broken or s.ran_bounded or s.overlapped_with is not None:
+        return True
+    bound = _LEVEL_BOUND.get(s.level)
+    return bound is not None and s.late is not None and s.late > bound
+
+
+def render_run(result: Any, notes: List[str], capture_row: Any, check_outcomes: Any,
+               steps: str = "problems") -> m.SequenceRunResult:
     late = [s for s in result.steps if s.late is not None]
     worst = max(late, key=lambda s: s.late or 0.0, default=None)
     t = result.timing
     start = result.start_on
     lk = result.link
     ss = result.safe_state
+    faulted = {f.line for f in result.faults if f.line}
+    listed = ([] if steps == "none" else list(result.steps) if steps == "all"
+              else [s for s in result.steps if _needs_a_look(s, faulted)])
     return m.SequenceRunResult(
         summary=summary(result), status=result.status, verdict=result.verdict, value=result.value,
-        steps=[_step_row(s) for s in result.steps],
+        steps=[_step_row(s) for s in listed], steps_listed=steps,
         faults=[_fault_row(f) for f in result.faults],
         checks=[m.SequenceCheckRow(line=c.line, ok=c.ok, message=c.message) for c in result.checks],
         worst_late_us=None if worst is None else us(worst.late),
@@ -219,12 +283,12 @@ def plan_monitors(tl: Any) -> List[m.SequencePlanMonitor]:
 
 
 def plan_tasks(tl: Any) -> List[m.SequencePlanTask]:
-    return [m.SequencePlanTask(task=t.task, name=t.name, line=t.line, join=t.join, start_us=us(t.start),
+    return [m.SequencePlanTask(name=t.name, line=t.line, cancel_at_end=t.cancel_at_end, start_us=us(t.start),
                                end_us=us(t.end), anchored=t.anchored) for t in tl.tasks]
 
 
 def plan_conflicts(tl: Any) -> List[m.SequencePossibleConflict]:
-    return [m.SequencePossibleConflict(i=c.i, task=c.task, other=c.other, other_task=c.other_task)
+    return [m.SequencePossibleConflict(line=c.line, task=c.task, other_line=c.other_line, other_task=c.other_task)
             for c in tl.possible_conflicts]
 
 
