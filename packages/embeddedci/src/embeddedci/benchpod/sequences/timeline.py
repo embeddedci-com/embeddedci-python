@@ -492,6 +492,10 @@ class TimelineSession(PinClaims):
             self._sample(TimedReply({"now_us": tl["now_us"]}, sent, recv))
         self._depth = int(tl.get("depth") or DEPTH)
         self._batch_max = max(1, int(tl.get("batch_max") or BATCH_MAX))
+        if self._cloud:
+            # The pod's batch_max is what fits between its queued commands; over the cloud one push a round trip
+            # (about 100 ms) is the limit, so send the most a push may carry (the pod takes up to 8).
+            self._batch_max = max(self._batch_max, BATCH_MAX)
         if _pipelined(self._pod):
             self._pusher = concurrent.futures.ThreadPoolExecutor(max_workers=PIPELINE, thread_name_prefix="benchpod-tl-push")
             self._push_wire = TimelineWire(_Transport(self._pod), clock=lambda: _clock())
