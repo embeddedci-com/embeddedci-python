@@ -62,7 +62,7 @@ def test_a_pulse_is_stamped_on_the_pods_clock(monkeypatch):
     assert [r["n"] for r in pod.ran] == [1, 2]
     r = tl.result
     assert r.verdict == "passed" and r.items == 2 and r.late_arrivals == 0
-    assert r.clock["samples"] >= tl_mod.SYNC_BURST_LOCAL and abs(r.clock["drift_ppm"]) < 1000
+    assert r.clock.samples >= tl_mod.SYNC_BURST_LOCAL and abs(r.clock.drift_ppm) < 1000
     opts = pod.run_opts
     assert opts["timeline"] == {"lead_us": 50000, "report": "faults"}
     assert opts["link_timeout_ms"] == 2000
@@ -106,7 +106,7 @@ def test_a_read_is_a_sync_point_and_returns_the_real_reply(monkeypatch):
     pod_at_read = (pod.pod_us(host_after_read) - pod.epoch_us) * 1000
     assert items[2]["t_ns"] >= pod_at_read + 20e6
     assert items[2]["t_ns"] < pod_at_read + 20e6 + 3e6
-    assert tl.result.steps and tl.result.steps[0].cmd == "adc_read" and tl.result.steps[0].data["uv"] == 3_301_000
+    assert tl.result.steps and tl.result.steps[0].cmd == "adc_read" and tl.result.steps[0].value["uv"] == 3_301_000
 
 
 def test_commands_are_batched_and_never_late(monkeypatch):
@@ -149,7 +149,7 @@ def test_a_late_arrival_is_a_timing_warning_at_the_line_of_the_command(monkeypat
     r = tl.result
     assert r.late_arrivals == 1 and r.verdict == "passed"
     f = r.faults[0]
-    assert f.cat == "timing" and f.raw["late_arrival"] is True and f.raw["late_us"] > 50_000
+    assert f.category == "timing" and f.raw["late_arrival"] is True and f.raw["late_us"] > 50_000
 
 
 def test_timing_fail_makes_a_late_arrival_fail_the_test(monkeypatch):
@@ -225,12 +225,12 @@ def test_finally_and_safe_state_are_declared_first(monkeypatch):
     with bp.timeline() as tl:
         with tl.safe_state():
             bp.set_gpio(3, 0)
-        with tl.finally_():
+        with tl.cleanup():
             bp.set_gpio(3, 0)
             bp.target_power("5v", on=False)
         bp.set_gpio(3, 1)
         with pytest.raises(TimelineError, match="before the first timed command"):
-            with tl.finally_():
+            with tl.cleanup():
                 pass
     assert pod.source == "\n".join([
         "@on_pod", "def timeline_block(bp):",
@@ -291,7 +291,7 @@ def test_report_all_lists_every_command_with_its_times(monkeypatch):
         bp.set_gpio(3, 0)
     body = [s for s in tl.result.steps if s.section == "body"]
     assert [s.cmd for s in body] == ["gpio.high", "gpio.low"]
-    assert body[1].planned == pytest.approx(1e-3) and body[1].issued == pytest.approx(1e-3, abs=1e-8)
+    assert body[1].planned == pytest.approx(1e-3) and body[1].started == pytest.approx(1e-3, abs=1e-8)
     assert body[0].late == 0 and body[0].level == "bounded"
 
 

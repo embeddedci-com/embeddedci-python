@@ -17,7 +17,7 @@
                 bp.gpio("WDI").low()
                 sleep(9 * ms)
 
-    with benchpod.timeline(guard=charger_guard) as tl:
+    with benchpod.timeline(alongside=charger_guard) as tl:
         benchpod.gpio("CHG_EN").high()
         ...
 
@@ -25,7 +25,7 @@ The guard is an ``@on_pod`` function whose body holds only what runs next to the
 setup():``, ``with safe_state():``, ``monitor(...)`` statements (they watch the whole timeline), ``with
 task(...):`` blocks, and optionally a ``try:`` around the monitors and tasks with a ``finally:``. The
 timed commands are the Python code in the ``with benchpod.timeline()`` block, which the pod runs as the
-body's open end, after the guard's own statements. Needs pod firmware with ``sequence_timeline_guard``
+body's open end, after its own statements. Needs pod firmware with ``sequence_timeline_guard``
 (and ``sequence_tasks`` for a task).
 """
 
@@ -81,15 +81,15 @@ class Guard:
 
     def build(self, safe: Sequence[Tuple[str, Tuple[str, int]]], final: Sequence[Tuple[str, Tuple[str, int]]]
               ) -> Tuple[str, Dict[int, Tuple[str, int]]]:
-        """The timeline's program: the guard, with the ``tl.safe_state()`` and ``tl.finally_()`` calls (rendered
+        """The timeline's program: the guard, with the ``tl.safe_state()`` and ``tl.cleanup()`` calls (rendered
         lines and their call sites) put where the pod expects them. Returns the source and, for every line of
         it, the user's ``(file, line)``."""
         if safe and self.safe_state is not None:
-            raise GuardError(f"the guard {self.name} has a `with safe_state():` and the timeline declares "
-                             f"tl.safe_state() too: put all of it in the guard's safe_state")
+            raise GuardError(f"the alongside function {self.name} has a `with safe_state():` and the timeline declares "
+                             f"tl.safe_state() too: put all of it in its safe_state")
         if final and self.try_finally is not None:
-            raise GuardError(f"the guard {self.name} has a `try: ... finally:` and the timeline declares "
-                             f"tl.finally_() too: put all of it in the guard's finally")
+            raise GuardError(f"the alongside function {self.name} has a `try: ... finally:` and the timeline declares "
+                             f"tl.cleanup() too: put all of it in its finally")
         out: List[str] = []
         sites: Dict[int, Tuple[str, int]] = {}
 
@@ -147,21 +147,21 @@ def parse_guard(fn: Any) -> Guard:
     from .core import OnPodFunction
 
     if not isinstance(fn, OnPodFunction):
-        raise GuardError(f"guard= takes an @on_pod function (its monitors, tasks and safe_state run next to the "
+        raise GuardError(f"alongside= takes an @on_pod function (its monitors, tasks and safe_state run next to the "
                          f"timeline), got {fn!r}")
     program = fn._program
     params = list(program.signature.parameters)
     if len(params) != 1:
-        raise GuardError(f"the guard {program.name} takes only the pod (def {program.name}(bp):): the timeline "
+        raise GuardError(f"the alongside function {program.name} takes only the pod (def {program.name}(bp):): the timeline "
                          f"gives it no arguments")
     lines = program.source.splitlines()
     try:
         tree = ast.parse(program.source)
     except SyntaxError as exc:
-        raise GuardError(f"the guard {program.name} is not valid Python: {exc}") from None
+        raise GuardError(f"the alongside function {program.name} is not valid Python: {exc}") from None
     fdef = next((n for n in tree.body if isinstance(n, ast.FunctionDef)), None)
     if fdef is None:
-        raise GuardError(f"the guard {program.name} has no function definition")
+        raise GuardError(f"the alongside function {program.name} has no function definition")
     body = list(fdef.body)
     first = body[0]
     indent = lines[first.lineno - 1][:first.col_offset] or "    "
@@ -172,7 +172,7 @@ def parse_guard(fn: Any) -> Guard:
         return f"{program.filename}:{getattr(node, 'lineno', 1) + program.line_offset}"
 
     def bad(node: ast.AST, what: str) -> GuardError:
-        return GuardError(f"{where(node)}: {what}. A guard holds only `with setup():`, `with safe_state():`, "
+        return GuardError(f"{where(node)}: {what}. An alongside function holds only `with prepare():`, `with safe_state():`, "
                           f"`monitor(...)` statements and `with task(...):` blocks (and a `try:` around the "
                           f"monitors and tasks with a `finally:`); the timed commands go in the "
                           f"`with benchpod.timeline()` block")
@@ -206,7 +206,7 @@ def parse_guard(fn: Any) -> Guard:
         kind = watch_item(node)
         if kind is not None:
             if g.try_finally is not None:
-                raise bad(node, f"a {kind} after the guard's `try: ... finally:`")
+                raise bad(node, f"a {kind} after the `try: ... finally:`")
             count(kind)
             g.watch.append(seg)
             continue
@@ -226,11 +226,11 @@ def parse_guard(fn: Any) -> Guard:
                     continue
                 kind = watch_item(inner)
                 if kind is None:
-                    raise bad(inner, "a timed command in the guard's `try:`")
+                    raise bad(inner, "a timed command in the `try:`")
                 count(kind)
             g.try_finally = seg
             continue
-        raise bad(node, "a statement that is not part of a guard")
+        raise bad(node, "a statement that is not part of an alongside function")
     if not (g.monitors or g.tasks or g.safe_state is not None):
-        raise GuardError(f"the guard {program.name} has no monitor, task or safe_state: leave guard= out")
+        raise GuardError(f"the alongside function {program.name} has no monitor, task or safe_state: leave alongside= out")
     return g

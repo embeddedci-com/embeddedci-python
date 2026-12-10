@@ -10,7 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from embeddedci.benchpod import BenchPod, PowerStatus
 from embeddedci.benchpod.flash import FlashResult
 
-from embeddedci_mcp.guide import INSTRUCTIONS
+from embeddedci_mcp.guide import GUIDE, INSTRUCTIONS
 from embeddedci_mcp.server import mcp
 from embeddedci_mcp.session import SESSION
 
@@ -78,7 +78,8 @@ def test_instructions_carry_the_session_start():
     for needle in ("connect", "set_la_voltage", "LA7/LA8", "flash runs OpenOCD",
                    "Call `wiring` first", "gpio_release", "PinConflictError", "trigger_la",
                    "measure_power"):
-        assert needle in INSTRUCTIONS
+        assert needle in INSTRUCTIONS + GUIDE
+    assert len(INSTRUCTIONS) < 2000, "clients cut the instructions at about 2 KB: keep the long text in the guide"
 
 
 def test_enums_reach_the_schema():
@@ -852,8 +853,8 @@ def test_usb_serial_has_no_tool_of_its_own():
 
 
 def test_usb_tools_are_in_the_instructions():
-    assert "usb_flash" in INSTRUCTIONS and "usb_host" in INSTRUCTIONS
-    assert "usb_check" in INSTRUCTIONS and "usb_hid" in INSTRUCTIONS and "port='usb'" in INSTRUCTIONS
+    assert "usb_flash" in GUIDE and "usb_host" in GUIDE
+    assert "usb_check" in GUIDE and "usb_hid" in GUIDE and "port='usb'" in GUIDE
 
 
 # -- UART ------------------------------------------------------------------------------

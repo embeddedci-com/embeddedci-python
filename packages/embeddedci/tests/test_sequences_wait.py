@@ -112,14 +112,10 @@ def test_start_on_reaches_the_pod_with_the_timeout_in_milliseconds():
     after_trigger(bp)
     req = run_req(pod)
     assert req["start_on"] == {"la": "TRIG", "edge": "rising"} and req["start_timeout_ms"] == 2000
-    # on_pod_source and the recorder take the same options
+    # on_pod_source takes the same options
     src = on_pod_source("def f(bp):\n    bp.gpio('REQ').high()\n", start_on=falling(7))
     src(bp)
     assert run_req(pod)["start_on"] == {"la": "LA7", "edge": "falling"} and "start_timeout_ms" not in run_req(pod)
-    with bp.sequence(start_on=edge(8), start_timeout=0.5) as seq:
-        bp.gpio(5).high()
-    assert run_req(pod)["start_on"] == {"la": "LA8", "edge": "edge"} and run_req(pod)["start_timeout_ms"] == 500
-    assert seq.result.ok
 
 
 def test_start_on_and_wait_for_are_refused_before_sending_on_a_pod_without_the_feature():
@@ -155,10 +151,10 @@ def test_a_wait_step_and_a_start_on_result_have_their_fields():
                                      "waited_us": 3400, "seen_late_us": 12}}
     r = handshake(bp)
     w = r.waits
-    assert len(w) == 1 and w[0].is_wait and w[0].edge_time is not None and w[0].level == "wait"
+    assert len(w) == 1 and w[0].is_wait and w[0].event_time is not None and w[0].level == "wait"
     s = w[0]
     assert (s.la, s.edge) == (2, "rising") and s.timeout == pytest.approx(0.01)
-    assert s.edge_time == pytest.approx(1203.5e-6) and s.waited == pytest.approx(1199.5e-6)
+    assert s.event_time == pytest.approx(1203.5e-6) and s.waited == pytest.approx(1199.5e-6)
     assert s.seen_late == pytest.approx(2.5e-6) and s.fpga_ts == 28884 and not s.edge_from_poll
     assert r.steps[0].is_wait is False and r.steps[0].after_edge is True
     assert r.t0_source == "start_on" and r.t0_edge_fpga_ts == 123456789012
@@ -166,17 +162,17 @@ def test_a_wait_step_and_a_start_on_result_have_their_fields():
     assert isinstance(so, StartOn) and (so.la, so.edge, so.seen) == (6, "rising", True)
     assert so.timeout == pytest.approx(10.0) and so.waited == pytest.approx(3.4e-3)
     assert so.seen_late == pytest.approx(12e-6)
-    text = r.timeline()
-    assert text.splitlines()[0] == "t0: rising edge on LA6 after waiting 3.400 ms, seen 12 us late"
-    assert "note" in text.splitlines()[1] and "rising edge on LA2 at 1.204 ms, waited 1.200 ms" in text
+    text = r.table()
+    assert text.splitlines()[0] == "t0: rising edge on LA6 after waiting 3.4 ms, seen 12 us late"
+    assert "note" in text.splitlines()[1] and "rising edge on LA2 at 1.2 ms, waited 1.2 ms" in text
     assert "after the edge" in text
 
 
 def test_a_run_without_start_on_has_a_timer_t0():
     pod, bp = make()
     r = handshake(bp)
-    assert r.t0_source == "timer" and r.start_on is None and r.t0_edge_fpga_ts is None and r.waits[0].edge_time is None
-    assert "note" not in r.timeline() and not r.timeline().startswith("t0:")
+    assert r.t0_source == "timer" and r.start_on is None and r.t0_edge_fpga_ts is None and r.waits[0].event_time is None
+    assert "note" not in r.table() and not r.table().startswith("t0:")
 
 
 def test_an_edge_from_the_poll_and_a_timed_out_wait_are_said():
@@ -188,11 +184,11 @@ def test_an_edge_from_the_poll_and_a_timed_out_wait_are_said():
          "planned_us": 1500, "issued_us": 1503, "end_us": 6503, "ok": False}],
         "t0_source": "start_on", "start_on": {"la": 6, "edge": "falling", "timeout_us": 1000, "seen": False}})
     a, b = r.waits
-    assert a.edge_from_poll and a.fpga_ts is None and a.edge_time == pytest.approx(1490e-6)
-    assert not b.ok and b.edge_time is None
-    text = r.timeline()
-    assert "(pod's poll time)" in text and "no falling edge on LA2 within 5.000 ms" in text
-    assert text.splitlines()[0] == "t0: falling edge on LA6: none within 1.000 ms"
+    assert a.edge_from_poll and a.fpga_ts is None and a.event_time == pytest.approx(1490e-6)
+    assert not b.ok and b.event_time is None
+    text = r.table()
+    assert "(pod's poll time)" in text and "no falling edge on LA2 within 5 ms" in text
+    assert text.splitlines()[0] == "t0: falling edge on LA6: none within 1 ms"
 
 
 def test_a_saved_run_keeps_the_wait_fields(tmp_path):
@@ -207,8 +203,8 @@ def test_a_saved_run_keeps_the_wait_fields(tmp_path):
     assert (back.start_on.la, back.start_on.edge, back.start_on.seen) == (6, "edge", True)
     assert back.start_on.waited == pytest.approx(50e-6)
     w = back.waits[0]
-    assert w.edge_time == pytest.approx(1203.5e-6) and w.waited == pytest.approx(1199.5e-6) and w.la == 2
-    assert back.timeline() == r.timeline()
+    assert w.event_time == pytest.approx(1203.5e-6) and w.waited == pytest.approx(1199.5e-6) and w.la == 2
+    assert back.table() == r.table()
 
 
 # -- faults and the error code ---------------------------------------------------------------
@@ -220,7 +216,7 @@ def test_a_wait_timeout_is_a_dut_fault_that_fails_by_default():
         handshake(bp)
     assert not isinstance(ei.value, SequenceBenchError)
     f = ei.value.faults[0]
-    assert f.cat == "wait_timeout" and f.owner == "dut" and f.action == "fail"
+    assert f.category == "wait_timeout" and f.owner == "dut" and f.action == "fail"
     assert ei.value.result.verdict == "failed"
 
 
@@ -230,7 +226,7 @@ def test_a_start_timeout_is_a_bench_fault_that_fails_by_default():
     with pytest.raises(SequenceBenchError) as ei:
         handshake(bp)
     f = ei.value.faults[0]
-    assert f.cat == "start_timeout" and f.owner == "bench" and f.action == "fail"
+    assert f.category == "start_timeout" and f.owner == "bench" and f.action == "fail"
     assert ei.value.result.verdict == "error"
 
 
@@ -304,7 +300,7 @@ def test_the_default_capture_includes_the_wait_and_start_on_pins():
 
 @needs_engine
 def test_check_compiles_a_wait_and_every_edge_form():
-    info = handshake.check()
+    info = handshake.compile()
     assert info.steps == 5
 
     @on_pod
@@ -313,12 +309,12 @@ def test_check_compiles_a_wait_and_every_edge_form():
         bp.wait_for(edge(2), timeout=1 * ms)
         bp.wait_for("ACK", edge="rising", timeout=1 * ms)
 
-    assert forms.check().steps == 3
+    assert forms.compile().steps == 3
 
 
 @needs_engine
 def test_the_timeline_shows_a_wait_and_the_reaction_time():
-    tl = handshake.timeline(wiring=WIRING)
+    tl = handshake.plan(wiring=WIRING)
     wait = tl.steps[1]
     assert wait.cmd == "wait_for" and wait.level == "wait"
     assert wait.wait == {"la": 2, "edge": "rising", "timeout_us": 10000}
@@ -328,7 +324,7 @@ def test_the_timeline_shows_a_wait_and_the_reaction_time():
     assert tl.steps[3].planned == pytest.approx(160e-6, abs=1e-6)                 # 100 us later
     text = str(tl)
     assert "note" in text.splitlines()[0]
-    assert "waits for a rising edge on LA2, up to 10.000 ms" in text and "after the edge" in text
+    assert "waits for a rising edge on LA2, up to 10 ms" in text and "after the edge" in text
 
 
 @needs_engine
@@ -340,7 +336,7 @@ def test_a_long_wait_moves_the_first_step_to_2_06_ms():
         sleep(1 * ms)
         bp.gpio("DATA").low()
 
-    tl = slow.timeline(wiring=WIRING)
+    tl = slow.plan(wiring=WIRING)
     assert tl.steps[1].after_edge and tl.steps[1].planned == pytest.approx(2.06e-3, abs=2e-6)
     assert tl.steps[2].planned == pytest.approx(3.06e-3, abs=2e-6)
 
@@ -353,7 +349,7 @@ def test_a_step_far_from_the_edge_keeps_its_offset():
         sleep(1 * ms)
         bp.gpio("DATA").high()
 
-    tl = late.timeline(wiring=WIRING)
+    tl = late.plan(wiring=WIRING)
     assert not tl.steps[1].after_edge and tl.steps[1].planned == pytest.approx(1e-3, abs=1e-6)
 
 
@@ -365,14 +361,14 @@ def test_start_on_is_planned_with_a_wiring_name_and_without_one():
         sleep(100 * us)
         bp.gpio("DATA").low()
 
-    tl = go.timeline(wiring=WIRING)
+    tl = go.plan(wiring=WIRING)
     assert tl.steps[0].after_edge and tl.steps[0].planned >= 2.0e-3 - 1e-6      # the default 10 s timeout: 2.06 ms
     # a pin name the wiring lacks stands in for a free channel: the plan is the same
     @on_pod(start_on=rising("UNWIRED"), start_timeout=50 * ms)
     def quick(bp):
         bp.gpio("DATA").high()
 
-    assert quick.timeline(wiring=WIRING).steps[0].planned == pytest.approx(60e-6, abs=1e-6)   # <= 100 ms: 60 us
+    assert quick.plan(wiring=WIRING).steps[0].planned == pytest.approx(60e-6, abs=1e-6)   # <= 100 ms: 60 us
 
 
 @needs_engine
@@ -382,7 +378,7 @@ def test_a_wait_on_a_driven_pin_name_is_planned_like_any_pin():
         bp.wait_for(rising("NOPE"), timeout=1 * ms)
 
     # the engine resolves the name on the pod; offline the plan stays usable
-    assert odd.check().steps == 1
+    assert odd.compile().steps == 1
 
 
 def test_a_start_timeout_above_the_runs_timeout_is_refused_before_anything_is_sent():

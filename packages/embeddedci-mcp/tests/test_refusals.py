@@ -110,10 +110,10 @@ def test_supplies_are_named_the_same_everywhere():
     from embeddedci_mcp import guide, server
 
     tools = anyio.run(server.mcp.list_tools)
-    texts = [guide.INSTRUCTIONS, guide.WIRING]
+    texts = [guide.GUIDE, guide.WIRING]
     texts += [f"{t.description} {t.inputSchema} {t.outputSchema}" for t in tools]
     joined = "\n".join(texts)
-    assert "supply='5v'" in guide.INSTRUCTIONS and "supply='external'" in guide.INSTRUCTIONS
+    assert "supply='5v'" in guide.GUIDE and "supply='external'" in guide.GUIDE
     assert "supply='5v'" in guide.WIRING
     for old in ("j1_3v3", "j1_1v8", "= internal 5 V", "= external supply", "internal 5 V (efuse 1)"):
         assert old not in joined, old

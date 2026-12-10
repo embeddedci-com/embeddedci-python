@@ -27,9 +27,10 @@ simulated pods.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Dict, Mapping, Optional, Tuple
 
 __all__ = ["ClockSync", "ClockSample"]
 
@@ -78,6 +79,38 @@ class ClockSample:
     @property
     def mid(self) -> float:
         return 0.5 * (self.sent + self.recv)
+
+
+@dataclasses.dataclass
+class ClockModel:
+    """What the clock model held at the end of a timeline (``result.clock``). Times are seconds. ``samples`` clock
+    reads were taken, ``fitted`` of them went into the fit; ``min_rtt`` and ``accept_rtt`` are the smallest and the
+    accepted round trip, ``sigma`` the fit's spread, ``drift_ppm`` the pod's crystal against this computer's (and
+    ``drift_unc_ppm`` how sure that is), ``margin`` the safety margin of the stamps at the end."""
+
+    samples: int = 0
+    fitted: int = 0
+    rejected_rtt: int = 0
+    rejected_outliers: int = 0
+    resets: int = 0
+    min_rtt: Optional[float] = None
+    accept_rtt: Optional[float] = None
+    sigma: Optional[float] = None
+    drift_ppm: Optional[float] = None
+    drift_unc_ppm: Optional[float] = None
+    margin: Optional[float] = None
+
+    @classmethod
+    def from_stats(cls, st: Mapping[str, float]) -> "ClockModel":
+        def sec(key: str, scale: float) -> Optional[float]:
+            return float(st[key]) * scale if key in st else None
+
+        return cls(samples=int(st.get("samples", 0)), fitted=int(st.get("fitted", 0)),
+                   rejected_rtt=int(st.get("rejected_rtt", 0)), rejected_outliers=int(st.get("rejected_outliers", 0)),
+                   resets=int(st.get("resets", 0)), min_rtt=sec("min_rtt_ms", 1e-3),
+                   accept_rtt=sec("accept_rtt_ms", 1e-3), sigma=sec("sigma_us", 1e-6),
+                   drift_ppm=sec("drift_ppm", 1.0), drift_unc_ppm=sec("drift_unc_ppm", 1.0),
+                   margin=sec("margin_us", 1e-6))
 
 
 class ClockSync:

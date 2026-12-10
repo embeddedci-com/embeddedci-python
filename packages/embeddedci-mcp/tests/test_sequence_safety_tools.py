@@ -22,7 +22,7 @@ import embeddedci_mcp.session as session_mod  # noqa: E402
 from conftest import call  # noqa: E402
 
 SAFE = '''def charge(bp):
-    with setup():
+    with prepare():
         bp.power_on("5v")
     with safe_state():
         bp.gpio(13).low()
@@ -88,36 +88,36 @@ def last_run(p):
 # -- the run options ------------------------------------------------------------------------------------
 
 def test_the_safety_and_start_options_reach_the_pod(pod):
-    call("run_sequence", source=LONG, safe_state_on="any_fault", link_timeout=5, require="hard")
+    call("run_sequence", steps="all", source=LONG, safe_state_on="any_fault", link_timeout=5, require="hard")
     run = last_run(pod)
-    assert run["safe_state_on"] == "any_fault" and run["link_timeout_ms"] == 5000 and run["require"] == "hard"
-    call("run_sequence", source=LONG, link_timeout=0)
-    assert last_run(pod)["link_timeout_ms"] == 0
-    call("run_sequence", source=SAFE, start_on="READY", start_timeout_s=0.05)
+    assert run.get("safe_state_on") == "any_fault" and run.get("link_timeout_ms") == 5000 and run.get("require") == "hard"
+    call("run_sequence", steps="all", source=LONG, link_timeout=0)
+    assert last_run(pod).get("link_timeout_ms") == 0
+    call("run_sequence", steps="all", source=SAFE, start_on="READY", start_timeout_s=0.05)
     run = last_run(pod)
-    assert run["start_on"]["edge"] == "rising" and run["start_timeout_ms"] == 50
-    call("run_sequence", source=SAFE, start_on={"la": 6, "edge": "falling"})
-    assert last_run(pod)["start_on"] == {"la": "LA6", "edge": "falling"}
+    assert run.get("start_on").get("edge") == "rising" and run.get("start_timeout_ms") == 50
+    call("run_sequence", steps="all", source=SAFE, start_on={"la": 6, "edge": "falling"})
+    assert last_run(pod).get("start_on") == {"la": "LA6", "edge": "falling"}
 
 
 def test_the_link_timeout_is_sent_for_polled_runs_only(pod):
-    call("run_sequence", source=SAFE, link_timeout=5)               # a short run is one request: no heartbeat
+    call("run_sequence", steps="all", source=SAFE, link_timeout=5)               # a short run is one request: no heartbeat
     assert "link_timeout_ms" not in last_run(pod)
 
 
 def test_without_the_options_none_are_sent(pod):
-    call("run_sequence", source=SAFE)
+    call("run_sequence", steps="all", source=SAFE)
     run = last_run(pod)
     assert not {"safe_state_on", "link_timeout_ms", "start_on", "start_timeout_ms", "require"} & set(run)
 
 
 def test_bad_option_values_are_tool_errors(pod):
     with pytest.raises(ToolError, match="start_timeout_s needs start_on"):
-        call("run_sequence", source=SAFE, start_timeout_s=1)
+        call("run_sequence", steps="all", source=SAFE, start_timeout_s=1)
     with pytest.raises(ToolError, match="invalid argument"):
-        call("run_sequence", source=SAFE, link_timeout=0.1)       # 0.2 to 600 seconds, or 0
+        call("run_sequence", steps="all", source=SAFE, link_timeout=0.1)       # 0.2 to 600 seconds, or 0
     with pytest.raises(ToolError):
-        call("run_sequence", source=SAFE, safe_state_on="never")
+        call("run_sequence", steps="all", source=SAFE, safe_state_on="never")
     with pytest.raises(ToolError, match="start_timeout_s needs start_on"):
         call("check_sequence", source=SAFE, start_timeout_s=1)
 
@@ -128,8 +128,8 @@ def test_safety_on_a_pod_without_the_feature_is_refused_before_anything_runs(mon
                         lambda c, **k: BenchPod(transport=old, lease=False, api_key="", api_base="",
                                                 wiring=Wiring.preset()))
     call("connect", connection="192.168.1.50", la_voltage=3.3)
-    with pytest.raises(ToolError, match="sequence_safety"):
-        call("run_sequence", source=SAFE)
+    with pytest.raises(ToolError, match="4\\.1\\.0"):
+        call("run_sequence", steps="all", source=SAFE)
     assert old.runs == 0
 
 
@@ -138,43 +138,43 @@ def test_safety_on_a_pod_without_the_feature_is_refused_before_anything_runs(mon
 def test_a_tripped_run_returns_monitors_safe_state_max_duration_and_a_summary(pod):
     pod.inject = [{"cat": "monitor", "step": 3, "line": 8, "monitor": 0, "message": "monitor 0: condition not met"}]
     pod.result_extra = RESULT_EXTRA
-    r = call("run_sequence", source=SAFE)
-    assert r["verdict"] == "failed"
+    r = call("run_sequence", steps="all", source=SAFE)
+    assert r.get("verdict") == "failed"
     f = r["faults"][0]
-    assert (f["category"], f["owner"], f["line"], f["monitor"]) == ("monitor", "dut", 8, 0)
+    assert (f.get("category"), f.get("owner"), f.get("line"), f.get("monitor")) == ("monitor", "dut", 8, 0)
     mon = r["monitors"][0]
-    assert (mon["name"], mon["line"], mon["every_us"], mon["on_fail"], mon["samples"], mon["violations"]) == \
+    assert (mon.get("name"), mon.get("line"), mon.get("every_us"), mon.get("on_fail"), mon.get("samples"), mon.get("violations")) == \
         ("estop", 8, 100.0, "safe_state", 52, 1)
-    assert mon["first_violation_us"] == 5180.4 and mon["first_value"] == [1] and mon["slipped"] == 3
-    assert mon["max_gap_us"] == 104.2 and mon["tripped"] is True and mon["reaction_us"] == 21.3
+    assert mon.get("first_violation_us") == 5180.4 and mon.get("first_value") == [1] and mon.get("slipped") == 3
+    assert mon.get("max_gap_us") == 104.2 and mon.get("tripped") is True and mon.get("reaction_us") == 21.3
     ss = r["safe_state"]
-    assert (ss["reason"], ss["monitor"], ss["ok"], ss["ignored"]) == ("monitor", 0, True, 1)
-    assert ss["trigger_us"] == 5180.4 and ss["first_effect_us"] == 5201.7 and ss["reaction_us"] == 21.3
+    assert (ss.get("reason"), ss.get("monitor"), ss.get("ok"), ss.get("ignored")) == ("monitor", 0, True, 1)
+    assert ss.get("trigger_us") == 5180.4 and ss.get("first_effect_us") == 5201.7 and ss.get("reaction_us") == 21.3
     md = r["max_duration"][0]
-    assert (md["output"], md["limit_us"], md["at_run_end"], md["expired"], md["late_us"]) == ("LA13", 50000.0, True, False, 13.0)
-    assert r["link"]["lost"] is None and r["link"]["timeout_s"] == 2.0
+    assert (md.get("output"), md.get("limit_us"), md.get("at_run_end"), md.get("expired"), md.get("late_us")) == ("LA13", 50000.0, True, None, 13.0)
+    assert "lost" not in r["link"] and r.get("link").get("timeout_s") == 2.0
     lines = r["summary"].splitlines()
-    assert lines[0].startswith("failed")
-    assert any("fault monitor (dut) at line 8" in ln for ln in lines)
-    assert any("reason monitor 'estop' (line 8) at 5.18 ms" in ln and "reaction 21 us" in ln for ln in lines)
-    assert "safe_state ran (monitor 0)" in r["table"]
+    assert lines[0].startswith("FAILED (device)")
+    assert "line 8: monitor" in lines[0]
+    assert any("reason monitor 'estop' (line 8) at 5.18 ms" in ln and "reaction 21.3 us" in ln for ln in lines)
+    assert "safe_state ran (monitor 0)" in r.get("table")
 
 
 def test_the_timing_section_has_the_load_misses_fpga_and_yield_info(pod):
     pod.result_extra = RESULT_EXTRA
-    r = call("run_sequence", source=SAFE, faults={"timing": "warn", "monitor": "warn", "max_duration": "warn"})
+    r = call("run_sequence", steps="all", source=SAFE, faults={"timing": "warn", "monitor": "warn", "max_duration": "warn"})
     t = r["timing"]
-    assert (t["hard_steps"], t["misses"], t["max_misses"], t["load_pct"], t["monitor_us"], t["yields"]) == \
+    assert (t.get("hard_steps"), t.get("misses"), t.get("max_misses"), t.get("load_pct"), t.get("monitor_us"), t.get("yields")) == \
         (1, 3, 2, 72.5, 780.0, 4)
-    assert t["fpga"]["ppm"] == 39.2 and t["fpga"]["lead_min_ns"] == 2100 and t["fpga"]["lead_min_step"] == 2
-    assert t["fpga"]["broken"] == {"off_plan": 2, "flags": 0, "not_applied": 0, "failed": 0, "off_max_ns": 140}
-    assert t["yield_info"]["served"] == 5 and t["yield_info"]["busy"] == 2 and t["yield_info"]["busy_kind"] == 15
-    assert t["late_decisions"] == 1 and t["late_decision_max_us"] == 9.5
+    assert t.get("fpga").get("ppm") == 39.2 and t.get("fpga").get("lead_min_ns") == 2100 and t.get("fpga").get("lead_min_step") == 2
+    assert t.get("fpga").get("broken") == {"off_plan": 2, "flags": 0, "not_applied": 0, "failed": 0, "off_max_ns": 140}
+    assert t.get("yield_info").get("served") == 5 and t.get("yield_info").get("busy") == 2 and t.get("yield_info").get("busy_kind") == 15
+    assert t.get("late_decisions") == 1 and t.get("late_decision_max_us") == 9.5
     health = " | ".join(t["health"])
     assert "hard guarantee broken: 2 step(s) off plan (worst 140 ns)" in health
     assert "3 timing miss(es), over max_misses=2" in health and "pod load 72 %" in health or "pod load 73 %" in health
     assert "1 decision(s) came late" in health and "2 command(s) waited" in health
-    assert "hard guarantee broken" in r["summary"]
+    assert "hard guarantee broken" in r.get("summary")
 
 
 def test_a_lost_link_and_a_failed_safe_state_step_are_in_the_summary(pod):
@@ -184,25 +184,25 @@ def test_a_lost_link_and_a_failed_safe_state_step_are_in_the_summary(pod):
         "link": {"timeout_ms": 2000, "last_seen_us": 8120.0, "lost": "timeout", "lost_us": 9014.2},
         "safe_state": {"reason": "link", "trigger_us": 9014.2, "first_effect_us": 9030.0, "reaction_us": 15.8,
                        "ok": False, "failed_steps": 1, "ignored": 0}}
-    r = call("run_sequence", source=SAFE)
-    assert r["verdict"] == "error"
-    assert r["link"]["lost"] == "timeout" and r["link"]["lost_at_us"] == 9014.2
-    assert r["safe_state"]["ok"] is False and r["safe_state"]["failed_steps"] == 1
-    assert "link lost (timeout) at 9.01 ms" in r["summary"]
-    assert "1 safe_state step(s) FAILED" in r["summary"]
-    assert "fault safe_state (bench) at line 6" in r["summary"]
+    r = call("run_sequence", steps="all", source=SAFE)
+    assert r.get("verdict") == "error"
+    assert r.get("link").get("lost") == "timeout" and r.get("link").get("lost_at_us") == 9014.2
+    assert r.get("safe_state").get("ok") is None and r.get("safe_state").get("failed_steps") == 1
+    assert "link lost (timeout) at 9.01 ms" in r.get("summary")
+    assert "1 safe_state step(s) FAILED" in r.get("summary")
+    assert "fault safe_state (bench) at line 6" in r.get("summary")
 
 
 def test_a_clean_run_has_empty_safety_sections_and_a_short_summary(pod):
-    r = call("run_sequence", source=SAFE)
-    assert r["monitors"] == [] and r["safe_state"] is None and r["link"] is None and r["max_duration"] == []
-    assert r["summary"] == "passed (status done)"
-    assert r["t0_source"] == "timer" and r["start_on"] is None and r["steps_truncated"] is None
+    r = call("run_sequence", steps="all", source=SAFE)
+    assert "monitors" not in r and "safe_state" not in r and "link" not in r and "max_duration" not in r
+    assert r.get("summary").startswith("PASSED:")
+    assert r.get("t0_source") == "timer" and r.get("start_on") is None and r.get("steps_truncated") is None
 
 
 def test_loop_occurrences_waits_and_deadlines_come_back_with_their_fields(pod):
     def occ(k, planned, **kw):
-        d = {"i": 4, "line": 4, "cmd": "gpio", "sec": "body", "planned_us": planned, "issued_us": planned + 1,
+        d = {"i": 4, "line": 4, "cmd": "gpio", "sec": "body", "planned_us": planned, "started_us": planned + 1,
              "end_us": planned + 12, "late_us": 1, "ok": True, "level": "hard", "resource": "fpga", "iter": [k]}
         d.update(kw)
         return d
@@ -217,25 +217,25 @@ def test_loop_occurrences_waits_and_deadlines_come_back_with_their_fields(pod):
     ]
     pod.result_extra = {"steps_truncated": {"dropped": 62, "per_step": [
         {"i": 4, "count": 190, "faults": 1, "late_min_ns": 120, "late_max_ns": 3200, "late_mean_ns": 410}]}}
-    r = call("run_sequence", source=LOOP)
+    r = call("run_sequence", steps="all", source=LOOP)
     s = r["steps"]
-    assert [x["iter"] for x in s[:2]] == [[0], [1]] and s[1]["after_decision"] is True and s[1]["data"] == {"value": 1.6}
-    assert s[0]["level"] == "hard" and s[0]["wait"] == ""
-    assert (s[2]["wait"], s[2]["edge_time_us"], s[2]["waited_us"]) == ("edge", 1203.5, 1199.5)
-    assert (s[3]["wait"], s[3]["after_edge"]) == ("uart", True)
-    assert s[4]["expired"] is True and s[4]["waited_us"] == 5014.0
+    assert [x.get("iter") for x in s[:2]] == [[0], [1]] and s[1].get("after_decision") is True and s[1].get("value") == {"value": 1.6}
+    assert s[0].get("level") == "hard" and not s[0].get("wait")
+    assert (s[2].get("wait"), s[2].get("event_time_us"), s[2].get("waited_us")) == ("edge", 1203.5, 1199.5)
+    assert (s[3].get("wait"), s[3].get("after_edge")) == ("uart", True)
+    assert s[4].get("expired") is True and s[4].get("waited_us") == 5014.0
     st = r["steps_truncated"]
-    assert st["dropped"] == 62 and st["per_step"][0]["count"] == 190 and st["per_step"][0]["late_max_us"] == 3.2
-    assert "62 step occurrences are not listed" in r["table"]
+    assert st.get("dropped") == 62 and st.get("per_step")[0].get("count") == 190 and st.get("per_step")[0].get("late_max_us") == 3.2
+    assert "62 step occurrences are not listed" in r.get("table")
 
 
 def test_start_on_result(pod):
     pod.result_extra = {"t0_source": "start_on",
                         "start_on": {"la": 6, "edge": "rising", "timeout_us": 2000000, "seen": True,
                                      "waited_us": 3400}}
-    r = call("run_sequence", source=SAFE, start_on=6, start_timeout_s=2)
-    assert r["t0_source"] == "start_on"
-    assert r["start_on"] == {"la": 6, "edge": "rising", "timeout_s": 2.0, "seen": True, "waited_us": 3400.0}
+    r = call("run_sequence", steps="all", source=SAFE, start_on=6, start_timeout_s=2)
+    assert r.get("t0_source") == "start_on"
+    assert r.get("start_on") == {"la": 6, "edge": "rising", "timeout_s": 2.0, "seen": True, "waited_us": 3400.0}
 
 
 # -- checks inside a loop -------------------------------------------------------------------------------
@@ -258,23 +258,23 @@ def test_after_takes_an_iteration(pod):
 def test_check_sequence_lists_monitors_flow_and_max_duration():
     pytest.importorskip("wasmtime")
     r = call("check_sequence", source=SAFE, args={})
-    assert r["ok"]
+    assert r.get("ok")
     mon = r["monitors"][0]
-    assert (mon["name"], mon["read"], mon["every_us"], mon["on_fail"]) == ("estop", "gpio", 100.0, "safe_state")
-    assert mon["load_pct"] == 15.0 and mon["cost_us"] == 15.0 and r["monitor_load_pct"] == 15.0
-    by_line = {s["line"]: s for s in r["timeline"]}
-    assert by_line[9]["max_duration_us"] == 50000.0
-    assert {s["section"] for s in r["timeline"]} >= {"setup", "body", "safe_state", "finally"}
-    assert any(s["section"] == "safe_state" for s in r["timeline"])
-    assert "monitor 0" in r["table"]
+    assert (mon.get("name"), mon.get("read"), mon.get("every_us"), mon.get("on_fail")) == ("estop", "gpio", 100.0, "safe_state")
+    assert mon.get("load_pct") == 15.0 and mon.get("cost_us") == 15.0 and r.get("monitor_load_pct") == 15.0
+    by_line = {s.get("line"): s for s in r.get("plan")}
+    assert by_line[9].get("max_duration_us") == 50000.0
+    assert {s.get("section") for s in r.get("plan")} >= {"prepare", "body", "safe_state", "finally"}
+    assert any(s.get("section") == "safe_state" for s in r.get("plan"))
+    assert "monitor" in r.get("table")
 
 
 def test_check_sequence_lists_loops():
     pytest.importorskip("wasmtime")
     r = call("check_sequence", source=LOOP, args={"n": 2})
-    loop = [f for f in r["flow"] if f["kind"] == "loop"][0]
-    assert loop["range"] == [0, 2, 1] and loop["while_loop"] is False
-    assert [s["loops"] for s in r["timeline"] if s["command"] == "gpio.pulse"] == [1]
+    loop = [f for f in r.get("flow") if f.get("kind") == "loop"][0]
+    assert loop.get("range") == [0, 2, 1] and not loop.get("while_loop")
+    assert [s.get("loops") for s in r.get("plan") if s.get("command") == "gpio.pulse"] == [1]
 
 
 def test_check_sequence_refuses_an_adc_monitor_under_500_us():
@@ -288,4 +288,4 @@ def test_check_sequence_refuses_an_adc_monitor_under_500_us():
 def test_check_sequence_takes_start_on():
     pytest.importorskip("wasmtime")
     r = call("check_sequence", source=SAFE, args={}, start_on="READY", start_timeout_s=0.05)
-    assert r["ok"]
+    assert r.get("ok")

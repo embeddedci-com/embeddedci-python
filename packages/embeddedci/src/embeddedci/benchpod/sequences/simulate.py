@@ -1,7 +1,7 @@
 """Host emulation of an ``@on_pod`` program: ``fn.simulate(...)`` runs the function without a pod.
 
-The program is first compiled and planned by the pod's own compiler (the WASM engine of ``fn.check()`` and
-``fn.timeline()``), so it is refused exactly where the pod would refuse it, and every step keeps the pod's static
+The program is first compiled and planned by the pod's own compiler (the WASM engine of ``fn.compile()`` and
+``fn.plan()``), so it is refused exactly where the pod would refuse it, and every step keeps the pod's static
 index, request, timing level and planned offset. The run itself is a Python model of the pod's executor
 (``stm32h563/src/seq_run.c``): it walks the function's syntax tree on a virtual clock, answers the reads and
 waits from the inputs the test scripts, and writes the result JSON the pod would write, which the SDK parses into
@@ -19,7 +19,7 @@ order), a waiting cursor lets the others run, the body's end waits for ``join=Tr
 a fault in any cursor stops all of them.
 
 What it does not model: how long a command takes (every step takes no time, so two cursors never wait for each
-other: no ``collided_with``), lateness and the bounded/hard machinery (no ``late``, ``effect`` or ``timing`` in the
+other: no ``waited_for``), lateness and the bounded/hard machinery (no ``late``, ``effect`` or ``timing`` in the
 result), refusals by a command's handler, the capture, ``trigger_out`` and ``mark_steps`` pins, the link and aborts.
 """
 

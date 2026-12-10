@@ -161,7 +161,7 @@ from .errors import (
 from .detect import DetectFinding, DetectResult
 from . import pod
 from .pod import (A, Hz, MHz, V, at, check, deadline, fail, kHz, mA, monitor, mV, task, ms, ns, s, safe_state,  # noqa: F401
-                  setup, sleep, uA, us)
+                  prepare, sleep, uA, us)
 from .sequences import (
     BenchPodFaultWarning,
     CaptureSpec,
@@ -179,14 +179,13 @@ from .sequences import (
     SequenceCompileError,
     SequenceFault,
     SequenceFaultError,
-    SequenceInfo,
+    CompiledSequence,
     SequenceLevelError,
-    SequenceRecorder,
-    SequenceRecordError,
     SequenceResult,
     TimelineError,
     TimelineResult,
     TimelineSession,
+    ClockModel,
     SequenceScheduleError,
     SequenceSimulationError,
     SequenceSourceError,
@@ -197,7 +196,7 @@ from .sequences import (
     StartOn,
     StepStats,
     StepsTruncated,
-    Timeline,
+    Plan,
     FlowStep,
     MonitorStats,
     SafeStateReport,
@@ -527,7 +526,7 @@ __all__ = [
     "UsbHidCapture",
     # device lease
     "DeviceLease",
-    # timed sequences (the in-sequence names sleep, at, check, fail, setup and the units are in
+    # timed sequences (the in-sequence names sleep, at, check, fail, prepare and the units are in
     # embeddedci.benchpod.pod and importable from here; they are kept out of __all__ so that
     # `import *` does not shadow s, V, A or check)
     "on_pod",
@@ -537,19 +536,18 @@ __all__ = [
     "CheckResult",
     "SequenceCapture",
     "FaultPolicy",
-    "SequenceRecorder",
     "SequenceResult",
     "SequenceStep",
     "SequenceFault",
     "SequenceCheck",
-    "SequenceInfo",
+    "CompiledSequence",
     "SequenceTiming",
     "FpgaTiming",
     "StartOn",
     "TriggerOut",
     "StepStats",
     "StepsTruncated",
-    "Timeline",
+    "Plan",
     "FlowStep",
     "MonitorStats",
     "SafeStateReport",
@@ -565,9 +563,9 @@ __all__ = [
     "SequenceScheduleError",
     "SequenceLevelError",
     "SequenceSourceError",
-    "SequenceRecordError",
     "SequenceSimulationError",
     "TimelineSession",
+    "ClockModel",
     "TimelineResult",
     "TimelineError",
     "SequenceFaultError",

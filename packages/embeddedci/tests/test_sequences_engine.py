@@ -1,5 +1,5 @@
 """The sequence engine on the real compiler: the WASM file the SDK bundles (built from the pod's own
-compiler), the table it is built with, and the recorder's text going through both."""
+compiler), the table it is built with, and the timeline's text going through both."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from embeddedci.benchpod import SequenceCompileError, Wiring, ms, on_pod, on_pod
 from embeddedci.benchpod.sequences import builtins as B  # noqa: E402
 from embeddedci.benchpod.sequences import engine as E  # noqa: E402
 from embeddedci.benchpod.sequences.wire import wiring_map  # noqa: E402
-from test_sequences_recorder import REQUESTS  # noqa: E402
+from test_sequences_builtins import REQUESTS  # noqa: E402
 
 FOLDER = Path(E.__file__).parent
 
@@ -45,7 +45,7 @@ def test_the_engine_compiles_and_reports_the_pods_errors(engine):
 
 @on_pod
 def boot(bp, hold=5 * ms):
-    with setup():                                       # noqa: F821  (the sequence language)
+    with setup():                                         # noqa: F821  (the sequence language)
         bp.power_on("3v3")
     try:
         bp.gpio("BOOT0").high()
@@ -62,22 +62,22 @@ WIRING = Wiring.coerce({"version": 2, "supply": "3v3", "signals": [
 
 
 def test_check_and_timeline_use_the_real_engine():
-    info = boot.check()
+    info = boot.compile()
     assert info.params == [{"name": "hold", "required": False}] and info.steps >= 5
-    tl = boot.timeline(wiring=WIRING)
+    tl = boot.plan(wiring=WIRING)
     assert [s.cmd for s in tl.steps] == ["power_on", "gpio.high", "adc_read", "power_off"]
-    assert [s.section for s in tl.steps] == ["setup", "body", "body", "finally"]
+    assert [s.section for s in tl.steps] == ["prepare", "body", "body", "finally"]
     assert [s.planned for s in tl.steps][1:3] == [0.0, 0.005] and tl.duration == pytest.approx(0.005)
     assert tl.steps[1].line == boot.line_offset + 6 and tl.steps[0].line == boot.line_offset + 4
     assert tl.steps[1].request == {"cmd": "gpio", "la": 7, "mode": "output", "level": 1}
     assert tl.steps[0].request["supply"] == "3v3"
-    assert "adc_read" in str(tl) and "5.000 ms" in str(tl)
-    assert boot.timeline(hold=2 * ms, wiring=WIRING).duration == pytest.approx(0.002)
+    assert "adc_read" in str(tl) and "5 ms" in str(tl)
+    assert boot.plan(hold=2 * ms, wiring=WIRING).duration == pytest.approx(0.002)
 
 
 def test_an_unknown_name_is_a_compile_error_at_its_line():
     with pytest.raises(SequenceCompileError) as ei:
-        boot.timeline()                                 # no wiring: BOOT0 is not a pin
+        boot.plan()                                 # no wiring: BOOT0 is not a pin
     assert "BOOT0" in str(ei.value)
     assert ei.value.line == boot.line_offset + 6      # the gpio("BOOT0") line, in the user's file
     last = traceback.extract_tb(ei.value.__traceback__)[-1]
@@ -88,10 +88,10 @@ def test_a_syntax_error_in_a_function_points_at_the_users_file():
     src = "def f(bp):\n    bp.gpio(1).high()\n    import os\n"
     f = on_pod_source(src, filename="mytest.py", line_offset=10)
     with pytest.raises(SequenceCompileError) as ei:
-        f.check()
+        f.compile()
     assert ei.value.filename == "mytest.py" and ei.value.line == 13 and ei.value.code
     with pytest.raises(SequenceCompileError) as again:
-        f.timeline()                                    # the planner counts from the source: shifted the same
+        f.plan()                                     # the planner counts from the source: shifted the same
     assert again.value.line == 13
 
 
@@ -114,7 +114,7 @@ def test_every_table_entry_the_engine_plans_is_in_the_bundled_table(engine):
 
 
 @pytest.mark.parametrize("req,text", REQUESTS)
-def test_the_recorders_text_round_trips_through_the_real_compiler(engine, req, text):
+def test_the_timelines_text_round_trips_through_the_real_compiler(engine, req, text):
     """request -> table -> language text -> the pod's compiler -> the request it would send."""
     want = B.match(req)
     body = f"    with setup():\n        {text}\n" if want.builtin.cls == "S" else f"    {text}\n"
@@ -134,11 +134,12 @@ def test_the_recorders_text_round_trips_through_the_real_compiler(engine, req, t
 
 
 def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
-    """Every @on_pod function in docs/sequences.md is accepted by the pod's compiler."""
+    """Every @on_pod function in docs/sequences*.md is accepted by the pod's compiler."""
     import ast
     import re
 
-    text = (Path(__file__).parent.parent / "docs" / "sequences.md").read_text()
+    docs = Path(__file__).parent.parent / "docs"
+    text = "\n".join(f.read_text() for f in sorted(docs.glob("sequences*.md")))
     wiring = Wiring.coerce({"version": 2, "supply": "3v3", "uart_rx": 7, "uart_tx": 8, "signals": [
         {"name": n, "la": i, "direction": "output"} for i, n in enumerate(("WAKE", "BOOT0", "NRST", "READY", "CHG_EN", "ESTOP"), 1)]})
     seen = 0
@@ -148,10 +149,10 @@ def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
             if isinstance(node, ast.FunctionDef) and any("on_pod" in ast.unparse(d) for d in node.decorator_list) \
                     and not (isinstance(node.body[0], ast.Expr) and ast.unparse(node.body[0]) == "..."):
                 src = "\n".join(block.splitlines()[node.lineno - 1:node.end_lineno])
-                if f"guard={node.name}" in block:
+                if f"alongside={node.name}" in block:
                     continue        # a timeline guard: its body is the timeline, so it is not a program alone
                 fn = on_pod_source(src, filename="guide.md")
-                fn.check()
-                assert fn.timeline(wiring=wiring).steps
+                fn.compile()
+                assert fn.plan(wiring=wiring).steps
                 seen += 1
     assert seen >= 3

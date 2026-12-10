@@ -158,7 +158,7 @@ def test_connection_lost_is_a_connection_fault():
         pulse(bp)
     r = ei.value.result
     assert r.status == "failed" and r.verdict == "error"
-    assert [f.cat for f in r.faults] == ["connection"] and "finally" in r.faults[0].message
+    assert [f.category for f in r.faults] == ["connection"] and "finally" in r.faults[0].message
 
 
 def test_a_gate_refusal_is_a_step_error_and_nothing_ran():
@@ -171,7 +171,7 @@ def test_a_gate_refusal_is_a_step_error_and_nothing_ran():
     with pytest.raises(SequenceBenchError) as ei:
         pulse(bp)
     f = ei.value.faults[0]
-    assert f.cat == "step_error" and f.step == 1 and f.code == "BP0046" and ei.value.result.status == "failed"
+    assert f.category == "step_error" and f.step == 1 and f.code == "BP0046" and ei.value.result.status == "failed"
     assert "no analog front end" in f.message
     last = traceback.extract_tb(ei.value.__traceback__)[-1]
     assert last.filename == __file__ and last.lineno == pulse.line_offset + 5
@@ -338,7 +338,7 @@ def test_function_without_source():
 def test_result_timeline_and_assert_timing():
     pod, bp = make(late_us=250)
     r = pulse(bp)
-    text = r.timeline()
+    text = r.table()
     assert "planned" in text and "gpio.low" in text and "250 us" in text
     with pytest.raises(AssertionError, match="2 of 2 steps started more than 100 us late"):
         r.assert_timing(tol=100 * us)

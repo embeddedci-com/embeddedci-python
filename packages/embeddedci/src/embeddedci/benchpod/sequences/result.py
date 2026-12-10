@@ -9,7 +9,7 @@ from .measure import SequenceCapture
 from .checks import CheckResult
 
 __all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
-           "SequenceTiming", "FpgaTiming", "FpgaBroken", "YieldInfo", "TriggerOut", "StartOn", "Timeline", "PlannedStep", "FlowStep",
+           "SequenceTiming", "FpgaTiming", "FpgaBroken", "YieldInfo", "TriggerOut", "StartOn", "Plan", "PlannedStep", "FlowStep",
            "StepStats", "StepsTruncated", "MonitorStats", "SafeStateReport", "LinkReport", "MaxDurationEntry",
            "PlannedMonitor"]
 
@@ -38,59 +38,70 @@ def _level_text(level: str, unsplit: bool = False) -> str:
     return level or ("best_effort" if unsplit else "-")
 
 
-def _fmt_effect(seconds: Optional[float]) -> str:
-    """An effect time with a tenth of a microsecond (the pod's own resolution)."""
+def format_time(seconds: Optional[float]) -> str:
+    """A time in the unit that reads best, three significant digits: ``800 ns``, ``3.2 us``, ``10 ms``,
+    ``1.25 s``. The one formatter for messages, tables and the CLI; ``-`` for None."""
     if seconds is None:
         return "-"
-    us = seconds * 1e6
-    return f"{us / 1000:.3f} ms" if abs(us) >= 1000 else f"{us:.1f} us"
+    a = abs(seconds)
+    if a == 0:
+        return "0 us"
+    for unit, scale in (("ns", 1e-9), ("us", 1e-6), ("ms", 1e-3), ("s", 1.0)):
+        if a < scale * 1000 or unit == "s":
+            text = f"{seconds / scale:.3g}"
+            if "e" in text:                                   # 999.9 rounds up to 1e+03: the next unit
+                continue
+            return f"{text} {unit}"
+    return f"{seconds:.3g} s"
 
 
-def _fmt_time(seconds: Optional[float]) -> str:
-    if seconds is None:
-        return "-"
-    us = seconds * 1e6
-    if abs(us) >= 1000:
-        return f"{us / 1000:.3f} ms"
-    return f"{us:.0f} us"
+_fmt_effect = format_time
+_fmt_time = format_time
 
 
 @dataclass(frozen=True)
 class StepRef:
-    """A step of a cursor: ``task`` is 0 for the body, else the task's number (1 to 3), ``i`` the step's index.
-    ``SequenceStep.collided_with`` is one."""
+    """A step of the body or of a task: ``task`` is its task's name (``"body"`` for the body) and ``line`` its
+    line in your file. ``SequenceStep.waited_for`` is one. ``task_no`` and ``i`` are the pod's numbers for
+    the task (0 for the body, else 1 to 3) and the step."""
 
-    task: int = 0
-    i: int = 0
+    task: str = "body"
+    line: int = 0
+    task_no: int = field(default=0, repr=False)
+    i: int = field(default=0, repr=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "StepRef":
-        return cls(task=_opt_int(d.get("task")) or 0, i=_opt_int(d.get("i")) or 0)
+        no = _opt_int(d.get("task")) or 0
+        return cls(task="body" if not no else f"task {no}", line=_opt_int(d.get("line")) or 0, task_no=no,
+                   i=_opt_int(d.get("i")) or 0)
 
     def __str__(self) -> str:
-        return f"step {self.i} of " + (f"task {self.task}" if self.task else "the body")
+        return f"line {self.line}" + ("" if self.task == "body" else f" ({self.task})")
 
 
 @dataclass
 class SequenceTask:
-    """One ``with task(...)`` of the run (``result.tasks``; pod firmware with ``sequence_tasks``). ``task`` is
-    its number (1 to 3, source order: the ``task`` of its steps), ``name`` the ``name=`` it was given and ``line``
+    """One ``with task(...)`` of the run (``result.tasks``; pod firmware with ``sequence_tasks``). ``number`` is
+    its number (1 to 3, source order), ``name`` the ``name=`` it was given and ``line``
     the line of the ``with``. ``start`` and ``end`` are seconds since the start of the body (t0). ``outcome`` is
-    how it ended: ``"done"`` (its last step ran), ``"cancelled"`` (the body ended first and the task had no
-    ``join=True``, or another cursor's fault stopped it) or ``"failed"`` (its own fault stopped every cursor)."""
+    how it ended: ``"done"`` (its last step ran), ``"cancelled"`` (``cancel_at_end=True`` stopped it when the
+    body ended, or another cursor's fault stopped it) or ``"failed"`` (its own fault stopped every cursor)."""
 
-    task: int
+    number: int
     name: Optional[str] = None
     line: int = 0
     start: Optional[float] = None
     end: Optional[float] = None
     outcome: str = "done"
+    #: The steps this task ran (set when the task belongs to a result).
+    steps: List["SequenceStep"] = field(default_factory=list, repr=False, compare=False)
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceTask":
         name = d.get("name")
-        return cls(task=_opt_int(d.get("task")) or 0, name=name if isinstance(name, str) else None,
+        return cls(number=_opt_int(d.get("task")) or 0, name=name if isinstance(name, str) else None,
                    line=_opt_int(d.get("line")) or 0, start=_sec(d.get("start_us")), end=_sec(d.get("end_us")),
                    outcome=str(d.get("end", "done") or "done"), raw=dict(d))
 
@@ -111,8 +122,26 @@ class SequenceTask:
 
     def __str__(self) -> str:
         label = f'"{self.name}" ' if self.name else ""
-        return (f"task {self.task} {label}(line {self.line}): {self.outcome}, "
+        return (f"task {self.number} {label}(line {self.line}): {self.outcome}, "
                 f"from {_fmt_time(self.start)} to {_fmt_time(self.end)}")
+
+
+class TaskList(list):  # type: ignore[type-arg]
+    """``result.tasks``: a list of :class:`SequenceTask` that also takes a name: ``result.tasks["heartbeat"]``."""
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            for t in self:
+                if t.name == key:
+                    return t
+            raise KeyError(f"no task named {key!r} (this run had: {', '.join(repr(t.name) for t in self) or 'none'})")
+        return super().__getitem__(key)
+
+
+def _section(value: Any) -> str:
+    """The pod calls the untimed part ``setup``; the SDK calls it ``prepare`` (``with prepare():``)."""
+    name = str(value)
+    return "prepare" if name == "setup" else name
 
 
 @dataclass
@@ -125,11 +154,11 @@ class SequenceStep:
     cmd: str
     section: str = "body"
     planned: Optional[float] = None
-    issued: Optional[float] = None
+    started: Optional[float] = None
     end: Optional[float] = None
     late: Optional[float] = None
     ok: bool = True
-    data: Any = None
+    value: Any = None
     #: True when the pod ran the whole command at the step's deadline (a best-effort step).
     unsplit: bool = False
     #: The timing level of a body step: ``"hard"`` (the FPGA applies frames armed before the deadline,
@@ -157,7 +186,7 @@ class SequenceStep:
     #: was deferred by a frame on the link, or was not applied as armed.
     guarantee_broken: bool = False
     #: With ``allow_overlap``: the step this one collides with (a schedule conflict that ran anyway).
-    conflict_with: Optional[int] = None
+    overlapped_with: Optional[int] = None
     #: True for a ``trigger_out`` step.
     trigger: bool = False
     #: True when the step had no ``sleep`` or ``at`` before it and the pod moved it after the previous
@@ -174,7 +203,7 @@ class SequenceStep:
     #: False when they differ, None when not decoded.
     measured_ok: Optional[bool] = None
     #: ``measured`` minus ``planned``, seconds.
-    error: Optional[float] = None
+    measured_offset: Optional[float] = None
     #: Measured runs: the capture should show this step (a pin write, a frame) and nothing in it matched.
     #: ``assert_timing`` cannot then fall back to the pod's own lateness for it.
     capture_missed: bool = False
@@ -187,7 +216,7 @@ class SequenceStep:
     timeout: Optional[float] = None
     #: A wait that saw its edge: when the edge happened, seconds since t0 (on the FPGA's clock when
     #: ``fpga_ts`` is set), and how long the wait took from setting the edge latch, seconds.
-    edge_time: Optional[float] = None
+    event_time: Optional[float] = None
     waited: Optional[float] = None
     #: A wait whose edge the pod saw later than its detection time (a step before the wait raised the pin
     #: early in its write): the steps after the wait moved by this much, seconds.
@@ -214,16 +243,44 @@ class SequenceStep:
     expired: Optional[bool] = None
     #: The call that made the step (``"gpio.high"``), from the plan; set in measured runs, else "".
     call: str = ""
-    #: Tasks (pod firmware with ``sequence_tasks``): the task the step belongs to (1 to 3, in source order;
-    #: ``result.tasks[task - 1]``), 0 for a step of the body. A task's steps have ``section == "body"``.
-    task: int = 0
+    #: Tasks (pod firmware with ``sequence_tasks``): the name of the task the step belongs to, ``"body"`` for a
+    #: step of the body (an unnamed task is ``"task 1"``, ``"task 2"``...). A task's steps have ``section == "body"``.
+    task: str = "body"
+    #: The pod's number for ``task``: 0 for the body, else 1 to 3 (source order).
+    task_no: int = field(default=0, repr=False)
     #: Tasks: the step this one waited for because both needed the pod at the same time (its start slipped
     #: behind it); None when it did not wait for another cursor's step.
-    collided_with: Optional["StepRef"] = None
+    waited_for: Optional["StepRef"] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.iter = tuple(int(x) for x in self.iter or ())
+
+    #: The fields that describe how the pod's executor ran the step, not what the test asked for. They can change
+    #: with the firmware; :attr:`diagnostics` lists them.
+    _DIAGNOSTIC = ("unsplit", "resource", "effect", "masked", "late_ns", "fpga_ts", "ran_bounded", "guarantee_broken",
+                   "overlapped_with", "chained", "capture_missed", "seen_late", "edge_from_poll", "after_edge",
+                   "after_decision", "anchor", "iter", "task_no", "measured_end", "measured_ok", "tol")
+
+    @property
+    def diagnostics(self) -> Dict[str, Any]:
+        """How the pod ran the step: the executor's own numbers (masked interrupt time, FPGA timestamps, moved
+        starts...). Only the ones that are set. Unstable: they follow the firmware, so do not build tests on them."""
+        out: Dict[str, Any] = {}
+        for name in self._DIAGNOSTIC:
+            v = getattr(self, name)
+            if v not in (None, False, 0, 0.0, "", ()):
+                out[name] = v
+        return out
+
+    def __repr__(self) -> str:
+        parts = [f"line={self.line}", f"call={(self.call or self.cmd)!r}"]
+        if self.level:
+            parts.append(f"level={self.level!r}")
+        if self.task != "body":
+            parts.append(f"task={self.task!r}")
+        parts += [f"planned={self.planned!r}", f"late={self.late!r}", f"ok={self.ok}"]
+        return f"SequenceStep({', '.join(parts)})"
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceStep":
@@ -234,7 +291,7 @@ class SequenceStep:
         waitkw: Dict[str, Any] = {}
         if wait:                       # a UART or CAN wait, or a polled one, has no pin: la is None
             waitkw = dict(la=_opt_int(d.get("la")), edge=str(d.get("edge", "") or ""),
-                          timeout=_sec(d.get("timeout_us")), edge_time=_sec(d.get("measured_us")),
+                          timeout=_sec(d.get("timeout_us")), event_time=_sec(d.get("measured_us")),
                           waited=_sec(d.get("waited_us")), seen_late=_sec(d.get("seen_late_us")),
                           edge_from_poll=d.get("edge_from_poll") is True)
         elif str(d.get("cmd", "")) == "deadline":
@@ -244,17 +301,18 @@ class SequenceStep:
             anchor=(_sec(d.get("anchor_us")) or 0.0), after_decision=d.get("after_decision") is True,
             expired=d.get("expired") if isinstance(d.get("expired"), bool) else None)
         cw = d.get("collided_with")
-        flowkw["task"] = _opt_int(d.get("task")) or 0
-        flowkw["collided_with"] = StepRef.from_json(cw) if isinstance(cw, dict) else None
+        flowkw["task_no"] = _opt_int(d.get("task")) or 0
+        flowkw["task"] = "body" if not flowkw["task_no"] else f"task {flowkw['task_no']}"
+        flowkw["waited_for"] = StepRef.from_json(cw) if isinstance(cw, dict) else None
         return cls(**waitkw, **flowkw, after_edge=d.get("after_edge") is True, i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
-                   section=str(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
-                   issued=_sec(d.get("issued_us")), end=_sec(d.get("end_us")),
-                   late=late, ok=d.get("ok", True) is not False, data=d.get("data"),
+                   section=_section(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
+                   started=_sec(d.get("issued_us")), end=_sec(d.get("end_us")),
+                   late=late, ok=d.get("ok", True) is not False, value=d.get("data"),
                    unsplit=bool(d.get("unsplit", False)), level="wait" if wait else str(d.get("level", "") or ""),
                    resource=str(d.get("resource", "") or ""), effect=_sec(d.get("effect_us")),
                    masked=_ns(d.get("masked_ns")), late_ns=late_ns, fpga_ts=_opt_int(d.get("fpga_ts")),
                    ran_bounded=d.get("ran_bounded") is True, guarantee_broken=d.get("guarantee_broken") is True,
-                   conflict_with=_opt_int(d.get("conflict_with")), trigger=bool(d.get("trigger", False)),
+                   overlapped_with=_opt_int(d.get("conflict_with")), trigger=bool(d.get("trigger", False)),
                    chained=bool(d.get("chained", False)), raw=dict(d))
 
     @property
@@ -299,7 +357,7 @@ class SequenceStep:
     @property
     def _edge_seen(self) -> bool:
         """True for a wait that saw its edge."""
-        return self.is_wait and self.ok and self.edge_time is not None
+        return self.is_wait and self.ok and self.event_time is not None
 
 
 #: Who owns each fault category (bench = the BenchPod or the SDK side, dut = the device under
@@ -323,7 +381,7 @@ class SequenceFault:
     ``code`` when there is one. :attr:`action` and :attr:`level` say what the fault policy did
     with it (``"fail"``, ``"warn"``, ``"ignore"`` or ``"retry(n)"``, and which level decided)."""
 
-    cat: str
+    category: str
     message: str = ""
     step: Optional[int] = None
     line: Optional[int] = None
@@ -338,15 +396,19 @@ class SequenceFault:
     #: A hard step missed its guarantee (off its plan by more than one FPGA clock, deferred, collided,
     #: replaced, not applied, or ran bounded). Fails by default, whatever the tolerance.
     guarantee_broken: bool = False
-    #: Tasks: the task whose step faulted (1 to 3; its entry in ``result.tasks`` has ``outcome == "failed"``),
-    #: 0 for the body or a fault that belongs to no step.
-    task: int = 0
+    #: Tasks: the name of the task whose step faulted (its entry in ``result.tasks`` has ``outcome == "failed"``),
+    #: ``"body"`` for the body or a fault that belongs to no step.
+    task: str = "body"
+    task_no: int = field(default=0, repr=False)
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def __repr__(self) -> str:
+        return f"SequenceFault({self.category!r}, line={self.line}, {self.message!r}, action={self.action!r})"
 
     @property
     def owner(self) -> str:
         """``"bench"`` or ``"dut"``."""
-        return FAULT_OWNERS.get(self.cat, "bench")
+        return FAULT_OWNERS.get(self.category, "bench")
 
     @property
     def monitor(self) -> Optional[int]:
@@ -361,7 +423,7 @@ class SequenceFault:
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceFault":
         step, line = d.get("step"), d.get("line")
-        return cls(cat=str(d.get("cat", "step_error")), message=str(d.get("message", "") or ""),
+        return cls(category=str(d.get("cat", "step_error")), message=str(d.get("message", "") or ""),
                    step=None if step is None else int(step), line=None if line is None else int(line),
                    code=str(d.get("code", "") or ""), guarantee_broken=d.get("guarantee_broken") is True,
                    raw=dict(d))
@@ -372,9 +434,9 @@ class SequenceFault:
             where.append(f"step {self.step}")
         if self.line:
             where.append(f"line {self.line}")
-        if self.task:
+        if self.task != "body":
             where.append(f"task {self.task}")
-        head = f"{self.cat}" + (f" ({', '.join(where)})" if where else "")
+        head = f"{self.category}" + (f" ({', '.join(where)})" if where else "")
         code = f" {self.code}:" if self.code else ":"
         return f"{head}{code} {self.message}".rstrip(":").rstrip()
 
@@ -787,7 +849,7 @@ class MaxDurationEntry:
 
 @dataclass
 class PlannedMonitor:
-    """A monitor in the offline plan (``Timeline.monitors``): its read (``"gpio"`` or ``"adc"``), ``every``, the
+    """A monitor in the offline plan (``Plan.monitors``): its read (``"gpio"`` or ``"adc"``), ``every``, the
     pod time one sample costs (``cost``), its share of the executor (``load_pct``), ``on_fail``, ``confirm`` and
     its ``scope`` (``"body"`` or ``"block"``)."""
 
@@ -814,7 +876,7 @@ class PlannedMonitor:
 
 @dataclass
 class SequenceResult:
-    """The outcome of calling an ``@on_pod`` function or leaving a ``with bp.sequence()`` block.
+    """The outcome of calling an ``@on_pod`` function or leaving a ``with benchpod.timeline()`` block.
 
     ``value`` is what the function returned, ``status`` is ``"done"``, ``"failed"``,
     ``"aborted"`` or ``"refused"``. ``verdict`` is what the fault policy made of it: ``"passed"``,
@@ -861,7 +923,7 @@ class SequenceResult:
     link: Optional["LinkReport"] = None
     max_duration: List["MaxDurationEntry"] = field(default_factory=list)
     #: Tasks (pod firmware with ``sequence_tasks``): each ``with task(...)`` of the run, in source order
-    #: (``tasks[k].task == k + 1``). Empty for a program without tasks.
+    #: (``tasks[k].number == k + 1``); ``tasks["heartbeat"]`` finds one by name. Empty for a program without tasks.
     tasks: List["SequenceTask"] = field(default_factory=list)
     #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ts``), for a ``start_on`` run that saw it.
     t0_edge_fpga_ts: Optional[int] = None
@@ -870,7 +932,7 @@ class SequenceResult:
     #: Why the verdict is ``inconclusive`` (empty otherwise).
     verdict_reason: str = ""
     #: Results of the checks run on this result (:meth:`assert_timing`, :meth:`stays_in`, ...).
-    check_results: List["CheckResult"] = field(default_factory=list)
+    capture_checks: List["CheckResult"] = field(default_factory=list)
     #: True for a result read back with :meth:`load`: its checks are marked ``reevaluated``.
     reevaluated: bool = False
     #: True for a result of :meth:`OnPodFunction.simulate`: no pod ran it, its times are the model's (every step
@@ -919,27 +981,27 @@ class SequenceResult:
                    source=source, run_id=int(doc.get("run_id", 0) or 0), raw=dict(doc))._with_clock()._with_tasks()
 
     def _with_tasks(self) -> "SequenceResult":
-        """Say in each fault which task its step belongs to (the pod's fault names the step only)."""
-        if self.tasks:
-            owner = {st.i: st.task for st in self.steps if st.task}
-            for f in self.faults:
-                if f.step is not None and not f.task:
-                    f.task = owner.get(f.step, 0)
-        return self
-
-    def task_named(self, name: str) -> "SequenceTask":
-        """The task with this ``name=``. Raises ``KeyError`` when the run had none by that name."""
+        """Name each step's and fault's task, give each task its steps and each ``waited_for`` its line (the pod
+        numbers tasks 1 to 3 and steps by index; the SDK says names and lines)."""
+        self.tasks = TaskList(self.tasks)
+        names = {0: "body"}
         for t in self.tasks:
-            if t.name == name:
-                return t
-        raise KeyError(f"no task named {name!r} (this run had: {', '.join(repr(t.name) for t in self.tasks) or 'none'})")
-
-    def task_steps(self, task: Union[int, str]) -> List[SequenceStep]:
-        """The steps of one task, by its number or ``name=`` (0 or ``"body"`` for the body's steps)."""
-        if task in (0, "body"):
-            return [s for s in self.steps if not s.task]
-        n = self.task_named(task).task if isinstance(task, str) else task
-        return [s for s in self.steps if s.task == n]
+            names[t.number] = t.name or f"task {t.number}"
+        line_of = {(st.task_no, st.i): st.line for st in self.steps}
+        for st in self.steps:
+            st.task = names.get(st.task_no, st.task)
+            if st.waited_for is not None:
+                st.waited_for = StepRef(task=names.get(st.waited_for.task_no, st.waited_for.task),
+                                        line=line_of.get((st.waited_for.task_no, st.waited_for.i), 0),
+                                        task_no=st.waited_for.task_no, i=st.waited_for.i)
+        owner = {st.i: st.task_no for st in self.steps if st.task_no}
+        for f in self.faults:
+            if f.step is not None and not f.task_no:
+                f.task_no = owner.get(f.step, 0)
+            f.task = names.get(f.task_no, f.task)
+        for t in self.tasks:
+            t.steps = [st for st in self.steps if st.task_no == t.number]
+        return self
 
     def _with_clock(self) -> "SequenceResult":
         """Give the capture the FPGA clock's rate (``timing.fpga.ppm``): the capture's samples run on the FPGA's
@@ -974,27 +1036,28 @@ class SequenceResult:
             return [s for s in self.steps if s.i == step]
         return [s for s in self.steps if step in (s.call, s.cmd)]
 
-    def timeline(self) -> str:
-        """The steps as a text table: the timing level, planned, issued and end times and how late
-        each started. A wait shows the edge, bytes or frame it saw and how long it waited in a ``note``
-        column; a run with control flow lists every occurrence, with an ``iter`` column (the iteration
-        numbers of the loops around it); a run started by ``start_on`` says so in a line above the table."""
+    def table(self) -> str:
+        """The steps as a text table, one row per call, by line of your file: the timing level, the planned and
+        started times and how late it started. A wait shows the edge, bytes or frame it saw and how long it waited
+        in a ``note``; a failed step says so there. A run with control flow lists every occurrence (an ``iter``
+        column holds the loop iteration numbers); a run started by ``start_on`` says so in a line above."""
         measured = any(s.measured is not None for s in self.steps)
         looped = any(s.iter for s in self.steps)
-        notes = [_step_note(s) for s in self.steps]
+        tasked = bool(self.tasks) or any(s.task != "body" for s in self.steps)
+        sectioned = any(s.section != "body" for s in self.steps)
+        notes = [("FAILED; " if not s.ok else "") + _step_note(s) for s in self.steps]
+        notes = [n[:-2] if n.endswith("; ") else n for n in notes]
         noted = any(notes)
-        tasked = bool(self.tasks) or any(s.task for s in self.steps)
-        head = ("step", "line", "section") + (("task",) if tasked else ()) + ("command",) + (
-            ("iter",) if looped else ()) + ("level", "planned", "issued", "late", "end", "ok")
-        head += (("measured", "error") if measured else ()) + (("note",) if noted else ())
+        head = ("line",) + (("section",) if sectioned else ()) + (("task",) if tasked else ()) + ("command",) + (
+            ("iter",) if looped else ()) + ("level", "planned", "started", "late")
+        head += (("measured", "offset") if measured else ()) + (("note",) if noted else ())
         rows = [head]
         for s, note in zip(self.steps, notes):
-            row = (str(s.i), str(s.line), s.section) + ((self._task_label(s.task),) if tasked else ()) + (
+            row = (str(s.line),) + ((s.section,) if sectioned else ()) + ((s.task,) if tasked else ()) + (
                 s.cmd,) + ((",".join(str(n) for n in s.iter) or "-",) if looped else ()) + (
-                _level_text(s.level, s.unsplit), _fmt_time(s.planned), _fmt_time(s.issued), _fmt_time(s.late),
-                _fmt_time(s.end), "yes" if s.ok else "NO")
+                _level_text(s.level, s.unsplit), _fmt_time(s.planned), _fmt_time(s.started), _fmt_time(s.late))
             if measured:
-                row += (_fmt_time(s.measured), _fmt_time(s.error))
+                row += (_fmt_time(s.measured), _fmt_time(s.measured_offset))
             if noted:
                 row += (note,)
             rows.append(row)
@@ -1007,21 +1070,66 @@ class SequenceResult:
             text = "simulated without a pod: the times are the model's, every step takes no time\n" + text
         return text
 
-    def _task_label(self, task: int) -> str:
-        """``body`` or the task's name (``#1`` for an unnamed one) for the table's task column."""
-        if not task:
-            return "body"
-        t = next((t for t in self.tasks if t.task == task), None)
-        return t.name if t is not None and t.name else f"#{task}"
+    @property
+    def levels(self) -> Dict[str, int]:
+        """How many body steps ran at each timing level: ``{"hard": 3, "bounded": 1}``."""
+        out: Dict[str, int] = {}
+        for st in self.steps:
+            if st.section == "body" and st.level and st.level != "wait":
+                out[st.level] = out.get(st.level, 0) + 1
+        return out
+
+    @property
+    def diagnostics(self) -> Dict[str, Any]:
+        """The executor's own timing numbers (``fpga``, ``yield_info``, ``link``): unstable, they follow the
+        firmware."""
+        out: Dict[str, Any] = {}
+        if self.timing is not None:
+            for name in ("fpga", "yield_info"):
+                v = getattr(self.timing, name, None)
+                if v is not None:
+                    out[name] = v
+        if self.link is not None:
+            out["link"] = self.link
+        return out
+
+    @property
+    def worst_late(self) -> Optional[SequenceStep]:
+        """The body step that started latest after its plan (None when none has a lateness)."""
+        late = [s for s in self.steps if s.late is not None and s.section == "body"]
+        return max(late, key=lambda s: s.late or 0.0) if late else None
+
+    def summary(self) -> str:
+        """One line: the verdict, the function, the steps, the worst lateness and the faults."""
+        parts = [f"{len(self.steps)} step{'s' if len(self.steps) != 1 else ''}"]
+        w = self.worst_late
+        if w is not None and not self.simulated:
+            parts.append(f"worst late {_fmt_time(w.late)} (line {w.line})")
+        if self.faults:
+            parts.append(f"{len(self.faults)} fault{'s' if len(self.faults) != 1 else ''}")
+        where = f" {self.name}" if self.name else ""
+        text = f"{self.verdict.upper()}:{where} {', '.join(parts)}"
+        if self.verdict_reason:
+            text += f" ({self.verdict_reason})"
+        if self.simulated:
+            text += " [simulated]"
+        return text
+
+    def __str__(self) -> str:
+        """What ran: :meth:`summary`, the :meth:`table` and one line per fault."""
+        out = [self.summary()]
+        if self.steps:
+            out.append(self.table())
+        out += [f"  {f}" for f in self.faults]
+        return "\n".join(out)
+
+    def __repr__(self) -> str:
+        return (f"SequenceResult(verdict={self.verdict!r}, steps={len(self.steps)}, faults={len(self.faults)}, "
+                f"value={self.value!r})")
 
     def _task_notes(self) -> str:
-        """The lines under the table about the tasks and the steps that waited for another cursor's step."""
-        out = "".join(f"\n{t}" for t in self.tasks)
-        for s in self.steps:
-            if s.collided_with is not None:
-                out += (f"\nstep {s.i} ({self._task_label(s.task)}) waited for {s.collided_with} "
-                        f"(both needed the pod at once)")
-        return out
+        """The lines under the table about the tasks."""
+        return "".join(f"\n{t}" for t in self.tasks)
 
     def _flow_notes(self) -> str:
         """The lines under the table about the occurrences the pod did not list, and the decisions that came late."""
@@ -1163,8 +1271,8 @@ def _step_note(s: "SequenceStep") -> str:
         notes.append("after the edge")
     if s.after_decision:
         notes.append("after the decision (moved later)")
-    if s.collided_with is not None:
-        notes.append(f"waited for {s.collided_with}")
+    if s.waited_for is not None:
+        notes.append(f"waited for {s.waited_for} (both needed the pod at once)")
     return "; ".join(n for n in notes if n)
 
 
@@ -1175,14 +1283,14 @@ def _wait_note(s: "SequenceStep") -> str:
         if seen:
             how = " (pod's poll time)" if s.edge_from_poll else ""
             late = f", seen {_fmt_time(s.seen_late)} late" if s.seen_late else ""
-            return f"{s.edge} edge on LA{s.la} at {_fmt_time(s.edge_time)}{how}, waited {_fmt_time(s.waited)}{late}"
+            return f"{s.edge} edge on LA{s.la} at {_fmt_time(s.event_time)}{how}, waited {_fmt_time(s.waited)}{late}"
         if s.ok is False and s.end is not None:
             return f"no {s.edge} edge on LA{s.la} within {_fmt_time(s.timeout)}"
         return ""
     what = {"uart": "UART bytes", "can": "CAN frame", "poll": "condition"}[kind]
     if seen:
         verb = "met" if kind == "poll" else "matched"
-        return f"{what} {verb} at {_fmt_time(s.edge_time)}, waited {_fmt_time(s.waited)}"
+        return f"{what} {verb} at {_fmt_time(s.event_time)}, waited {_fmt_time(s.waited)}"
     if s.ok is False:
         within = f" within {_fmt_time(s.timeout)}" if s.timeout else ""
         if kind == "poll":
@@ -1192,7 +1300,7 @@ def _wait_note(s: "SequenceStep") -> str:
 
 
 #: The columns of the result table that are numbers (right aligned).
-_RIGHT_COLUMNS = frozenset({"step", "line", "planned", "issued", "late", "end", "measured", "error"})
+_RIGHT_COLUMNS = frozenset({"step", "line", "planned", "started", "late", "end", "measured", "offset"})
 
 
 def _table(rows: List[Tuple[str, ...]], right: Tuple[int, ...] = (0, 1, 4, 5, 6, 7)) -> str:
@@ -1260,7 +1368,7 @@ def _plan_wait(w: Any) -> Dict[str, Any]:
 
 @dataclass
 class FlowStep:
-    """A control-flow step of the planned program (``Timeline.flow``): ``kind`` is ``"loop"`` (a ``for``, or
+    """A control-flow step of the planned program (``Plan.flow``): ``kind`` is ``"loop"`` (a ``for``, or
     a ``while`` with ``while_loop`` set; ``range`` is a ``for``'s ``(start, stop, step)``), ``"loop_end"``,
     ``"branch"`` (a decision: an ``if``/``elif``, a loop's test), ``"jump"``, ``"deadline"`` (a ``with
     deadline`` block, or a polled ``bp.wait_for(condition)`` with ``wait_for`` set; ``timeout`` in seconds,
@@ -1323,7 +1431,7 @@ class PlannedStep:
     #: Bounded steps: when the change reaches the pin, seconds since the start of the body.
     effect: Optional[float] = None
     #: With ``allow_overlap``: the step this one collides with.
-    conflict_with: Optional[int] = None
+    overlapped_with: Optional[int] = None
     #: True when the step has no ``sleep`` or ``at`` before it and the pod moved it after the previous
     #: step on its resource (``planned`` is the moved time).
     chained: bool = False
@@ -1342,9 +1450,10 @@ class PlannedStep:
     #: A step with ``max_duration=``: the limit, seconds. A ``safe_state`` step (``section == "safe_state"``)
     #: has ``level`` and ``resource`` as it would run from the trip.
     max_duration: Optional[float] = None
-    #: Tasks: the task the step belongs to (1 to 3), 0 for the body. A planned task step's ``planned`` time
-    #: counts from the body's t0, like the body's.
-    task: int = 0
+    #: Tasks: the name of the task the step belongs to (``"body"`` for the body). A planned task step's
+    #: ``planned`` time counts from the body's t0, like the body's.
+    task: str = "body"
+    task_no: int = field(default=0, repr=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "PlannedStep":
@@ -1352,26 +1461,26 @@ class PlannedStep:
         req = d.get("request")
         return cls(i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0),
                    cmd=str(d.get("builtin") or d.get("cmd", "")),
-                   section=str(d.get("section") or d.get("sec") or "body"), planned=_sec(d.get("planned_us")),
+                   section=_section(d.get("section") or d.get("sec") or "body"), planned=_sec(d.get("planned_us")),
                    refusal=str(d.get("refusal", "") or ""), request=dict(req) if isinstance(req, dict) else {},
                    level=str(d.get("level", "") or ""), resource=str(d.get("resource", "") or ""),
-                   effect=_sec(d.get("effect_us")), conflict_with=_opt_int(d.get("conflict_with")),
+                   effect=_sec(d.get("effect_us")), overlapped_with=_opt_int(d.get("conflict_with")),
                    chained=bool(d.get("chained", False)), max_duration=_sec(d.get("max_duration_us")),
                    wait=_plan_wait(d.get("wait")), loops=_opt_int(d.get("loops")) or 0,
                    after_edge=d.get("after_edge") is True, after_decision=d.get("after_decision") is True,
-                   task=_opt_int(d.get("task")) or 0)
+                   task_no=_opt_int(d.get("task")) or 0)
 
 
 @dataclass
 class PlannedTask:
-    """A task in the offline plan (``Timeline.tasks``): its ``task`` number (1 to 3), ``name``, the ``line`` of
-    its ``with``, ``join``, and the planned ``start`` and ``end`` (seconds since t0; the first pass of loops).
+    """A task in the offline plan (``Plan.tasks``): its ``number`` (1 to 3), ``name``, the ``line`` of
+    its ``with``, ``cancel_at_end``, and the planned ``start`` and ``end`` (seconds since t0; the first pass of loops).
     ``anchored`` is False when a wait or a decision before the task makes its start time depend on the run."""
 
-    task: int
+    number: int
     name: Optional[str] = None
     line: int = 0
-    join: bool = False
+    cancel_at_end: bool = False
     start: Optional[float] = None
     end: Optional[float] = None
     anchored: bool = True
@@ -1379,41 +1488,47 @@ class PlannedTask:
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "PlannedTask":
         name = d.get("name")
-        return cls(task=_opt_int(d.get("task")) or 0, name=name if isinstance(name, str) else None,
-                   line=_opt_int(d.get("line")) or 0, join=d.get("join") is True, start=_sec(d.get("start_us")),
+        return cls(number=_opt_int(d.get("task")) or 0, name=name if isinstance(name, str) else None,
+                   line=_opt_int(d.get("line")) or 0, cancel_at_end=d.get("join") is not True,
+                   start=_sec(d.get("start_us")),
                    end=_sec(d.get("end_us")), anchored=d.get("anchored") is not False)
 
     def __str__(self) -> str:
         label = f'"{self.name}" ' if self.name else ""
-        return (f"task {self.task} {label}(line {self.line}{', join' if self.join else ''}): planned "
+        return (f"task {self.number} {label}(line {self.line}{', cancelled at the body end' if self.cancel_at_end else ''}): planned "
                 f"{_fmt_time(self.start)} to {_fmt_time(self.end)}" + ("" if self.anchored else ", start not fixed"))
 
 
 @dataclass
 class PossibleConflict:
-    """Two steps of different cursors that may need the pod at the same time at run time
-    (``Timeline.conflicts_possible``; ``require="hard"`` refuses them with ``BP0111``). ``task`` and
-    ``other_task`` are 0 for the body, else a task's number. At run time the later step waits and its result
-    has ``collided_with``."""
+    """Two steps of different cursors (the body and its tasks) that may need the pod at the same time at run
+    time (``Plan.possible_conflicts``; ``require="hard"`` refuses them with ``BP0111``): the ``line`` of one in
+    ``task`` and the ``other_line`` of the other in ``other_task`` (``"body"`` or a task's name). At run time
+    the later step waits and its result has ``waited_for``."""
 
-    i: int
-    task: int = 0
-    other: int = 0
-    other_task: int = 0
+    line: int
+    task: str = "body"
+    other_line: int = 0
+    other_task: str = "body"
+    i: int = field(default=0, repr=False)
+    other: int = field(default=0, repr=False)
+    task_no: int = field(default=0, repr=False)
+    other_task_no: int = field(default=0, repr=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "PossibleConflict":
-        return cls(i=_opt_int(d.get("i")) or 0, task=_opt_int(d.get("task")) or 0,
-                   other=_opt_int(d.get("other")) or 0, other_task=_opt_int(d.get("other_task")) or 0)
+        return cls(line=0, i=_opt_int(d.get("i")) or 0, task_no=_opt_int(d.get("task")) or 0,
+                   other=_opt_int(d.get("other")) or 0, other_task_no=_opt_int(d.get("other_task")) or 0)
 
     def __str__(self) -> str:
-        def who(t: int) -> str:
-            return f"task {t}" if t else "the body"
-        return f"step {self.i} of {who(self.task)} may meet step {self.other} of {who(self.other_task)} at run time"
+        def who(t: str) -> str:
+            return "the body" if t == "body" else t
+        return (f"line {self.line} ({who(self.task)}) may meet line {self.other_line} ({who(self.other_task)}) "
+                f"at run time")
 
 
 @dataclass
-class Timeline:
+class Plan:
     """The planned steps and times of a function for given arguments, from the sequence engine."""
 
     steps: List[PlannedStep] = field(default_factory=list)
@@ -1429,61 +1544,67 @@ class Timeline:
     #: Tasks: each ``with task(...)`` with its planned start and end, and the pairs of steps of two cursors that
     #: may meet at run time (a step after a wait, a decision or a later loop pass: the planner cannot place them).
     tasks: List["PlannedTask"] = field(default_factory=list)
-    conflicts_possible: List["PossibleConflict"] = field(default_factory=list)
+    possible_conflicts: List["PossibleConflict"] = field(default_factory=list)
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
-    def from_json(cls, doc: Mapping[str, Any]) -> "Timeline":
-        return cls(tasks=[PlannedTask.from_json(t) for t in doc.get("tasks") or [] if isinstance(t, dict)],
-                   conflicts_possible=[PossibleConflict.from_json(c) for c in doc.get("conflicts_possible") or []
+    def from_json(cls, doc: Mapping[str, Any]) -> "Plan":
+        plan = cls(tasks=[PlannedTask.from_json(t) for t in doc.get("tasks") or [] if isinstance(t, dict)],
+                   possible_conflicts=[PossibleConflict.from_json(c) for c in doc.get("conflicts_possible") or []
                                        if isinstance(c, dict)],
                    monitors=[PlannedMonitor.from_json(m) for m in doc.get("monitors") or [] if isinstance(m, dict)],
-                   monitor_load_pct=_fl(doc.get("monitor_load_pct")), steps=[PlannedStep.from_json(s) for s in doc.get("steps") or [] if isinstance(s, dict)],
+                   monitor_load_pct=_fl(doc.get("monitor_load_pct")),
+                   steps=[PlannedStep.from_json(s) for s in doc.get("steps") or [] if isinstance(s, dict)],
                    refusals=[r for r in doc.get("refusals") or [] if isinstance(r, dict)],
                    flow=[FlowStep.from_json(f) for f in doc.get("flow") or [] if isinstance(f, dict)],
                    total=_sec(doc.get("total_us")), raw=dict(doc))
-
-    def _task_label(self, task: int) -> str:
-        if not task:
-            return "body"
-        t = next((t for t in self.tasks if t.task == task), None)
-        return t.name if t is not None and t.name else f"#{task}"
+        names = {0: "body"}
+        for t in plan.tasks:
+            names[t.number] = t.name or f"task {t.number}"
+        line_of = {(st.task_no, st.i): st.line for st in plan.steps}
+        for st in plan.steps:
+            st.task = names.get(st.task_no, "body")
+        for c in plan.possible_conflicts:
+            c.task, c.other_task = names.get(c.task_no, "body"), names.get(c.other_task_no, "body")
+            c.line, c.other_line = line_of.get((c.task_no, c.i), 0), line_of.get((c.other_task_no, c.other), 0)
+        return plan
 
     @property
     def duration(self) -> float:
         """Planned end of the body, seconds: the engine's total when it gives one, else the time of
         the last step."""
-        last = max((s.planned or 0.0 for s in self.steps if s.section != "setup"), default=0.0)
+        last = max((s.planned or 0.0 for s in self.steps if s.section != "prepare"), default=0.0)
         return max(last, self.total or 0.0)
 
     def __str__(self) -> str:
-        tasked = bool(self.tasks) or any(s.task for s in self.steps)
-        rows = [("step", "line", "section") + (("task",) if tasked else ()) + (
+        tasked = bool(self.tasks) or any(s.task != "body" for s in self.steps)
+        sectioned = any(s.section != "body" for s in self.steps)
+        rows = [("line",) + (("section",) if sectioned else ()) + (("task",) if tasked else ()) + (
             "command", "level", "resource", "planned", "effect")]
         noted = any(s.wait or s.after_edge or s.after_decision or s.loops or s.max_duration or s.section == "safe_state"
                     for s in self.steps)
         if noted:
             rows[0] += ("note",)
         for s in self.steps:
-            row = (str(s.i), str(s.line), s.section) + ((self._task_label(s.task),) if tasked else ()) + (
+            row = (str(s.line),) + ((s.section,) if sectioned else ()) + ((s.task,) if tasked else ()) + (
                 s.cmd, _level_text(s.level), s.resource or "-", _fmt_time(s.planned), _fmt_effect(s.effect))
             if noted:
                 row += (_plan_note(s),)
             rows.append(row)
-        pos = 7 if tasked else 6
-        text = _table(rows, right=(0, 1, pos, pos + 1))
+        pos = 4 + (1 if tasked else 0) + (1 if sectioned else 0)
+        text = _table(rows, right=(0, pos, pos + 1))
         shown = [f for f in self.flow if f.kind in ("loop", "deadline", "branch")]
         if shown:
             text += "\nflow (a planned step is listed once, at its first pass):\n" + "\n".join(f"  {f}" for f in shown)
         for t in self.tasks:
             text += f"\n{t}"
-        for c in self.conflicts_possible:
+        for c in self.possible_conflicts:
             text += f"\nmay meet: {c}"
         for m in self.monitors:
             who = f' "{m.name}"' if m.name else ""
-            text += (f"\nmonitor {m.m}{who} (line {m.line}): {m.read} read every {_fmt_time(m.every)}, "
+            text += (f"\nmonitor{who} (line {m.line}): {m.read} read every {_fmt_time(m.every)}, "
                      f"{m.load_pct:g} % of the pod, on_fail {m.on_fail}" if m.load_pct is not None else
-                     f"\nmonitor {m.m}{who} (line {m.line}): {m.read} read every {_fmt_time(m.every)}, on_fail {m.on_fail}")
+                     f"\nmonitor{who} (line {m.line}): {m.read} read every {_fmt_time(m.every)}, on_fail {m.on_fail}")
         if self.monitors and self.monitor_load_pct is not None:
             text += f"\nmonitors together: {self.monitor_load_pct:g} % of the pod (at most 40)"
         for r in self.refusals:

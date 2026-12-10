@@ -6,7 +6,27 @@ structured content. Units follow the SDK: volts, amps, seconds, hertz.
 
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
+
+
+class Compact(BaseModel):
+    """A result model that leaves out what says nothing: a field that is null, empty, false or an empty string is
+    not sent. Required fields are always sent."""
+
+    @model_serializer(mode="wrap")
+    def _drop_empty(self, handler: Any) -> Dict[str, Any]:
+        out = handler(self)
+        keep = {k for k, f in type(self).model_fields.items() if f.is_required()}
+        aliases = {f.alias or k: k for k, f in type(self).model_fields.items()}
+        for key in list(out):
+            name = aliases.get(key, key)
+            if name in keep:
+                continue
+            v = out[key]
+            f = type(self).model_fields.get(name)
+            if v is None or v == [] or v == {} or v == "" or v is False:
+                del out[key]
+        return out
 
 
 # -- structured arguments --------------------------------------------------------
@@ -1260,14 +1280,14 @@ class UsbNetworkResult(BaseModel):
 
 # -- timed sequences ----------------------------------------------------------------------
 
-class SequenceStepRow(BaseModel):
+class SequenceStepRow(Compact):
     i: int = Field(description="Step number, from 0.")
     line: int = Field(description="Line in the `source` text you sent (line 1 = its first line); 0 when unknown.")
-    section: str = Field(description="setup (untimed), body (timed) or finally.")
+    section: str = Field(description="prepare (untimed), body (timed) or finally.")
     command: str = Field(description="The call, such as gpio.high or can.write.")
     planned_us: Optional[float] = Field(None, description="Planned start, microseconds after the body began (null for setup steps).")
-    issued_us: Optional[float] = Field(None, description="When the pod started the step, microseconds after the body began.")
-    late_us: Optional[float] = Field(None, description="issued minus planned, microseconds.")
+    started_us: Optional[float] = Field(None, description="When the pod started the step, microseconds after the body began.")
+    late_us: Optional[float] = Field(None, description="started minus planned, microseconds.")
     ok: bool = True
     level: str = Field("", description=(
         "Timing level of a body step: bounded (only an FPGA write the pod prepared before the run happens at "
@@ -1277,11 +1297,11 @@ class SequenceStepRow(BaseModel):
     effect_us: Optional[float] = Field(None, description="Bounded steps: when the change reached the pin, microseconds after the body began.")
     masked_us: Optional[float] = Field(None, description="Bounded steps: how long the pod kept interrupts off for the step's write, microseconds.")
     late_ns: Optional[int] = Field(None, description="Bounded steps: how late the write started, nanoseconds (late_us at a finer resolution).")
-    conflict_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
+    overlapped_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
     trigger: bool = Field(False, description="True for a trigger_out step.")
     chained: bool = Field(False, description="True when the step had no sleep or at before it and the pod moved it after the previous step on its resource (planned_us is the moved time).")
     measured_us: Optional[float] = Field(None, description="Measured runs (capture): when the step's effect was seen in the capture, microseconds after the body began; null when nothing matched or the command is not on a captured pin.")
-    error_us: Optional[float] = Field(None, description="Measured runs: measured_us minus planned_us, microseconds (positive: later than planned).")
+    measured_offset_us: Optional[float] = Field(None, description="Measured runs: measured_us minus planned_us, microseconds (positive: later than planned).")
     measured_width_us: Optional[float] = Field(None, description="Measured runs: a pulse's width as captured, microseconds.")
     measured_end_us: Optional[float] = Field(None, description="Measured runs: a pulse's trailing edge, or the end of a decoded SPI, I2C or UART frame, microseconds after the body began.")
     measured_ok: Optional[bool] = Field(None, description="Measured runs, frame steps: true when the decoded bytes equal the bytes sent, false when they differ, null when not decoded.")
@@ -1290,26 +1310,25 @@ class SequenceStepRow(BaseModel):
     after_decision: bool = Field(False, description="Control flow: the step was planned less than 20 us after a decision and the pod moved it later (planned_us is the moved time). Put a sleep(20 * us) before it.")
     after_edge: bool = Field(False, description="The step came closer to a wait's edge (or start_on's) than the reaction time (60 us; 2.06 ms for an edge wait with a timeout over 100 ms) and moved to it.")
     wait: str = Field("", description="Set on a wait entry: edge (wait_for a pin edge), poll (wait_for a condition), uart or can.")
-    edge_time_us: Optional[float] = Field(None, description="A met wait: when the edge or the bytes or frame were seen, microseconds after the body began (the steps after the wait are timed from it).")
+    event_time_us: Optional[float] = Field(None, description="A met wait: when the edge or the bytes or frame were seen, microseconds after the body began (the steps after the wait are timed from it).")
     waited_us: Optional[float] = Field(None, description="A wait, or a `with deadline` entry: how long it waited, microseconds.")
     expired: Optional[bool] = Field(None, description="A `with deadline` entry: true when the deadline ran out.")
     ran_bounded: bool = Field(False, description="A hard step whose arm failed or came too late: it ran bounded, late (a timing fault with guarantee_broken).")
     guarantee_broken: bool = Field(False, description="A hard step that was off its plan by more than one FPGA clock (84 ns), deferred, collided or not applied as armed.")
-    data: Any = Field(None, description="A read's value ({'value': 1.6}) or the reply of a call, per occurrence; null for other steps.")
-    task: int = Field(0, description="Tasks: 0 for a step of the body, else the number (1 to 3) of the `with task(...)` it belongs to (see `tasks`). Its times are on the body's clock too; its section is body.")
-    collided_with: Optional[Dict[str, int]] = Field(None, description="Tasks: {'task': N, 'i': step} when this step had to wait for another cursor's step (task 0 is the body) because both needed the pod at once; null otherwise.")
+    value: Any = Field(None, description="A read's value ({'value': 1.6}) or the reply of a call, per occurrence; null for other steps.")
+    task: str = Field("body", description="'body', or the name of the `with task(...)` the step belongs to (see `tasks`). Its times are on the body's clock too.")
+    waited_for: Optional[Dict[str, Any]] = Field(None, description="Tasks: {'task': name, 'line': N} when this step had to wait for another cursor's step because both needed the pod at once.")
 
 
-class SequenceTaskRow(BaseModel):
-    task: int = Field(description="The task's number, 1 to 3 in source order (the `task` of its steps).")
-    name: Optional[str] = Field(None, description="The name= it was given.")
+class SequenceTaskRow(Compact):
+    name: str = Field(description="The task's name (the `task` of its steps).")
     line: int = Field(0, description="Line of its `with task(...)` in `source`.")
     start_us: Optional[float] = Field(None, description="When it started, microseconds after the body began.")
     end_us: Optional[float] = Field(None, description="When it ended, microseconds after the body began.")
-    outcome: str = Field("done", description="done (ran to its last step), cancelled (the body ended first without join=True, or another cursor's fault stopped it) or failed (its own fault stopped every cursor).")
+    outcome: str = Field("done", description="done (ran to its last step), cancelled (the body ended first with cancel_at_end=True, or another cursor's fault stopped it) or failed (its own fault stopped every cursor).")
 
 
-class SequenceFaultRow(BaseModel):
+class SequenceFaultRow(Compact):
     category: str = Field(description=(
         "step_error, connection, safe_state, monitor, max_duration, start_timeout, timing, capture, unsplit, expect, "
         "bus, power, wait_timeout or deadline."))
@@ -1320,18 +1339,19 @@ class SequenceFaultRow(BaseModel):
     message: str = ""
     action: str = Field("", description="What the fault policy did: fail, warn, ignore or retry(n).")
     monitor: Optional[int] = Field(None, description="A monitor fault: the index of the monitor in `monitors`.")
-    task: int = Field(0, description="Tasks: the task whose step faulted (its outcome in `tasks` is failed), 0 for the body.")
+    task: str = Field("body", description="The task whose step faulted (its outcome in `tasks` is failed); 'body' for the body.")
+    fix: str = Field("", description="What to do about it, when the SDK knows.")
     guarantee_broken: bool = Field(False, description="A timing fault of a hard step that broke its guarantee (fails by default).")
     max_misses_exceeded: bool = Field(False, description="A timing fault that is the miss after max_misses: the pod stopped the body for it.")
 
 
-class SequenceCheckRow(BaseModel):
+class SequenceCheckRow(Compact):
     line: int
     ok: bool
     message: str = ""
 
 
-class SequenceFpgaRow(BaseModel):
+class SequenceFpgaRow(Compact):
     ppm: Optional[float] = Field(None, description="The FPGA clock against the sequence clock, parts per million (the pod corrects for it).")
     lead_min_ns: Optional[int] = Field(None, description="The least time from reaching a hard step to its edge, nanoseconds.")
     lead_min_step: Optional[int] = Field(None, description="The step with that least lead.")
@@ -1339,7 +1359,7 @@ class SequenceFpgaRow(BaseModel):
     broken: Optional[Dict[str, int]] = Field(None, description="Set only when a hard step did not hold its plan: off_plan, flags, not_applied, failed (step counts) and off_max_ns (the largest miss).")
 
 
-class SequenceYieldRow(BaseModel):
+class SequenceYieldRow(Compact):
     tick: int = 0
     mon_sleep: int = 0
     served: int = Field(0, description="Pings and sequence status or abort lines answered during the run.")
@@ -1348,7 +1368,7 @@ class SequenceYieldRow(BaseModel):
     serve_max_ns: Optional[int] = None
 
 
-class SequenceTimingRow(BaseModel):
+class SequenceTimingRow(Compact):
     bounded_steps: int = Field(description="How many body steps ran at the bounded level.")
     hard_steps: int = Field(0, description="How many body steps ran at the hard level (the FPGA applied frames armed before the deadline).")
     max_late_us: Optional[float] = Field(None, description="The latest start of a bounded or hard step after its planned time, microseconds.")
@@ -1366,7 +1386,7 @@ class SequenceTimingRow(BaseModel):
     health: List[str] = Field(default_factory=list, description="Plain-language findings about the timing: a broken hard guarantee, misses over the limit, a high pod load, a late decision. Empty when nothing stands out.")
 
 
-class SequenceTriggerOut(BaseModel):
+class SequenceTriggerOut(Compact):
     la: Optional[int] = Field(None, description="The LA channel the pulse went to.")
     issued_us: Optional[float] = Field(None, description="When the write started, microseconds from t0 (negative: before).")
     effect_us: Optional[float] = Field(None, description="When the pulse reached the pin, microseconds from t0 (negative: before).")
@@ -1375,7 +1395,7 @@ class SequenceTriggerOut(BaseModel):
     with_step: Optional[int] = Field(None, description="Set when the pulse rode in this step's write (the first bounded step was too close to t0).")
 
 
-class SequenceCaptureRow(BaseModel):
+class SequenceCaptureRow(Compact):
     la_channels: List[int] = Field(default_factory=list, description="The LA channels the run asked about (the pod records all 14).")
     la_rate_hz: Optional[float] = None
     la_samples: int = 0
@@ -1415,7 +1435,7 @@ class SequenceCheckSpec(BaseModel):
     period: Optional[float] = Field(None, description="cycle_time: the expected period, seconds.")
 
 
-class SequenceCheckOutcome(BaseModel):
+class SequenceCheckOutcome(Compact):
     check: str
     signal: str = ""
     status: Literal["passed", "failed", "inconclusive"] = Field(description="inconclusive: the capture did not hold what the check needed (no capture, a failed capture, a window outside it).")
@@ -1425,7 +1445,7 @@ class SequenceCheckOutcome(BaseModel):
     at_us: Optional[float] = Field(None, description="Where it failed, microseconds after t0.")
 
 
-class SequenceMonitorRow(BaseModel):
+class SequenceMonitorRow(Compact):
     m: int = Field(description="Monitor index.")
     name: Optional[str] = None
     line: int = 0
@@ -1446,7 +1466,7 @@ class SequenceMonitorRow(BaseModel):
     reaction_us: Optional[float] = Field(None, description="From the failing sample to the first effect of its action, microseconds.")
 
 
-class SequenceSafeStateRow(BaseModel):
+class SequenceSafeStateRow(Compact):
     reason: str = Field(description="Why the run tripped: monitor, link, abort, timeout, max_duration, max_misses or fault (safe_state_on='any_fault').")
     monitor: Optional[int] = Field(None, description="The monitor that tripped (index in `monitors`).")
     trigger_us: Optional[float] = Field(None, description="When the trip happened, microseconds after the body began.")
@@ -1457,14 +1477,14 @@ class SequenceSafeStateRow(BaseModel):
     ignored: int = Field(0, description="Second trips during safe_state or finally: counted only.")
 
 
-class SequenceLinkRow(BaseModel):
+class SequenceLinkRow(Compact):
     timeout_s: Optional[float] = Field(None, description="The heartbeat (link_timeout) the run had; null when off.")
     last_seen_us: Optional[float] = None
     lost: Optional[str] = Field(None, description="null (the link held), closed (the connection closed) or timeout (no command within link_timeout).")
     lost_at_us: Optional[float] = None
 
 
-class SequenceMaxDurationRow(BaseModel):
+class SequenceMaxDurationRow(Compact):
     i: int = Field(description="The step that set the output.")
     line: int = 0
     output: str = Field("", description="LA13 (a pin), dac:cal1, rail:5v or current_out.")
@@ -1486,7 +1506,7 @@ class SequenceStepStats(BaseModel):
     late_mean_us: Optional[float] = None
 
 
-class SequenceStartOn(BaseModel):
+class SequenceStartOn(Compact):
     la: Optional[int] = None
     edge: str = "rising"
     timeout_s: Optional[float] = None
@@ -1494,37 +1514,38 @@ class SequenceStartOn(BaseModel):
     waited_us: Optional[float] = None
 
 
-class SequenceRunResult(BaseModel):
-    summary: str = Field("", description="One to a few lines to read first: verdict and why, the faults that failed the run with their lines, what safe_state did, timing problems.")
-    status: str = Field(description="done, failed, aborted or refused.")
+class SequenceRunResult(Compact):
+    summary: str = Field("", description="Read this first: 'PASSED: 20 steps (20 bounded), worst late 3 us (line 3), 0 faults, 4 ms', or 'FAILED (device): the fault with its line and what to do', then tasks, safe_state, monitors and timing problems.")
     verdict: str = Field(description="passed, failed (a DUT fault), error (a bench fault) or inconclusive.")
+    status: str = Field(description="done, failed, aborted or refused.")
+    verdict_reason: str = Field("", description="Why the verdict is inconclusive (empty otherwise).")
     value: Any = Field(None, description="What the function returned.")
-    steps: List[SequenceStepRow]
-    faults: List[SequenceFaultRow]
-    checks: List[SequenceCheckRow]
     worst_late_us: Optional[float] = Field(None, description="Largest lateness of any timed step, microseconds.")
     worst_late_line: Optional[int] = Field(None, description="Line of that step.")
-    timing: Optional[SequenceTimingRow] = Field(None, description="Summary of the bounded and hard steps, the pod load, misses and the FPGA clock; null when the pod reports none (firmware without timing levels).")
+    faults: List[SequenceFaultRow] = Field(default_factory=list, description="Every fault, with the line, what the policy did and what to do about it.")
+    checks: List[SequenceCheckRow] = Field(default_factory=list, description="The check() calls and asserts of the program.")
+    table: str = Field("", description="All steps as a text table (times in ns, us or ms), with notes for waits, deadlines, monitors, safe_state, link and max_duration.")
+    steps: List[SequenceStepRow] = Field(default_factory=list, description="The steps in detail: only the ones that need a look (a fault, a failed step, late past its level's bound, a wait or a task wait) unless you asked for steps='all'. `steps_listed` says which.")
+    steps_listed: str = Field("problems", description="problems, all or none: which steps are in `steps`. The table lists every step.")
+    timing: Optional[SequenceTimingRow] = Field(None, description="Summary of the bounded and hard steps, the pod load, misses and the FPGA clock; null when the pod reports none.")
     trigger_out: Optional[SequenceTriggerOut] = Field(None, description="The trigger_out option's pulse; null without the option.")
     mark_steps: Optional[int] = Field(None, description="The LA channel the mark_steps option toggled; null without the option.")
-    verdict_reason: str = Field("", description="Why the verdict is inconclusive (empty otherwise).")
     capture: Optional[SequenceCaptureRow] = Field(None, description="Measured runs: what the capture holds; null without the capture argument.")
     capture_checks: List[SequenceCheckOutcome] = Field(default_factory=list, description="The `checks` you asked for, evaluated on the capture. A failed one is also a fault and sets the verdict.")
     monitors: List[SequenceMonitorRow] = Field(default_factory=list, description="Safety: one entry per monitor() of the program.")
     safe_state: Optional[SequenceSafeStateRow] = Field(None, description="Safety: set when the run tripped (the body stopped, `with safe_state():` and finally ran).")
     link: Optional[SequenceLinkRow] = Field(None, description="Safety: the link heartbeat of the run; `lost` says when the connection closed or went silent.")
     max_duration: List[SequenceMaxDurationRow] = Field(default_factory=list, description="Safety: one entry per output with a max_duration.")
-    tasks: List[SequenceTaskRow] = Field(default_factory=list, description="Tasks: one entry per `with task(...)` of the program, in source order, with how it ended. Empty without tasks.")
+    tasks: List[SequenceTaskRow] = Field(default_factory=list, description="One entry per `with task(...)` of the program, in source order, with how it ended.")
     t0_source: str = Field("timer", description="timer, or start_on (t0 is the external edge).")
     start_on: Optional[SequenceStartOn] = None
     steps_truncated: Optional[Dict[str, Any]] = Field(None, description="Control flow: the pod listed its first 128 step occurrences; `dropped` were not listed and per_step has the counts and lateness of every step that ran more than once. Faults and checks cover every occurrence.")
     attempts: int = Field(1, description="Runs made (more than 1 when a retry policy ran it again).")
     run_id: int = 0
-    table: str = Field(description="The steps as a text table (times in ms or us), with notes for waits, deadlines, monitors, safe_state, link and max_duration.")
     warnings: List[str] = Field(default_factory=list, description="Fault-policy warnings (action warn, retried attempts).")
 
 
-class SequencePlanStep(BaseModel):
+class SequencePlanStep(Compact):
     i: int
     line: int
     section: str
@@ -1535,17 +1556,17 @@ class SequencePlanStep(BaseModel):
     level: str = Field("", description="The timing level the step runs at by its command: bounded or best_effort (the pod can downgrade a bounded step when its pin's state is unknown before the run). Empty for setup and finally steps.")
     resource: str = ""
     effect_us: Optional[float] = Field(None, description="Bounded steps: when the change reaches the pin, microseconds after the body began.")
-    conflict_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
+    overlapped_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
     chained: bool = Field(False, description="True when the step was moved after the previous one (no sleep or at before it); planned_us is the moved time.")
     loops: int = Field(0, description="Control flow: how many loops are around the step. A looped step is one entry, at the time of its first pass.")
     after_edge: bool = Field(False, description="Planned closer to a wait's edge than the reaction time and moved to it.")
     after_decision: bool = Field(False, description="Planned less than 20 us after a decision and moved later; require bounded or hard refuse it.")
     wait: Optional[Dict[str, Any]] = Field(None, description="A wait step (level 'wait'): its pin, edge and timeout.")
-    task: int = Field(0, description="Tasks: 0 for a step of the body, else the number of the task it belongs to (see `tasks`). Planned times are on the body's clock.")
+    task: str = Field("body", description="'body', or the name of the task the step belongs to (see `tasks`). Planned times are on the body's clock.")
     max_duration_us: Optional[float] = Field(None, description="A step with max_duration=: the limit, microseconds.")
 
 
-class SequencePlanMonitor(BaseModel):
+class SequencePlanMonitor(Compact):
     m: int
     name: Optional[str] = None
     line: int = 0
@@ -1558,24 +1579,23 @@ class SequencePlanMonitor(BaseModel):
     scope: str = "body"
 
 
-class SequencePlanTask(BaseModel):
-    task: int = Field(description="The task's number, 1 to 3 in source order.")
-    name: Optional[str] = None
+class SequencePlanTask(Compact):
+    name: str = Field(description="The task's name.")
     line: int = 0
-    join: bool = Field(False, description="The body's end waits for it.")
+    cancel_at_end: bool = Field(False, description="The body's end cancels it instead of waiting for it.")
     start_us: Optional[float] = Field(None, description="Planned start, microseconds after the body began.")
     end_us: Optional[float] = Field(None, description="Planned end (the first pass of loops), microseconds.")
     anchored: bool = Field(True, description="False when a wait or a decision before the task makes its start depend on the run.")
 
 
-class SequencePossibleConflict(BaseModel):
-    i: int = Field(description="A step of one cursor...")
-    task: int = Field(description="...and its task (0 is the body)...")
-    other: int = Field(description="...that may meet this step...")
-    other_task: int = Field(description="...of this task (0 is the body) at run time. The later one waits and its result has collided_with; require='hard' refuses the pair (BP0111).")
+class SequencePossibleConflict(Compact):
+    line: int = Field(description="A step of one cursor, at this line...")
+    task: str = Field(description="...in this task ('body' for the body)...")
+    other_line: int = Field(description="...may meet the step at this line...")
+    other_task: str = Field(description="...of this task at run time. The later one waits and its result has waited_for; require='hard' refuses the pair (BP0111).")
 
 
-class SequenceFlowRow(BaseModel):
+class SequenceFlowRow(Compact):
     i: int
     line: int
     kind: str = Field(description="loop, loop_end, branch (a decision), jump, deadline or deadline_end. Flow steps take no time on the plan.")
@@ -1586,14 +1606,15 @@ class SequenceFlowRow(BaseModel):
     fault: bool = Field(False, description="A deadline with fault=True: running out is a deadline fault.")
 
 
-class SequenceCheckResult(BaseModel):
+class SequenceCheckResult(Compact):
     ok: bool = Field(description="The source compiles.")
     engine: Literal["offline", "pod"] = Field(description="offline: the bundled sequence engine (no pod). pod: the connected pod's compile (dry run).")
     params: List[Dict[str, Any]] = Field(description="The function's parameters (name, required).")
     steps: int = Field(description="Compiled step count.")
     prog_bytes: int = 0
-    timeline: Optional[List[SequencePlanStep]] = Field(
-        None, description="Planned steps for the `args` given (sequence engine only); null without `args`.")
+    planned: bool = Field(True, description="False when there is no plan: a parameter has no default and `args` did not give it (see `note`).")
+    plan: Optional[List[SequencePlanStep]] = Field(
+        None, description="Planned steps, with `args` or the parameters' defaults (sequence engine only).")
     duration_us: Optional[float] = Field(None, description="Planned end of the body, microseconds.")
     refusals: List[Dict[str, Any]] = Field(default_factory=list)
     capture_window: Optional[Dict[str, Any]] = Field(None, description=(
@@ -1604,6 +1625,6 @@ class SequenceCheckResult(BaseModel):
     monitor_load_pct: Optional[float] = Field(None, description="The monitors' total share of the pod, percent (the pod refuses more than 40).")
     flow: List[SequenceFlowRow] = Field(default_factory=list, description="With `args`: the program's loops, decisions, deadlines and waits.")
     tasks: List[SequencePlanTask] = Field(default_factory=list, description="With `args`: each `with task(...)` with its planned start and end.")
-    conflicts_possible: List[SequencePossibleConflict] = Field(default_factory=list, description="With `args`: pairs of steps of two cursors the planner cannot place (after a wait, a decision or a later loop pass) that may need the pod at the same time at run time.")
+    possible_conflicts: List[SequencePossibleConflict] = Field(default_factory=list, description="With `args`: pairs of steps of two cursors the planner cannot place (after a wait, a decision or a later loop pass) that may need the pod at the same time at run time.")
     table: str = Field("", description="The timeline as a text table.")
     note: str = Field("", description="What was not done and why (for example no timeline without wasmtime).")

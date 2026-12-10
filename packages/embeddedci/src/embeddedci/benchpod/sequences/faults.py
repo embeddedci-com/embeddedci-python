@@ -16,7 +16,7 @@ Keys of a policy: a category, ``"bench"`` or ``"dut"`` (every category with that
 code (``"BP0042"``, the finest level). Where it is set, most specific first:
 
 1. the step: ``bp.can.write(0x1, b"", faults={"bus": "ignore"})`` (inside an ``@on_pod`` function)
-2. the function: ``@on_pod(faults={"bus": "warn"})`` or ``bp.sequence(faults=...)``
+2. the function: ``@on_pod(faults={"bus": "warn"})`` or ``benchpod.timeline(faults=...)``
 3. the test: ``@pytest.mark.benchpod_faults(bus="warn")``
 4. the session: ``bp.faults.set(bus="warn")``
 5. the project: ``--benchpod-faults bench=retry(2),dut=fail`` or ``[tool.benchpod.faults]`` in
@@ -196,9 +196,9 @@ class _Layer:
         """The action for ``f``: its BP code, else its category, else its owner."""
         if f.code and f.code.upper() in self.actions:
             return self.actions[f.code.upper()]
-        if f.cat in self.actions:
-            return self.actions[f.cat]
-        if f.cat == "unsplit":      # informational: only named explicitly, never by bench=/dut=
+        if f.category in self.actions:
+            return self.actions[f.category]
+        if f.category == "unsplit":      # informational: only named explicitly, never by bench=/dut=
             return None
         return self.actions.get(f.owner)
 
@@ -276,9 +276,9 @@ class Resolver:
         if self._session is not None:
             yield self._session
         yield from _project
-        if f.cat == "timing" and f.tol is not None:      # a tolerance the test gave: it fails by default
+        if f.category == "timing" and f.tol is not None:      # a tolerance the test gave: it fails by default
             yield _Layer("tolerance", {"timing": Action("fail")})
-        if f.cat == "timing" and f.guarantee_broken:     # a hard step missed its guarantee: fails by default
+        if f.category == "timing" and f.guarantee_broken:     # a hard step missed its guarantee: fails by default
             yield _Layer("guarantee", {"timing": Action("fail")})
         yield self._defaults
 
@@ -286,7 +286,7 @@ class Resolver:
         """The N of a ``timing(max_misses=N)`` action that governs the ``timing`` category at the function, test,
         session or project level (the first level that names ``timing``, ``bench`` or a timing BP code), else
         None. The run sends it to the pod as ``max_misses``."""
-        probe = SequenceFault(cat="timing")
+        probe = SequenceFault(category="timing")
         layers: List[_Layer] = []
         if self._function is not None:
             layers.append(self._function)
@@ -305,7 +305,7 @@ class Resolver:
     def own_timing_lines(self) -> List[int]:
         """The source lines whose call has its own step-level policy for ``timing``: the pod does not count
         their misses against ``max_misses``."""
-        probe = SequenceFault(cat="timing")
+        probe = SequenceFault(category="timing")
         return sorted(line for line, layer in self._step.items() if layer.lookup(probe) is not None)
 
     def resolve(self, f: SequenceFault) -> Action:
@@ -322,10 +322,10 @@ class Resolver:
 def collect_faults(result: SequenceResult) -> None:
     """Add the faults the SDK derives from the result: a failed ``check`` without an ``expect``
     fault of its own."""
-    have = {(f.line, f.message) for f in result.faults if f.cat == "expect"}
+    have = {(f.line, f.message) for f in result.faults if f.category == "expect"}
     for c in result.checks:
         if not c.ok and (c.line, c.message) not in have:
-            result.faults.append(SequenceFault(cat="expect", message=c.message or "check failed",
+            result.faults.append(SequenceFault(category="expect", message=c.message or "check failed",
                                                line=c.line))
 
 
@@ -333,12 +333,12 @@ def add_unsplit(result: SequenceResult, resolver: Resolver) -> None:
     """One ``unsplit`` fault per step that ran its whole command at the deadline, but only when
     the policy would show it (``warn`` or stronger): the default ``ignore`` keeps ``faults``
     empty for a clean run."""
-    if any(f.cat == "unsplit" for f in result.faults):
+    if any(f.category == "unsplit" for f in result.faults):
         return
     for s in result.steps:
         if not s.unsplit:
             continue
-        f = SequenceFault(cat="unsplit", step=s.i, line=s.line,
+        f = SequenceFault(category="unsplit", step=s.i, line=s.line,
                           message=f"{s.cmd} ran its whole command at the step's deadline")
         if str(resolver.resolve(f)) != "ignore":
             result.faults.append(f)
@@ -428,16 +428,16 @@ def apply_check(result: SequenceResult, cr: CheckResult, *, stacklevel: int = 3)
     adds a ``capture`` fault and makes the verdict ``inconclusive``."""
     __tracebackhide__ = True
     cr.reevaluated = result.reevaluated
-    result.check_results.append(cr)
+    result.capture_checks.append(cr)
     if cr.status == "passed":
         return cr
     resolver = result._resolver or Resolver(None)
     if cr.status == "inconclusive":
-        f = SequenceFault(cat="capture", message=f"{cr.name}({cr.signal}): {cr.message}" if cr.signal
+        f = SequenceFault(category="capture", message=f"{cr.name}({cr.signal}): {cr.message}" if cr.signal
                           else f"{cr.name}: {cr.message}")
         reason = f.message
     else:
-        f = SequenceFault(cat=cr.cat, message=cr.message, tol=cr.tol)
+        f = SequenceFault(category=cr.category, message=cr.message, tol=cr.tol)
         reason = ""
     cr.fault = f
     result.faults.append(f)
@@ -457,5 +457,5 @@ def apply_check(result: SequenceResult, cr: CheckResult, *, stacklevel: int = 3)
     bench = f.owner == "bench"
     result.verdict = "error" if bench else "failed"
     text = (f"sequence {result.verdict}: {f}  [{f.owner}, {f.action} from {f.level}]")
-    cls = SequenceTimingFault if cr.cat == "timing" else (SequenceBenchError if bench else SequenceFaultError)
+    cls = SequenceTimingFault if cr.category == "timing" else (SequenceBenchError if bench else SequenceFaultError)
     raise cls(text, result, [f])

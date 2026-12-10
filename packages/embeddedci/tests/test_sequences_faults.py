@@ -31,8 +31,8 @@ def _clean_project_layers():
     F._project.clear()
 
 
-def fault(cat="step_error", line=0, step=0, code="", msg="boom"):
-    return {"cat": cat, "step": step, "line": line or seq.line_offset + 3, "code": code, "message": msg}
+def fault(category="step_error", line=0, step=0, code="", msg="boom"):
+    return {"cat": category, "step": step, "line": line or seq.line_offset + 3, "code": code, "message": msg}
 
 
 def test_defaults_fail_and_owner_decides_the_verdict():
@@ -116,7 +116,7 @@ def test_levels_most_specific_wins():
 
 def _action(bp, **kw):
     r = F.Resolver(bp, **kw)
-    f = F.SequenceFault(cat="bus", line=seq.line_offset + 3)
+    f = F.SequenceFault(category="bus", line=seq.line_offset + 3)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r.resolve(f)
@@ -128,7 +128,7 @@ def test_shorthands_codes_and_the_finest_level():
     r = F.Resolver(bp, function={"bench": "warn", "dut": "ignore", "BP0042": "fail", "power": "warn"})
 
     def act(cat, code=""):
-        f = F.SequenceFault(cat=cat, code=code)
+        f = F.SequenceFault(category=cat, code=code)
         r.resolve(f)
         return f.action
 
@@ -136,7 +136,7 @@ def test_shorthands_codes_and_the_finest_level():
     assert act("power") == "warn"                                             # a category beats its owner
     assert act("bus", "BP0042") == "fail"                                     # a code beats both
     assert act("unsplit") == "ignore"                                         # bench= never reaches unsplit
-    assert F.Resolver(bp, function={"unsplit": "warn"}).resolve(F.SequenceFault(cat="unsplit")).kind == "warn"
+    assert F.Resolver(bp, function={"unsplit": "warn"}).resolve(F.SequenceFault(category="unsplit")).kind == "warn"
 
 
 def test_validation():
@@ -278,7 +278,7 @@ def test_unsplit_faults_only_when_the_policy_shows_them():
     bp.faults.set(unsplit="warn")
     with pytest.warns(BenchPodFaultWarning, match="whole command"):
         r = seq(bp)
-    assert {f.cat for f in r.faults} == {"unsplit"} and len(r.faults) == 2
+    assert {f.category for f in r.faults} == {"unsplit"} and len(r.faults) == 2
 
 
 def test_faults_error_points_at_the_line_of_the_fault():

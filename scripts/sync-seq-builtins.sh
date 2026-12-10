@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copy the sequence built-in table (stm32h563/seq/builtins.json, generated in benchpod-firmware
 # from stm32h563/seq/builtins.toml by tools/gen_seq_builtins.py) into the SDK. The SDK maps a
-# recorded request back to the built-in that makes it (`with bp.sequence()`), so it must use
+# recorded request back to the built-in that makes it (timeline mode), so it must use
 # the same table as the pod.
 #
 #   scripts/sync-seq-builtins.sh [path/to/benchpod-firmware]   # default: ../benchpod-firmware

@@ -23,10 +23,10 @@ link check fed. A command that reaches the pod after its time runs at once and i
 ``late_arrival``. Errors are raised at the next sync point (a read, :meth:`TimelineSession.sync` or the end of the
 block) with the file and line of the command.
 
-``guard=`` (an ``@on_pod`` function with monitors, tasks and a safe state, :mod:`.guard`) runs next to the
+``alongside=`` (an ``@on_pod`` function with monitors, tasks and a safe state, :mod:`.guard`) runs next to the
 timeline on the pod: its monitors watch the whole timeline and its tasks run beside it.
 
-Needs pod firmware with the ``sequence_timeline`` feature (and ``sequence_timeline_guard`` for ``guard=``);
+Needs pod firmware with the ``sequence_timeline`` feature (and ``sequence_timeline_guard`` for ``alongside=``);
 on any other pod :meth:`BenchPod.timeline` raises :class:`~embeddedci.benchpod.errors.UnsupportedFeatureError`
 before anything is sent.
 """
@@ -43,11 +43,11 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from ..errors import BenchPodError, FirmwareError
 from . import builtins as _builtins
-from .clocksync import ClockSync
+from .clocksync import ClockModel, ClockSync
 from .guard import GUARD_FEATURE, TASKS_FEATURE, Guard, GuardError, parse_guard
 from .faults import (CATEGORIES, BenchPodFaultWarning, Resolver, SequenceBenchError, SequenceFaultError,
                      parse_faults)
-from .recorder import PinClaims, _call_site
+from .pinclaims import PinClaims, TimelineError, _call_site
 from .result import SequenceFault, SequenceResult, SequenceStep
 from .wire import (AUTO, LINK_TIMEOUT_CLOUD_MS, LINK_TIMEOUT_LOCAL_MS, TIMELINE_OPTION, TL_PUSH_BYTES, TL_STOPPED,
                    SequenceWire, TimelineWire, TimedReply, error_name, push_items_bytes, run_options)
@@ -89,10 +89,6 @@ _sleep: Callable[[float], None] = time.sleep
 _local = threading.local()
 
 
-class TimelineError(BenchPodError, ValueError):
-    """A call that cannot be part of a timeline, or a timeline the pod stopped."""
-
-
 def pod_has_timeline(bp: Any, feature: str = FEATURE) -> bool:
     """True when the pod's features table says its firmware has ``feature`` (:data:`FEATURE` by default)."""
     try:
@@ -132,13 +128,12 @@ class TimelineResult(SequenceResult):
     """A timeline's result: a :class:`SequenceResult` whose ``steps`` are the commands the pod reported
     (reads and failed commands; every command with ``report="all"``) and the ``finally`` steps, and whose
     ``faults`` carry the file and line of each command. Also: ``items`` (commands sent), ``late_arrivals``,
-    ``lead`` (seconds) and ``clock`` (the clock model's numbers: ``min_rtt_ms``, ``drift_ppm``, ``margin_us``
-    ...)."""
+    ``lead`` (seconds) and ``clock`` (a :class:`ClockModel`: ``min_rtt``, ``drift_ppm``, ``margin`` ... in seconds)."""
 
     items: int = 0
     late_arrivals: int = 0
     lead: float = 0.0
-    clock: Dict[str, float] = field(default_factory=dict)
+    clock: ClockModel = field(default_factory=ClockModel)
     sites: Dict[int, Tuple[str, int]] = field(default_factory=dict, repr=False)
 
 
@@ -161,7 +156,7 @@ class TimelineSession(PinClaims):
 
     def __init__(self, pod: Any, *, lead: Any = AUTO, faults: Optional[Mapping[str, Any]] = None,
                  timeout: Optional[float] = None, link_timeout: Any = AUTO, safe_state_on: Optional[str] = None,
-                 report: str = "faults", heartbeat: Optional[bool] = None, guard: Any = None) -> None:
+                 report: str = "faults", heartbeat: Optional[bool] = None, alongside: Any = None) -> None:
         from .core import _is_cloud
 
         self._pod = pod
@@ -179,7 +174,7 @@ class TimelineSession(PinClaims):
             raise ValueError(f"timeout is the longest the timeline may stay open, up to 600 s, got {timeout!r}")
         self.lead = float(lead)
         try:
-            self._guard: Optional[Guard] = parse_guard(guard) if guard is not None else None
+            self._guard: Optional[Guard] = parse_guard(alongside) if alongside is not None else None
         except GuardError as exc:
             raise TimelineError(str(exc)) from None
         self.report = report
@@ -242,8 +237,8 @@ class TimelineSession(PinClaims):
             fw = getattr(getattr(self._pod, "capabilities", None), "firmware_version", "") or "unknown"
             raise UnsupportedFeatureError(
                 f"benchpod.timeline() needs pod firmware with the `{FEATURE}` feature (this pod runs {fw}): "
-                f"update it with `benchpod flash-self`, or write the timed part as an @on_pod function or a "
-                f"`with benchpod.sequence()` block, which this pod runs", cmd="sequence", feature=FEATURE,
+                f"update it with `benchpod flash-self`, "
+                f"or write the timed part as an @on_pod function, which this pod runs", cmd="sequence", feature=FEATURE,
                 firmware_version=fw)
         if self._guard is not None:
             need = [GUARD_FEATURE] + ([TASKS_FEATURE] if self._guard.tasks else [])
@@ -251,11 +246,11 @@ class TimelineSession(PinClaims):
             if missing:
                 fw = getattr(getattr(self._pod, "capabilities", None), "firmware_version", "") or "unknown"
                 raise UnsupportedFeatureError(
-                    f"benchpod.timeline(guard=...) needs pod firmware with {' and '.join(f'`{m}`' for m in missing)} "
+                    f"benchpod.timeline(alongside=...) needs pod firmware with {' and '.join(f'`{m}`' for m in missing)} "
                     f"(this pod runs {fw}): update it with `benchpod flash-self`, or run the guarded part as an "
                     f"@on_pod function", cmd="sequence", feature=missing[0], firmware_version=fw)
         if getattr(self._pod, "_recorder", None) is not None:
-            raise TimelineError("a with benchpod.sequence() or benchpod.timeline() block is already open on this pod")
+            raise TimelineError("a benchpod.timeline() block is already open on this pod")
         if current() is not None:
             raise TimelineError("a timeline is already open on this thread")
         self._owner = threading.get_ident()
@@ -294,7 +289,7 @@ class TimelineSession(PinClaims):
         if cmd in ("status", "ping"):
             return None                                  # the pod answers these during a run
         if cmd == "la_pins" and self._state == "new":
-            return None                                  # the recorder's pin mode question, before the run
+            return None                                  # the pin mode question, before the run
         reqs = self._gpio_requests(req) if cmd == "gpio" else [dict(req)]
         site = _call_site()
         reply: Any = {}
@@ -369,7 +364,7 @@ class TimelineSession(PinClaims):
     # -- finally and safe_state ---------------------------------------------------------------
 
     @contextlib.contextmanager
-    def finally_(self) -> Iterator[None]:
+    def cleanup(self) -> Iterator[None]:
         """Commands called inside run on the pod when the timeline ends, also after a fault or a lost link
         (power off, release pins). Declare them before the first timed command."""
         with self._declaring("finally"):
@@ -429,7 +424,7 @@ class TimelineSession(PinClaims):
         """The categories the pod stops the timeline on at once: those the fault policy fails."""
         out = []
         for cat in CATEGORIES:
-            if self._resolver.resolve(SequenceFault(cat=cat)).kind in ("fail", "retry"):
+            if self._resolver.resolve(SequenceFault(category=cat)).kind in ("fail", "retry"):
                 out.append(cat)
         return out
 
@@ -563,7 +558,7 @@ class TimelineSession(PinClaims):
             if not isinstance(ref, Mapping):
                 continue
             n = int(ref.get("n") or 0)
-            f = SequenceFault(cat="step_error", message=str(ref.get("message") or ref.get("name") or "refused"),
+            f = SequenceFault(category="step_error", message=str(ref.get("message") or ref.get("name") or "refused"),
                               step=n, line=self._items[n].site[1] if n in self._items else None,
                               code=str(ref.get("code") or ""), raw=dict(ref))
             self._add_fault(f)
@@ -616,13 +611,13 @@ class TimelineSession(PinClaims):
         if fd.get("late_arrival") is True and not msg:
             msg = f"arrived {fd.get('late_us', '?')} us after its time and ran at once"
         step = n if n is not None else fd.get("step")
-        f = SequenceFault(cat=str(fd.get("cat") or "step_error"), message=msg,
+        f = SequenceFault(category=str(fd.get("cat") or "step_error"), message=msg,
                           step=step if isinstance(step, int) and not isinstance(step, bool) else None,
                           line=item.site[1] if item else None, code=str(fd.get("code") or ""),
                           guarantee_broken=fd.get("guarantee_broken") is True, raw=dict(fd))
         if item is None:
             self._map_line(f, fd.get("line"))
-        if item is not None and f.cat == "timing" and item.tol is not None:
+        if item is not None and f.category == "timing" and item.tol is not None:
             f.tol = item.tol
         return f
 
@@ -817,9 +812,9 @@ class TimelineSession(PinClaims):
             num = (int, float)
             steps.append(SequenceStep(
                 i=n, line=it.site[1], cmd=it.builtin, section="body", planned=it.t,
-                issued=(issued - self._t0_ns) / 1e9 if isinstance(issued, num) else None,
+                started=(issued - self._t0_ns) / 1e9 if isinstance(issued, num) else None,
                 late=late / 1e9 if isinstance(late, num) else None, ok=o.get("ok", True) is not False,
-                data=it.reply, level=str(o.get("level") or ""), late_ns=int(late) if isinstance(late, num) else None))
+                value=it.reply, level=str(o.get("level") or ""), late_ns=int(late) if isinstance(late, num) else None))
         run: Optional[SequenceResult] = None
         if doc:
             run = SequenceResult.from_json(doc, source=self._source)
@@ -841,7 +836,7 @@ class TimelineSession(PinClaims):
         r = TimelineResult(
             status=status, steps=steps, faults=list(self._all_faults), source=self._source, run_id=self.run_id,
             items=self._n, late_arrivals=sum(1 for f in self._all_faults if f.raw.get("late_arrival") is True),
-            lead=self.lead, clock=self.clock.stats(_clock()) if self.clock.fitted else {},
+            lead=self.lead, clock=ClockModel.from_stats(self.clock.stats(_clock())) if self.clock.fitted else ClockModel(),
             sites={n: it.site for n, it in self._items.items()})
         if run is not None:
             r.monitors, r.safe_state, r.link, r.max_duration = run.monitors, run.safe_state, run.link, run.max_duration

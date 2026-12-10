@@ -1,10 +1,36 @@
-"""Text the server hands to agents: the server instructions and the wiring reference resource.
+"""Text the server hands to agents: the short server instructions and the reference resources.
 
 ``INSTRUCTIONS`` is sent in the MCP ``initialize`` response, which clients such as Claude Code put
-straight into the model's context — so it carries what an agent must know before its first call.
+straight into the model's context (and cut after about 2 KB), so it is short and says where the rest is:
+``GUIDE`` is the resource ``benchpod://help``, ``WIRING`` is ``benchpod://wiring`` and ``SEQUENCES`` is
+``benchpod://sequences``.
 """
 
 INSTRUCTIONS = """\
+Drive an EmbeddedCI BenchPod: a hardware-in-the-loop tester wired to a real target board (the DUT).
+
+Start every session with connect (a host[:port], 'usb' or 'embeddedci:<device>'; omit it for the configured or only pod),
+then Call `wiring` first: the bench's profile says which DUT signal is on which LA channel, the I/O voltage and the
+target-power rail; arguments you omit come from it, and channel arguments take its names. If a tool says a pin is missing,
+ask the user which LA channel it is on. If status warns that no I/O voltage is selected, ask the user for the DUT's
+voltage and set it (set_wiring la_mv, or set_la_voltage). status shows firmware, capabilities and open sessions.
+
+Rules: refusals carry a stable BP code and a fix: follow it. Every LA channel has one owner at a time (gpio_release hands
+it back; PinConflictError says who holds it). Power the DUT with power_on / power_off, not by hand. Free pins and power
+when you are done. Do not guess pins, voltages or file names.
+
+Timed work (the order and spacing of pin changes, power, CAN frames or bytes matter): run_sequence, after check_sequence;
+the language is in the resource benchpod://sequences. Measurements: measure_power, capture_la, capture_adc, decode_la,
+trigger_la. Flashing: flash (flash runs OpenOCD; detect() reads what is on the board without halting it, invasive
+only for the targets it names).
+
+More, read when you need it: the resource benchpod://help (flows for flashing, capture, USB, sensors, expansion, cloud
+pods, error contract), benchpod://wiring (LA channels, pulls, eFuses, analog paths).
+"""
+
+
+
+GUIDE = """\
 Drive an EmbeddedCI BenchPod: a hardware-in-the-loop tester wired to a real target board (the DUT).
 
 Start every session with:
@@ -38,7 +64,7 @@ Typical flows:
 - Logic: capture_la, then decode_la (i2c/uart/spi/usb/modbus/can/pwm/onewire/smbus/pmbus; usb full speed needs a 48 MS/s capture) re-decodes that capture without re-capturing, and la_timing measures edge times, pulse widths, frequency and the delay between two channels (e.g. trigger pin to result pin).
 - Triggers: capture_adc, capture_la and capture_correlated take trigger_la (+ trigger_edge rising/falling/high/low, trigger_timeout seconds) to start on an event rather than immediately, so t = 0 is that edge. Without the trigger firing the tool fails with "TriggerTimeout: ...".
 - Power profiles: measure_power(duration) reports the DUT's average/minimum/peak current, voltage, energy and charge over a window, with an optional trace (points). To profile across other tool calls, bracket them with power_profile_start and power_profile_stop.
-- Timed sequences: when the order and spacing of pin changes, power, CAN frames or bytes matter to the DUT ("hold BOOT0 high, power on, release NRST 5 ms later"), write one small Python def and run_sequence it: the pod runs every step at its deadline on its own clock, and the result lists each step's timing level (hard: FPGA frames armed before the deadline, within 41.7 ns, gpio and other FPGA writes at least 41 us apart, 45 us inside a loop; bounded: a prepared write at the deadline within 2 us; best_effort: the whole command at its deadline), planned, issued and late time plus faults and checks. Read `summary` first: the verdict and why, the failing faults with their lines of `source`, what safe_state did and timing problems (`timing.health`). require='bounded' or 'hard' refuses a program with a slower step, trigger_out and mark_steps drive a pin for a scope, capture/checks measure the run on the pod's own recording. The program can decide on the pod (if, for over range, while only inside `with deadline(T):`, wait_for an edge, a condition, UART bytes or a CAN frame; start_on makes t0 an external edge): a step in a loop comes back once per pass (`iter`). Safety, for loads and outputs that must not stay on: `with safe_state():` lists calls (gpio, power_off, dac_output, current_out) that run when the body trips, before `finally`; `monitor(bp.gpio('ESTOP').read() == 0, every=100 * us, on_fail='safe_state')` watches a pin or ADC value while the body runs (GPIO every 50 us or more, ADC every 500 us or more, at most 4 monitors and 40 % of the pod; the pod answers ping and status between samples only when every is 400 us or more); `max_duration=` on a gpio, dac_output, power_on or current_out step limits how long the output may stay away from its default; `link_timeout` trips the run when the connection goes silent, and `safe_state_on='any_fault'` also trips on a failed check or a wait timeout. A trip stops the body, runs safe_state then finally, and shows in `safe_state.reason` (monitor, link, abort, timeout, max_duration, max_misses, fault); the verdict is failed for a DUT fault (monitor, max_duration), error for a bench fault. Limits: 512 steps, 16 KB of source, a body of up to 60 s, loops over range() of at most 10000 passes in all and 4 deep, `at()` not after or inside a block, a sleep() whose length is only known during the run, loop bounds from a read and while outside a deadline are not supported yet, hard steps in a loop at least 45 us apart. Tasks: `with task(name='heartbeat', join=True):` at the top level of the body runs a block next to the body on its own times (at most 3; join=True makes the body's end wait for it, otherwise it is cancelled then; a fault in any cursor stops all; two cursors may not use one pin or bus while both run, BP0114 at the later step's line); the result's `tasks` say how each ended (done, cancelled, failed) and every step has `task` and, when it waited for another cursor's step, `collided_with`. check_sequence compiles it first and shows the planned timeline, each monitor's load, the tasks with their possible conflicts and the loops without a pod. A single command, or steps where timing does not matter, use the dedicated tools.
+- Timed sequences: when the order and spacing of pin changes, power, CAN frames or bytes matter to the DUT ("hold BOOT0 high, power on, release NRST 5 ms later"), write one small Python def and run_sequence it: the pod runs every step at its deadline on its own clock, and the result lists each step's timing level (hard: FPGA frames armed before the deadline, within 41.7 ns, gpio and other FPGA writes at least 41 us apart, 45 us inside a loop; bounded: a prepared write at the deadline within 2 us; best_effort: the whole command at its deadline), planned, issued and late time plus faults and checks. Read `summary` first: the verdict and why, the failing faults with their lines of `source`, what safe_state did and timing problems (`timing.health`). require='bounded' or 'hard' refuses a program with a slower step, trigger_out and mark_steps drive a pin for a scope, capture/checks measure the run on the pod's own recording. The program can decide on the pod (if, for over range, while only inside `with deadline(T):`, wait_for an edge, a condition, UART bytes or a CAN frame; start_on makes t0 an external edge): a step in a loop comes back once per pass (`iter`). Safety, for loads and outputs that must not stay on: `with safe_state():` lists calls (gpio, power_off, dac_output, current_out) that run when the body trips, before `finally`; `monitor(bp.gpio('ESTOP').read() == 0, every=100 * us, on_fail='safe_state')` watches a pin or ADC value while the body runs (GPIO every 50 us or more, ADC every 500 us or more, at most 4 monitors and 40 % of the pod; the pod answers ping and status between samples only when every is 400 us or more); `max_duration=` on a gpio, dac_output, power_on or current_out step limits how long the output may stay away from its default; `link_timeout` trips the run when the connection goes silent, and `safe_state_on='any_fault'` also trips on a failed check or a wait timeout. A trip stops the body, runs safe_state then finally, and shows in `safe_state.reason` (monitor, link, abort, timeout, max_duration, max_misses, fault); the verdict is failed for a DUT fault (monitor, max_duration), error for a bench fault. Limits: 512 steps, 16 KB of source, a body of up to 60 s, loops over range() of at most 10000 passes in all and 4 deep, `at()` not after or inside a block, a sleep() whose length is only known during the run, loop bounds from a read and while outside a deadline are not supported yet, hard steps in a loop at least 45 us apart. Tasks: `with task(name='heartbeat', join=True):` at the top level of the body runs a block next to the body on its own times (at most 3; join=True makes the body's end wait for it, otherwise it is cancelled then; a fault in any cursor stops all; two cursors may not use one pin or bus while both run, BP0114 at the later step's line); the result's `tasks` say how each ended (done, cancelled, failed) and every step has `task` and, when it waited for another cursor's step, `waited_for`. check_sequence compiles it first and shows the planned timeline, each monitor's load, the tasks with their possible conflicts and the loops without a pod. A single command, or steps where timing does not matter, use the dedicated tools.
 - CAN: can_open (mode 'internal' self-tests a lone pod), can_write, can_read, can_respond, can_close.
 
 Units are volts, amps, seconds and hertz. A tool that cannot do what was asked fails with an error that names the cause (for example "FirmwareError: la voltage not set; the wiring profile sets no I/O voltage ..." or "NotConnectedError: ..."). A completed operation with a negative outcome is a normal result: flash returns ok=false with its logs, a UART capture returns matched=false. Policy refusals have their own names: PodLockedError (the pod's LAN policy keeps the command for the cloud or USB), PodLeasedError (a cloud job holds the pod; wait and retry), PermissionDeniedError (the credential needs an owner/admin role or access to the device). UnsupportedFeatureError means this pod cannot do it at all (its firmware or gateware lacks the feature, or it is the digital-only board without the analog front end): check the capabilities in status instead of retrying.
@@ -88,4 +114,81 @@ Analog:
                ground (100 ohm behind a 30 mA limiter from module v4), pin 2 ground. Do not wire J9 straight into J8.
 
 CAN: CAN+/CAN- through a TCAN1044 transceiver; the 120 ohm termination is switchable (can_open term).
+"""
+
+SEQUENCES = """\
+Timed sequences: the language of run_sequence and check_sequence.
+
+A sequence is one Python `def` (optionally `@on_pod` above it) whose first parameter is the pod (`bp`). The pod runs it
+on its own clock: every step starts at its planned time, counted from the start of the body (t0), so waits never add up
+drift. Line 1 is the first line of the text you send; every line number in a result refers to it.
+
+Calls (they mirror the SDK): bp.gpio('BOOT0').high() / .low() / .pulse(2 * ms) / .release(), bp.power_on('3v3'),
+bp.power_off(), bp.can.write(0x7F, b'\x01'), bp.i2c.write_read(0x48, b'\x00', 2), bp.adc_read('ext'),
+bp.trigger_out(pin, pulse=1 * us). Time: sleep(5 * ms), at(10 * ms) (absolute from t0). Units: s ms us ns V mV A mA uA
+Hz kHz MHz. Pin and supply names come from the wiring profile. No imports; sleep, at, prepare, safe_state, monitor,
+task, deadline, rising, falling and edge are built in.
+
+Structure: `with prepare():` runs untimed before t0. `try: ... finally:` always runs, also after a fault or an abort;
+free pins and power there, the run does not clean up for you. x = expr, check(cond, 'message') and assert cond, 'message'
+record a failed condition as a fault (they do not stop the body), fail('message'), one return.
+
+Control flow runs on the pod: if/elif/else on any expression, `for` over range() with bounds known before the run (at
+most 10000 passes in all, 4 nested), `while` only inside `with deadline(T, fault=True):`, break, continue, up to 16
+number variables. Write n = n + 1, not n += 1. A decision needs 20 us before the next step.
+
+Waits: bp.wait_for(rising('READY'), timeout=10 * ms) (also falling, edge); bp.wait_for(bp.adc_read('ext') > 1.2,
+timeout=20 * ms, every=200 * us); bp.uart.wait_for(b'APP_OK', timeout=5); bp.can.wait_for(0x123, timeout=50 * ms). The
+steps after a wait are timed from its edge, 60 us at the earliest. A wait that runs out is a wait_timeout fault.
+
+Timing levels (the `level` of every body step): hard (an FPGA frame armed before the deadline: gpio, la_step,
+trigger_out, dac_output, adc_read, spi.xfer, i2c.write; lands within 84 ns of the plan; keep hard steps in a loop 45 us
+or more apart), bounded (a prepared FPGA write at the deadline; within 2 us), best_effort (the whole command at the
+deadline: power, CAN, I2C reads, SPI; tens of us to a few ms late) and wait. Steps with no sleep or at between them chain:
+the pod moves the later one after the earlier one's write. `require` ("hard", "bounded", or a tolerance in seconds such
+as 1e-6) refuses a program with a step below that, with SequenceLevelError at the step's line. Two steps closer than
+their resource needs (writes on the FPGA link are about 7 us per pin apart at least) are refused with
+SequenceScheduleError unless allow_overlap is set. A bounded step more than 2 us late is a timing fault, a warning by
+default.
+
+Safety: `with safe_state():` (up to 16 calls that put the bench in a safe state; runs when the body trips, then
+finally). `monitor(bp.gpio('ESTOP').read() == 0, every=100 * us, on_fail='safe_state', name='estop')` at the start of
+the body watches the DUT while it runs (at most 4 monitors, 40 % of the pod; GPIO every 50 us to 10 s, ADC every 500 us
+or more; on_fail 'fault', 'abort' or 'safe_state'; confirm=N violations in a row). max_duration=50 * ms on an output
+step puts it back after that long. link_timeout trips the run when the connection goes silent. safe_state_on
+('emergency' or 'any_fault') says which faults run safe_state.
+
+Tasks: `with task(name='heartbeat'):` at the top level of the body runs the block on its own times next to the body (at
+most 3). The body goes on at once and waits for the task at its end; cancel_at_end=True cancels it instead. Two cursors
+may not use one pin or bus while both run (SequenceResourceError, BP0114).
+
+Measured runs: `capture` records the pod's own pins (and the ADC) on the same clock; each step then has measured_us and
+measured_offset_us, and `checks` (assert_timing, stays_in, settles_within, responds_within, cycle_time) are evaluated on
+the capture. start_on makes t0 an external edge (not with trigger_out or capture).
+
+Fault policy (`faults`): category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore or retry(n). Categories:
+step_error, connection, safe_state, monitor, max_duration, start_timeout, timing, unsplit, expect, bus, power,
+wait_timeout, deadline, capture. Everything fails except unsplit (ignored), capture and timing (warnings).
+timing(max_misses=2) lets two misses through.
+
+Limits: 512 steps, 16 KB of source, the body up to 60 s (timeout_s up to 600). While a sequence runs the pod answers
+other commands with `busy`.
+
+Example:
+    @on_pod
+    def bootloader(bp, hold=5 * ms):
+        try:
+            bp.power_off()
+            sleep(50 * ms)
+            bp.gpio("BOOT0").high()
+            bp.power_on()
+            sleep(hold)
+            bp.gpio("NRST").pulse(2 * ms)
+        finally:
+            bp.gpio("BOOT0").release()
+
+The result: `summary` first ('PASSED: 20 steps (20 bounded), worst late 3 us (line 3), 0 faults, 4 ms' or 'FAILED
+(device): line 8: bus: NACK. Fix: ...'), then faults, the text `table` of every step, and the steps that need a look
+(`steps='all'` lists all). Compile errors, schedule conflicts and unmet levels come back as tool errors with the line,
+column, message and fix.
 """
