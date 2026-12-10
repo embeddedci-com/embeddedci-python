@@ -1526,6 +1526,7 @@
       "task_no",
       "raw"
     ],
+    "describe": "(self, wiring_names: 'Optional[Mapping[str, str]]' = None, path: 'str' = '') -> 'str'",
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceFault'\"",
     "max_misses_exceeded": "property",
     "monitor": "property",

@@ -387,9 +387,8 @@ def body_fails(bp):
 
 @needs_engine
 def test_a_fault_in_the_body_cancels_the_tasks_at_that_time():
-    with pytest.warns(Warning):                    # a failed check only warns by default
-        r, err = _sim(body_fails, inputs={"ALARM": 1})
-    assert err is not None and r.faults[0].category == "check" and r.faults[0].task == "body"
+    r, err = _sim(body_fails, inputs={"ALARM": 1})
+    assert err is not None and r.faults[0].category == "expect" and r.faults[0].task == "body"
     t, = r.tasks
     assert t.cancelled and t.end == pytest.approx(2e-3)
     assert all(s.planned <= 2e-3 for s in r.steps if s.task_no == 1)

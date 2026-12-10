@@ -1177,7 +1177,7 @@ class Simulation:
             raise _Stop("fault") from None
         self.checks[key] = {"line": call.lineno + self.offset, "ok": ok, "message": str(msg or "")}
         if not ok:
-            self._fault("check", f"check failed: {msg or ''}", None, call.lineno)
+            # the failed check is the one fault (an `expect`, made from the check list): no second one here
             raise _Stop("fault")
 
     # -- flow ----------------------------------------------------------------------------------------------------
