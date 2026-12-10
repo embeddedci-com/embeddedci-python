@@ -23,17 +23,14 @@
             }
           ],
           "default": null,
-          "description": "ADC input range: normal (\u00b132.8 V, ~1 mV/count) or low (\u00b15.46 V, ~167 \u00b5V/count, 1.82 M\u03a9 input: 1x leads only; analog module v3r4+). Omit to keep the range the pod is in.",
-          "title": "Range"
+          "description": "ADC input range: normal (\u00b132.8 V, ~1 mV/count) or low (\u00b15.46 V, ~167 \u00b5V/count, 1.82 M\u03a9 input: 1x leads only; analog module v3r4+). Omit to keep the range the pod is in."
         },
         "test": {
           "default": false,
           "description": "Run the self-test instead: the 5 V output drives the cal1 loopback at 1 V and 3.5 V and both ranges read it. Nothing may be connected to the 5 V output.",
-          "title": "Test",
           "type": "boolean"
         }
       },
-      "title": "adc_rangeArguments",
       "type": "object"
     }
   },
@@ -60,8 +57,7 @@
             }
           ],
           "default": null,
-          "description": "ADC input range: normal (\u00b132.8 V, ~1 mV/count) or low (\u00b15.46 V, ~167 \u00b5V/count, 1.82 M\u03a9 input: 1x leads only; analog module v3r4+). Omit to keep the range the pod is in.",
-          "title": "Range"
+          "description": "ADC input range: normal (\u00b132.8 V, ~1 mV/count) or low (\u00b15.46 V, ~167 \u00b5V/count, 1.82 M\u03a9 input: 1x leads only; analog module v3r4+). Omit to keep the range the pod is in."
         },
         "source": {
           "default": "ext",
@@ -71,11 +67,9 @@
             "cal2",
             "current_in"
           ],
-          "title": "Source",
           "type": "string"
         }
       },
-      "title": "adc_readArguments",
       "type": "object"
     }
   },
@@ -101,7 +95,6 @@
             "current_in",
             "current_out"
           ],
-          "title": "Path",
           "type": "string"
         },
         "range": {
@@ -118,14 +111,12 @@
             }
           ],
           "default": null,
-          "description": "ADC input range: normal (\u00b132.8 V, ~1 mV/count) or low (\u00b15.46 V, ~167 \u00b5V/count, 1.82 M\u03a9 input: 1x leads only; analog module v3r4+). Omit to keep the range the pod is in.",
-          "title": "Range"
+          "description": "ADC input range: normal (\u00b132.8 V, ~1 mV/count) or low (\u00b15.46 V, ~167 \u00b5V/count, 1.82 M\u03a9 input: 1x leads only; analog module v3r4+). Omit to keep the range the pod is in."
         }
       },
       "required": [
         "path"
       ],
-      "title": "analog_pathArguments",
       "type": "object"
     }
   },
@@ -142,7 +133,6 @@
         "clear": {
           "default": false,
           "description": "True removes the stored calibration instead of measuring one.",
-          "title": "Clear",
           "type": "boolean"
         },
         "clear_part": {
@@ -160,18 +150,15 @@
             }
           ],
           "default": null,
-          "description": "With clear=true, remove only this part: offset, dac (the DMM lines) or adc (the ADC gains). Firmware 3.9.4+.",
-          "title": "Clear Part"
+          "description": "With clear=true, remove only this part: offset, dac (the DMM lines) or adc (the ADC gains). Firmware 3.9.4+."
         },
         "source": {
           "const": "current_in",
           "default": "current_in",
           "description": "What to calibrate. Only current_in, the 4-20 mA input.",
-          "title": "Source",
           "type": "string"
         }
       },
-      "title": "calibrateArguments",
       "type": "object"
     }
   },
@@ -192,7 +179,6 @@
             "normal",
             "low"
           ],
-          "title": "Range",
           "type": "string"
         },
         "source": {
@@ -202,14 +188,12 @@
             "cal2",
             "ext"
           ],
-          "title": "Source",
           "type": "string"
         }
       },
       "required": [
         "source"
       ],
-      "title": "calibrate_adc_gainArguments",
       "type": "object"
     }
   },
@@ -227,14 +211,12 @@
           "description": "The 16-bit code of the first set point: code16 from dac_output.",
           "maximum": 65535,
           "minimum": 0,
-          "title": "Code1",
           "type": "integer"
         },
         "code2": {
           "description": "The 16-bit code of the second set point.",
           "maximum": 65535,
           "minimum": 0,
-          "title": "Code2",
           "type": "integer"
         },
         "path": {
@@ -244,17 +226,14 @@
             "5v",
             "12v"
           ],
-          "title": "Path",
           "type": "string"
         },
         "volts1": {
           "description": "What the DMM read at the first set point, in volts.",
-          "title": "Volts1",
           "type": "number"
         },
         "volts2": {
           "description": "What the DMM read at the second set point, in volts.",
-          "title": "Volts2",
           "type": "number"
         }
       },
@@ -265,7 +244,6 @@
         "code2",
         "volts2"
       ],
-      "title": "calibrate_dacArguments",
       "type": "object"
     }
   },
@@ -278,7 +256,6 @@
     },
     "input": {
       "properties": {},
-      "title": "calibrationArguments",
       "type": "object"
     }
   },
@@ -292,7 +269,6 @@
     },
     "input": {
       "properties": {},
-      "title": "can_closeArguments",
       "type": "object"
     }
   },
@@ -310,7 +286,6 @@
           "default": 500000,
           "maximum": 1000000,
           "minimum": 10000,
-          "title": "Bitrate",
           "type": "integer"
         },
         "data_bitrate": {
@@ -325,8 +300,7 @@
             }
           ],
           "default": null,
-          "description": "CAN FD: the data-phase bit rate (bit/s). Omit for classic CAN. Above bitrate, frames switch to it after arbitration; equal to bitrate, FD frames without switching. Exact rates only, e.g. 1, 2, 4, 5 or 8 Mbit/s. Needs pod firmware 3.10.2+.",
-          "title": "Data Bitrate"
+          "description": "CAN FD: the data-phase bit rate (bit/s). Omit for classic CAN. Above bitrate, frames switch to it after arbitration; equal to bitrate, FD frames without switching. Exact rates only, e.g. 1, 2, 4, 5 or 8 Mbit/s. Needs pod firmware 3.10.2+."
         },
         "mode": {
           "default": "normal",
@@ -337,17 +311,14 @@
             "external",
             "listen"
           ],
-          "title": "Mode",
           "type": "string"
         },
         "term": {
           "default": false,
           "description": "Engage the 120 ohm termination.",
-          "title": "Term",
           "type": "boolean"
         }
       },
-      "title": "can_openArguments",
       "type": "object"
     }
   },
@@ -371,14 +342,12 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Can Id"
+          "default": null
         },
         "max_frames": {
           "default": 32,
           "maximum": 1000,
           "minimum": 1,
-          "title": "Max Frames",
           "type": "integer"
         },
         "timeout_s": {
@@ -386,11 +355,9 @@
           "description": "With can_id: wait up to this long for it. Without: collect frames for this long (0 = what is buffered).",
           "maximum": 120,
           "minimum": 0,
-          "title": "Timeout S",
           "type": "number"
         }
       },
-      "title": "can_readArguments",
       "type": "object"
     }
   },
@@ -407,12 +374,10 @@
         "clear": {
           "default": false,
           "description": "Remove all responder rules instead of adding one.",
-          "title": "Clear",
           "type": "boolean"
         },
         "match_ext": {
           "default": false,
-          "title": "Match Ext",
           "type": "boolean"
         },
         "match_id": {
@@ -424,8 +389,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Match Id"
+          "default": null
         },
         "reply_brs": {
           "anyOf": [
@@ -437,8 +401,7 @@
             }
           ],
           "default": null,
-          "description": "CAN FD replies only: false keeps the data phase at the nominal bitrate.",
-          "title": "Reply Brs"
+          "description": "CAN FD replies only: false keeps the data phase at the nominal bitrate."
         },
         "reply_data": {
           "anyOf": [
@@ -456,12 +419,10 @@
             }
           ],
           "default": null,
-          "description": "Reply bytes: up to 8 on classic CAN, 64 on CAN FD.",
-          "title": "Reply Data"
+          "description": "Reply bytes: up to 8 on classic CAN, 64 on CAN FD."
         },
         "reply_ext": {
           "default": false,
-          "title": "Reply Ext",
           "type": "boolean"
         },
         "reply_fd": {
@@ -474,8 +435,7 @@
             }
           ],
           "default": null,
-          "description": "CAN FD bus only: false replies with a classic frame. Default: FD on an FD bus.",
-          "title": "Reply Fd"
+          "description": "CAN FD bus only: false replies with a classic frame. Default: FD on an FD bus."
         },
         "reply_id": {
           "anyOf": [
@@ -486,11 +446,9 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Reply Id"
+          "default": null
         }
       },
-      "title": "can_respondArguments",
       "type": "object"
     }
   },
@@ -503,7 +461,6 @@
     },
     "input": {
       "properties": {},
-      "title": "can_statusArguments",
       "type": "object"
     }
   },
@@ -527,13 +484,11 @@
             }
           ],
           "default": null,
-          "description": "CAN FD frames only: false keeps the data phase at the nominal bitrate. Default: switch.",
-          "title": "Brs"
+          "description": "CAN FD frames only: false keeps the data phase at the nominal bitrate. Default: switch."
         },
         "can_id": {
           "maximum": 536870911,
           "minimum": 0,
-          "title": "Can Id",
           "type": "integer"
         },
         "data": {
@@ -552,13 +507,11 @@
             }
           ],
           "default": null,
-          "description": "0-8 data bytes on classic CAN, up to 64 on CAN FD (padded with zeros to 12, 16, 20, 24, 32, 48 or 64).",
-          "title": "Data"
+          "description": "0-8 data bytes on classic CAN, up to 64 on CAN FD (padded with zeros to 12, 16, 20, 24, 32, 48 or 64)."
         },
         "ext": {
           "default": false,
           "description": "29-bit extended identifier.",
-          "title": "Ext",
           "type": "boolean"
         },
         "fd": {
@@ -571,19 +524,16 @@
             }
           ],
           "default": null,
-          "description": "CAN FD bus only: false sends a classic frame. Default: FD frames on an FD bus.",
-          "title": "Fd"
+          "description": "CAN FD bus only: false sends a classic frame. Default: FD frames on an FD bus."
         },
         "rtr": {
           "default": false,
-          "title": "Rtr",
           "type": "boolean"
         }
       },
       "required": [
         "can_id"
       ],
-      "title": "can_writeArguments",
       "type": "object"
     }
   },
@@ -600,7 +550,6 @@
         "oversample": {
           "default": false,
           "description": "Convert at 400 kS/s and average down to sample_rate_hz: lower noise and a smaller step at 0 V, for short captures (about 5 s at most).",
-          "title": "Oversample",
           "type": "boolean"
         },
         "points": {
@@ -608,7 +557,6 @@
           "description": "Points in the returned min/max envelope.",
           "maximum": 2000,
           "minimum": 8,
-          "title": "Points",
           "type": "integer"
         },
         "range": {
@@ -625,8 +573,7 @@
             }
           ],
           "default": null,
-          "description": "ADC input range: normal (\u00b132.8 V, ~1 mV/count) or low (\u00b15.46 V, ~167 \u00b5V/count, 1.82 M\u03a9 input: 1x leads only; analog module v3r4+). Omit to keep the range the pod is in.",
-          "title": "Range"
+          "description": "ADC input range: normal (\u00b132.8 V, ~1 mV/count) or low (\u00b15.46 V, ~167 \u00b5V/count, 1.82 M\u03a9 input: 1x leads only; analog module v3r4+). Omit to keep the range the pod is in."
         },
         "sample_rate_hz": {
           "anyOf": [
@@ -638,14 +585,12 @@
             }
           ],
           "default": null,
-          "description": "Sample rate in Hz; omit for the device maximum.",
-          "title": "Sample Rate Hz"
+          "description": "Sample rate in Hz; omit for the device maximum."
         },
         "samples": {
           "default": 4096,
           "maximum": 8000000,
           "minimum": 1,
-          "title": "Samples",
           "type": "integer"
         },
         "source": {
@@ -664,8 +609,7 @@
             }
           ],
           "default": null,
-          "description": "Route this ADC source first; omit to keep routing.",
-          "title": "Source"
+          "description": "Route this ADC source first; omit to keep routing."
         },
         "trigger_edge": {
           "default": "rising",
@@ -676,7 +620,6 @@
             "high",
             "low"
           ],
-          "title": "Trigger Edge",
           "type": "string"
         },
         "trigger_la": {
@@ -694,19 +637,16 @@
             }
           ],
           "default": null,
-          "description": "Wait for an edge or level on this LA channel (a number, or a wiring-profile name) before sampling, so t = 0 is that moment. Omit for a free-running capture. Needs the capture_trigger capability.",
-          "title": "Trigger La"
+          "description": "Wait for an edge or level on this LA channel (a number, or a wiring-profile name) before sampling, so t = 0 is that moment. Omit for a free-running capture. Needs the capture_trigger capability."
         },
         "trigger_timeout_s": {
           "default": 10.0,
           "description": "Seconds to wait for the trigger before the capture is abandoned with a TriggerTimeout.",
           "exclusiveMinimum": 0,
           "maximum": 600,
-          "title": "Trigger Timeout S",
           "type": "number"
         }
       },
-      "title": "capture_adcArguments",
       "type": "object"
     }
   },
@@ -730,14 +670,12 @@
             }
           ],
           "default": null,
-          "description": "Sample rate in Hz; omit for the device maximum.",
-          "title": "Adc Sample Rate Hz"
+          "description": "Sample rate in Hz; omit for the device maximum."
         },
         "adc_samples": {
           "default": 4096,
           "maximum": 8000000,
           "minimum": 0,
-          "title": "Adc Samples",
           "type": "integer"
         },
         "la_sample_rate_hz": {
@@ -750,14 +688,12 @@
             }
           ],
           "default": null,
-          "description": "Sample rate in Hz; omit for the device maximum.",
-          "title": "La Sample Rate Hz"
+          "description": "Sample rate in Hz; omit for the device maximum."
         },
         "la_samples": {
           "default": 4096,
           "maximum": 8000000,
           "minimum": 0,
-          "title": "La Samples",
           "type": "integer"
         },
         "points": {
@@ -765,7 +701,6 @@
           "description": "Points in the returned min/max envelope.",
           "maximum": 2000,
           "minimum": 8,
-          "title": "Points",
           "type": "integer"
         },
         "source": {
@@ -784,8 +719,7 @@
             }
           ],
           "default": null,
-          "description": "Route this ADC source first for the analog half; omit to keep routing. current_in captures the 4-20 mA input (J8) and the analog stats are then amps.",
-          "title": "Source"
+          "description": "Route this ADC source first for the analog half; omit to keep routing. current_in captures the 4-20 mA input (J8) and the analog stats are then amps."
         },
         "stop_dac_after_s": {
           "anyOf": [
@@ -797,8 +731,7 @@
             }
           ],
           "default": null,
-          "description": "Seconds into the capture to cut a running DAC.",
-          "title": "Stop Dac After S"
+          "description": "Seconds into the capture to cut a running DAC."
         },
         "trigger_edge": {
           "default": "rising",
@@ -809,7 +742,6 @@
             "high",
             "low"
           ],
-          "title": "Trigger Edge",
           "type": "string"
         },
         "trigger_la": {
@@ -827,19 +759,16 @@
             }
           ],
           "default": null,
-          "description": "Wait for an edge or level on this LA channel (a number, or a wiring-profile name) before sampling, so t = 0 is that moment. Omit for a free-running capture. Needs the capture_trigger capability.",
-          "title": "Trigger La"
+          "description": "Wait for an edge or level on this LA channel (a number, or a wiring-profile name) before sampling, so t = 0 is that moment. Omit for a free-running capture. Needs the capture_trigger capability."
         },
         "trigger_timeout_s": {
           "default": 10.0,
           "description": "Seconds to wait for the trigger before the capture is abandoned with a TriggerTimeout.",
           "exclusiveMinimum": 0,
           "maximum": 600,
-          "title": "Trigger Timeout S",
           "type": "number"
         }
       },
-      "title": "capture_correlatedArguments",
       "type": "object"
     }
   },
@@ -868,8 +797,7 @@
                 }
               ],
               "default": null,
-              "description": "i2c: 7-bit address.",
-              "title": "Addr"
+              "description": "i2c: 7-bit address."
             },
             "bus": {
               "enum": [
@@ -877,7 +805,6 @@
                 "spi",
                 "gpio"
               ],
-              "title": "Bus",
               "type": "string"
             },
             "la": {
@@ -893,8 +820,7 @@
                 }
               ],
               "default": null,
-              "description": "gpio: an LA channel already a GPIO output.",
-              "title": "La"
+              "description": "gpio: an LA channel already a GPIO output."
             },
             "level": {
               "anyOf": [
@@ -910,15 +836,13 @@
                 }
               ],
               "default": null,
-              "description": "gpio: the level to set.",
-              "title": "Level"
+              "description": "gpio: the level to set."
             },
             "read": {
               "default": 0,
               "description": "i2c: bytes to read after the write.",
               "maximum": 32,
               "minimum": 0,
-              "title": "Read",
               "type": "integer"
             },
             "spi_hz": {
@@ -926,7 +850,6 @@
               "description": "spi: SCK rate.",
               "maximum": 6000000,
               "minimum": 190000,
-              "title": "Spi Hz",
               "type": "integer"
             },
             "spi_mode": {
@@ -934,26 +857,22 @@
               "description": "spi: mode 0-3.",
               "maximum": 3,
               "minimum": 0,
-              "title": "Spi Mode",
               "type": "integer"
             },
             "tx_hex": {
               "default": "",
               "description": "spi: one CS frame, hex (1-32 bytes); SPI pins from the wiring.",
-              "title": "Tx Hex",
               "type": "string"
             },
             "write_hex": {
               "default": "",
               "description": "i2c: bytes to write, hex (up to 32).",
-              "title": "Write Hex",
               "type": "string"
             }
           },
           "required": [
             "bus"
           ],
-          "title": "SendSpec",
           "type": "object"
         }
       },
@@ -968,14 +887,12 @@
             }
           ],
           "default": null,
-          "description": "Sample rate in Hz; omit for the device maximum.",
-          "title": "Sample Rate Hz"
+          "description": "Sample rate in Hz; omit for the device maximum."
         },
         "samples": {
           "default": 4096,
           "maximum": 8000000,
           "minimum": 1,
-          "title": "Samples",
           "type": "integer"
         },
         "send": {
@@ -1000,8 +917,7 @@
             }
           ],
           "default": null,
-          "description": "Seconds into the capture to cut a running DAC output (see the DUT react).",
-          "title": "Stop Dac After S"
+          "description": "Seconds into the capture to cut a running DAC output (see the DUT react)."
         },
         "trigger_edge": {
           "default": "rising",
@@ -1012,7 +928,6 @@
             "high",
             "low"
           ],
-          "title": "Trigger Edge",
           "type": "string"
         },
         "trigger_la": {
@@ -1030,15 +945,13 @@
             }
           ],
           "default": null,
-          "description": "Wait for an edge or level on this LA channel (a number, or a wiring-profile name) before sampling, so t = 0 is that moment. Omit for a free-running capture. Needs the capture_trigger capability.",
-          "title": "Trigger La"
+          "description": "Wait for an edge or level on this LA channel (a number, or a wiring-profile name) before sampling, so t = 0 is that moment. Omit for a free-running capture. Needs the capture_trigger capability."
         },
         "trigger_pre_samples": {
           "default": 0,
           "description": "With trigger_la: also return up to this many samples from before the trigger (gateware v50+).",
           "maximum": 16777215,
           "minimum": 0,
-          "title": "Trigger Pre Samples",
           "type": "integer"
         },
         "trigger_timeout_s": {
@@ -1046,11 +959,9 @@
           "description": "Seconds to wait for the trigger before the capture is abandoned with a TriggerTimeout.",
           "exclusiveMinimum": 0,
           "maximum": 600,
-          "title": "Trigger Timeout S",
           "type": "number"
         }
       },
-      "title": "capture_laArguments",
       "type": "object"
     }
   },
@@ -1071,7 +982,6 @@
               "default": "",
               "description": "Bytes sent right after idle_ms, as hex (at most 32 bytes).",
               "pattern": "^([0-9a-fA-F]{2}){0,32}$",
-              "title": "Data Hex",
               "type": "string"
             },
             "hold_ms": {
@@ -1079,7 +989,6 @@
               "description": "After the reset release, TX stays low this long, ms.",
               "maximum": 1000,
               "minimum": 0,
-              "title": "Hold Ms",
               "type": "integer"
             },
             "idle_ms": {
@@ -1087,7 +996,6 @@
               "description": "From TX release (line idles high) to the first byte, ms.",
               "maximum": 1000,
               "minimum": 0,
-              "title": "Idle Ms",
               "type": "integer"
             },
             "reset_ms": {
@@ -1095,17 +1003,14 @@
               "description": "Target held in reset (the pod's reset pin), ms.",
               "maximum": 1000,
               "minimum": 0,
-              "title": "Reset Ms",
               "type": "integer"
             },
             "tx_low": {
               "default": true,
               "description": "Hold TX low across the reset release (a boot strap on the UART pin).",
-              "title": "Tx Low",
               "type": "boolean"
             }
           },
-          "title": "UartEntryArg",
           "type": "object"
         }
       },
@@ -1122,8 +1027,7 @@
             }
           ],
           "default": null,
-          "description": "UART baud rate; omit for the wiring profile's uart_baud.",
-          "title": "Baud"
+          "description": "UART baud rate; omit for the wiring profile's uart_baud."
         },
         "de": {
           "anyOf": [
@@ -1145,13 +1049,11 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to an RS-485 transceiver's DE + /RE. The pod drives it high while it sends and low otherwise, so the transceiver listens whenever the pod is not sending and a fast device's reply is heard. Needs gateware v58. Omit for a plain UART.",
-          "title": "De"
+          "description": "LA channel (or wiring name) wired to an RS-485 transceiver's DE + /RE. The pod drives it high while it sends and low otherwise, so the transceiver listens whenever the pod is not sending and a fast device's reply is heard. Needs gateware v58. Omit for a plain UART."
         },
         "de_active_low": {
           "default": false,
           "description": "Drive DE low while sending (an active-low enable).",
-          "title": "De Active Low",
           "type": "boolean"
         },
         "dtr": {
@@ -1164,14 +1066,12 @@
             }
           ],
           "default": null,
-          "description": "port usb only: the DTR line (default true). Many boards reset or enter their loader on DTR and RTS: set them to what the board expects.",
-          "title": "Dtr"
+          "description": "port usb only: the DTR line (default true). Many boards reset or enter their loader on DTR and RTS: set them to what the board expects."
         },
         "duration_s": {
           "description": "Capture window in seconds.",
           "exclusiveMinimum": 0,
           "maximum": 600,
-          "title": "Duration S",
           "type": "number"
         },
         "entry": {
@@ -1189,7 +1089,6 @@
         "half_duplex": {
           "default": false,
           "description": "One-wire UART: rx alone carries both directions (tx defaults to rx). The pod only pulls the line low and its pull-up (LA1-LA6) or the board's holds it high; the pod does not read back its own bytes. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57.",
-          "title": "Half Duplex",
           "type": "boolean"
         },
         "parity": {
@@ -1207,8 +1106,7 @@
             }
           ],
           "default": null,
-          "description": "Parity bit after the 8 data bits; omit for the profile's uart_parity (none unless set). Anything but 8N1 needs firmware 3.10.8+ (gateware v56).",
-          "title": "Parity"
+          "description": "Parity bit after the 8 data bits; omit for the profile's uart_parity (none unless set). Anything but 8N1 needs firmware 3.10.8+ (gateware v56)."
         },
         "port": {
           "anyOf": [
@@ -1221,8 +1119,7 @@
             }
           ],
           "default": null,
-          "description": "usb: the serial port of the board the pod hosts over USB (usb_host; a CDC ACM port, or the FTDI, CP210x or CH34x chip of a dev kit) instead of LA pins: the boot log over the cable the board was flashed through. No LA channel, wiring profile or I/O voltage is used; rx, tx, half_duplex, entry and de do not apply. Needs pod firmware 4.0.3+ and host mode on with the board mounted. Omit for the UART on LA pins.",
-          "title": "Port"
+          "description": "usb: the serial port of the board the pod hosts over USB (usb_host; a CDC ACM port, or the FTDI, CP210x or CH34x chip of a dev kit) instead of LA pins: the boot log over the cable the board was flashed through. No LA channel, wiring profile or I/O voltage is used; rx, tx, half_duplex, entry and de do not apply. Needs pod firmware 4.0.3+ and host mode on with the board mounted. Omit for the UART on LA pins."
         },
         "rts": {
           "anyOf": [
@@ -1234,8 +1131,7 @@
             }
           ],
           "default": null,
-          "description": "port usb only: the RTS line (default true).",
-          "title": "Rts"
+          "description": "port usb only: the RTS line (default true)."
         },
         "rx": {
           "anyOf": [
@@ -1257,8 +1153,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to the DUT's TX; omit for the profile's uart_rx.",
-          "title": "Rx"
+          "description": "LA channel (or wiring name) wired to the DUT's TX; omit for the profile's uart_rx."
         },
         "stop_bits": {
           "anyOf": [
@@ -1274,8 +1169,7 @@
             }
           ],
           "default": null,
-          "description": "Stop bits after the data (and parity) bits; omit for the profile's uart_stop_bits (1 unless set).",
-          "title": "Stop Bits"
+          "description": "Stop bits after the data (and parity) bits; omit for the profile's uart_stop_bits (1 unless set)."
         },
         "tx": {
           "anyOf": [
@@ -1297,8 +1191,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to the DUT's RX; omit for the profile's uart_tx.",
-          "title": "Tx"
+          "description": "LA channel (or wiring name) wired to the DUT's RX; omit for the profile's uart_tx."
         },
         "until_regex": {
           "anyOf": [
@@ -1310,14 +1203,12 @@
             }
           ],
           "default": null,
-          "description": "Python regular expression; stop as soon as it matches.",
-          "title": "Until Regex"
+          "description": "Python regular expression; stop as soon as it matches."
         }
       },
       "required": [
         "duration_s"
       ],
-      "title": "capture_uartArguments",
       "type": "object"
     }
   },
@@ -1333,7 +1224,6 @@
         "allow_overlap": {
           "default": false,
           "description": "As for run_sequence: schedule conflicts are marked, not refused.",
-          "title": "Allow Overlap",
           "type": "boolean"
         },
         "args": {
@@ -1347,8 +1237,7 @@
             }
           ],
           "default": null,
-          "description": "Values for the function's parameters after `bp`, by name (seconds, volts). With them the result carries the planned timeline (sequence engine only). Pin and supply names resolve against the connected pod's wiring profile; with no pod connected use numbers or LA names.",
-          "title": "Args"
+          "description": "Values for the function's parameters after `bp`, by name (seconds, volts). With them the result carries the planned timeline (sequence engine only). Pin and supply names resolve against the connected pod's wiring profile; with no pod connected use numbers or LA names."
         },
         "capture": {
           "anyOf": [
@@ -1364,8 +1253,7 @@
             }
           ],
           "default": null,
-          "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix.",
-          "title": "Capture"
+          "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix."
         },
         "mark_steps": {
           "anyOf": [
@@ -1382,8 +1270,7 @@
             }
           ],
           "default": null,
-          "description": "An LA channel 1-14, 'LA5' or a name from the wiring profile.",
-          "title": "Mark Steps"
+          "description": "An LA channel 1-14, 'LA5' or a name from the wiring profile."
         },
         "require": {
           "anyOf": [
@@ -1395,16 +1282,17 @@
               "type": "string"
             },
             {
+              "type": "number"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "'bounded': refuse the program (a tool error at the step's line, nothing runs) when a body step would run best effort instead of at the bounded timing level. 'hard': refuse it at the first body step that would run below hard (bounded or best effort; needs gateware 70 or later and enough room between steps). See the timing levels in the run_sequence description.",
-          "title": "Require"
+          "description": "Refuse the program (a tool error at the step's line, nothing runs) when a body step would run below this timing level: 'bounded' (within 2 us of its plan), 'hard' (within 84 ns), or a tolerance in seconds (0.000001 for 1 us) that maps to the level that keeps it; none is that tight below 84 ns."
         },
         "source": {
           "description": "The sequence source, as for run_sequence: one `def`, optionally with `@on_pod` above it. Line 1 is the first line of this text.",
-          "title": "Source",
           "type": "string"
         },
         "start_on": {
@@ -1426,8 +1314,7 @@
             }
           ],
           "default": null,
-          "description": "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms with the default start_timeout; pass start_timeout_s of 0.1 or less for 60 us). A pin (rising edge: an LA channel 1-14, 'LA5' or a wiring name) or {'la': pin, 'edge': 'rising'|'falling'|'edge'}. The pin must be an input (give the DUT's signal a pull or drive it from the DUT, not from the pod); not with trigger_out or capture. Needs `sequence_wait` and gateware 70.",
-          "title": "Start On"
+          "description": "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms with the default start_timeout; pass start_timeout_s of 0.1 or less for 60 us). A pin (rising edge: an LA channel 1-14, 'LA5' or a wiring name) or {'la': pin, 'edge': 'rising'|'falling'|'edge'}. The pin must be an input (give the DUT's signal a pull or drive it from the DUT, not from the pod); not with trigger_out or capture. Needs `sequence_wait` and gateware 70."
         },
         "start_timeout_s": {
           "anyOf": [
@@ -1441,8 +1328,7 @@
             }
           ],
           "default": null,
-          "description": "start_on only: seconds to wait for the edge (default 10, at most 600). No edge in time is a start_timeout fault (owner bench) and nothing in the body runs (finally does).",
-          "title": "Start Timeout S"
+          "description": "start_on only: seconds to wait for the edge (default 10, at most 600). No edge in time is a start_timeout fault (owner bench) and nothing in the body runs (finally does)."
         },
         "trigger_out": {
           "anyOf": [
@@ -1459,14 +1345,12 @@
             }
           ],
           "default": null,
-          "description": "An LA channel 1-14, 'LA5' or a name from the wiring profile.",
-          "title": "Trigger Out"
+          "description": "An LA channel 1-14, 'LA5' or a name from the wiring profile."
         }
       },
       "required": [
         "source"
       ],
-      "title": "check_sequenceArguments",
       "type": "object"
     }
   },
@@ -1479,7 +1363,6 @@
     },
     "input": {
       "properties": {},
-      "title": "cloud_list_devicesArguments",
       "type": "object"
     }
   },
@@ -1495,18 +1378,15 @@
         "compare_with": {
           "default": "previous",
           "description": "'previous' (the newest earlier valid run of the same suite and DUT), a run id, or 'baseline:<branch>' (the newest valid run on that branch).",
-          "title": "Compare With",
           "type": "string"
         },
         "run_id": {
-          "title": "Run Id",
           "type": "string"
         }
       },
       "required": [
         "run_id"
       ],
-      "title": "cloud_run_compareArguments",
       "type": "object"
     }
   },
@@ -1522,18 +1402,15 @@
         "full": {
           "default": false,
           "description": "Also return the whole run.json (every case, inputs, calls).",
-          "title": "Full",
           "type": "boolean"
         },
         "run_id": {
-          "title": "Run Id",
           "type": "string"
         }
       },
       "required": [
         "run_id"
       ],
-      "title": "cloud_run_getArguments",
       "type": "object"
     }
   },
@@ -1548,13 +1425,11 @@
       "properties": {
         "case_id": {
           "description": "The case id (pytest node id), or a unique end of it ('test_ack').",
-          "title": "Case Id",
           "type": "string"
         },
         "errors_only": {
           "default": false,
           "description": "Only the calls that failed.",
-          "title": "Errors Only",
           "type": "boolean"
         },
         "limit": {
@@ -1562,11 +1437,9 @@
           "description": "How many lines, from the start.",
           "maximum": 2000,
           "minimum": 1,
-          "title": "Limit",
           "type": "integer"
         },
         "run_id": {
-          "title": "Run Id",
           "type": "string"
         }
       },
@@ -1574,7 +1447,6 @@
         "run_id",
         "case_id"
       ],
-      "title": "cloud_run_traceArguments",
       "type": "object"
     }
   },
@@ -1597,8 +1469,7 @@
             }
           ],
           "default": null,
-          "description": "The next_before of the previous page.",
-          "title": "Before"
+          "description": "The next_before of the previous page."
         },
         "build": {
           "anyOf": [
@@ -1610,8 +1481,7 @@
             }
           ],
           "default": null,
-          "description": "Only the runs linked to this build id.",
-          "title": "Build"
+          "description": "Only the runs linked to this build id."
         },
         "dut": {
           "anyOf": [
@@ -1623,15 +1493,13 @@
             }
           ],
           "default": null,
-          "description": "Only this board under test ('none' for pod-only suites).",
-          "title": "Dut"
+          "description": "Only this board under test ('none' for pod-only suites)."
         },
         "limit": {
           "default": 20,
           "description": "How many runs, newest first.",
           "maximum": 200,
           "minimum": 1,
-          "title": "Limit",
           "type": "integer"
         },
         "pod": {
@@ -1644,8 +1512,7 @@
             }
           ],
           "default": null,
-          "description": "Only the runs on this pod (name or id).",
-          "title": "Pod"
+          "description": "Only the runs on this pod (name or id)."
         },
         "ref": {
           "anyOf": [
@@ -1657,8 +1524,7 @@
             }
           ],
           "default": null,
-          "description": "Only the runs of this git branch or ref of the tests.",
-          "title": "Ref"
+          "description": "Only the runs of this git branch or ref of the tests."
         },
         "suite": {
           "anyOf": [
@@ -1670,11 +1536,9 @@
             }
           ],
           "default": null,
-          "description": "Only this suite (the run's key.suite).",
-          "title": "Suite"
+          "description": "Only this suite (the run's key.suite)."
         }
       },
-      "title": "cloud_runs_listArguments",
       "type": "object"
     }
   },
@@ -1691,14 +1555,12 @@
         "request": {
           "additionalProperties": true,
           "description": "A firmware JSON command with a \"cmd\" key, e.g. {\"cmd\": \"usb_cc\"}.",
-          "title": "Request",
           "type": "object"
         }
       },
       "required": [
         "request"
       ],
-      "title": "commandArguments",
       "type": "object"
     }
   },
@@ -1722,8 +1584,7 @@
             }
           ],
           "default": null,
-          "description": "host[:port] (TCP: TLS on 8443 by default, with the pod's certificate pinned on first use; plaintext only with an explicit :8080 or on the USB network adapter), a serial device path (the USB console, status only), 'usb' (auto-detect: the pod's USB network adapter with the full API, else its console), 'usb:<name>' (one of several pods on USB, by name: 'usb:benchpod-baea06'), 'discover' (mDNS) or 'embeddedci:<device-name>' (cloud). Omit to use the server default (--connection, else BENCHPOD_CONNECTION, else the connection saved with `benchpod set-connection`), else to find the one pod on the LAN over mDNS.",
-          "title": "Connection"
+          "description": "host[:port] (TCP: TLS on 8443 by default, with the pod's certificate pinned on first use; plaintext only with an explicit :8080 or on the USB network adapter), a serial device path (the USB console, status only), 'usb' (auto-detect: the pod's USB network adapter with the full API, else its console), 'usb:<name>' (one of several pods on USB, by name: 'usb:benchpod-baea06'), 'discover' (mDNS) or 'embeddedci:<device-name>' (cloud). Omit to use the server default (--connection, else BENCHPOD_CONNECTION, else the connection saved with `benchpod set-connection`), else to find the one pod on the LAN over mDNS."
         },
         "la_voltage": {
           "anyOf": [
@@ -1740,15 +1601,13 @@
             }
           ],
           "default": null,
-          "description": "Select the LA I/O-bank voltage right after connecting (the DUT's I/O voltage; 5.0 needs the digital board v4).",
-          "title": "La Voltage"
+          "description": "Select the LA I/O-bank voltage right after connecting (the DUT's I/O voltage; 5.0 needs the digital board v4)."
         },
         "lease_wait_s": {
           "default": 30.0,
           "description": "Seconds to wait when someone else holds the pod's lease (the cloud device's, or the pod's own on the LAN and USB network).",
           "maximum": 3600,
           "minimum": 0,
-          "title": "Lease Wait S",
           "type": "number"
         },
         "wiring_profile": {
@@ -1761,11 +1620,9 @@
             }
           ],
           "default": null,
-          "description": "A wiring profile stored on the pod to use (the `wiring` tool lists them); omit for the pod's default profile.",
-          "title": "Wiring Profile"
+          "description": "A wiring profile stored on the pod to use (the `wiring` tool lists them); omit for the pod's default profile."
         }
       },
-      "title": "connectArguments",
       "type": "object"
     }
   },
@@ -1785,23 +1642,19 @@
             "mv_at_zero": {
               "default": 0.0,
               "description": "Sense chain offset, mV at a value of 0.",
-              "title": "Mv At Zero",
               "type": "number"
             },
             "mv_per_unit": {
               "description": "Sense chain gain at the front SMA, mV per unit.",
               "exclusiveMinimum": 0,
-              "title": "Mv Per Unit",
               "type": "number"
             },
             "range_max": {
               "description": "Input value mapped to the last curve point.",
-              "title": "Range Max",
               "type": "number"
             },
             "range_min": {
               "description": "Input value mapped to the first curve point.",
-              "title": "Range Min",
               "type": "number"
             },
             "trip": {
@@ -1814,8 +1667,7 @@
                 }
               ],
               "default": null,
-              "description": "Optional trip level, same unit.",
-              "title": "Trip"
+              "description": "Optional trip level, same unit."
             }
           },
           "required": [
@@ -1823,7 +1675,6 @@
             "range_min",
             "range_max"
           ],
-          "title": "InputMapSpec",
           "type": "object"
         }
       },
@@ -1843,14 +1694,12 @@
             }
           ],
           "default": null,
-          "description": "Transfer function: DAC output codes indexed by input (1-2048 points, spread over the input range).",
-          "title": "Curve"
+          "description": "Transfer function: DAC output codes indexed by input (1-2048 points, spread over the input range)."
         },
         "input_code": {
           "default": 0,
           "maximum": 65535,
           "minimum": 0,
-          "title": "Input Code",
           "type": "integer"
         },
         "input_map": {
@@ -1869,14 +1718,12 @@
           "description": "Damping, Q15 (32767 = jump straight to the target).",
           "maximum": 32767,
           "minimum": 1,
-          "title": "K",
           "type": "integer"
         },
         "points": {
           "default": 256,
           "maximum": 2048,
           "minimum": 2,
-          "title": "Points",
           "type": "integer"
         },
         "sharpness": {
@@ -1884,7 +1731,6 @@
           "description": "Knee sharpness of the panel preset.",
           "maximum": 64,
           "minimum": 1,
-          "title": "Sharpness",
           "type": "number"
         },
         "source": {
@@ -1902,41 +1748,35 @@
             }
           ],
           "default": null,
-          "description": "adc = closed loop; fixed = hold input_code (open loop); sweep = advance by step each tick.",
-          "title": "Source"
+          "description": "adc = closed loop; fixed = hold input_code (open loop); sweep = advance by step each tick."
         },
         "step": {
           "default": 0,
           "maximum": 65535,
           "minimum": 0,
-          "title": "Step",
           "type": "integer"
         },
         "switch_image": {
           "default": true,
           "description": "If the pod is on the other gateware image, switch it first (~3 s). The switch resets the FPGA, stopping any DAC output, UART session or sensor emulation. false = fail instead.",
-          "title": "Switch Image",
           "type": "boolean"
         },
         "tick_div": {
           "default": 64,
           "maximum": 65535,
           "minimum": 8,
-          "title": "Tick Div",
           "type": "integer"
         },
         "vmax": {
           "default": 65535,
           "maximum": 65535,
           "minimum": 0,
-          "title": "Vmax",
           "type": "integer"
         },
         "vmin": {
           "default": 0,
           "maximum": 65535,
           "minimum": 0,
-          "title": "Vmin",
           "type": "integer"
         },
         "voc_code": {
@@ -1949,11 +1789,9 @@
             }
           ],
           "default": null,
-          "description": "Instead of curve: solar-panel I-V preset with this open-circuit code.",
-          "title": "Voc Code"
+          "description": "Instead of curve: solar-panel I-V preset with this open-circuit code."
         }
       },
-      "title": "control_loopArguments",
       "type": "object"
     }
   },
@@ -1977,11 +1815,9 @@
             }
           ],
           "default": null,
-          "description": "Loop current to hold, in AMPS: 0.004 to 0.020 (0.012 is 12 mA). Omit to only read the range.",
-          "title": "Current"
+          "description": "Loop current to hold, in AMPS: 0.004 to 0.020 (0.012 is 12 mA). Omit to only read the range."
         }
       },
-      "title": "current_outArguments",
       "type": "object"
     }
   },
@@ -2003,7 +1839,6 @@
             "off",
             "cal1"
           ],
-          "title": "Path",
           "type": "string"
         },
         "volts": {
@@ -2016,14 +1851,12 @@
             }
           ],
           "default": null,
-          "description": "Calibrated DC volts to drive; omit to only route.",
-          "title": "Volts"
+          "description": "Calibrated DC volts to drive; omit to only route."
         }
       },
       "required": [
         "path"
       ],
-      "title": "dac_outputArguments",
       "type": "object"
     }
   },
@@ -2037,7 +1870,6 @@
     },
     "input": {
       "properties": {},
-      "title": "dac_stopArguments",
       "type": "object"
     }
   },
@@ -2062,8 +1894,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Baud"
+          "default": null
         },
         "bitrate": {
           "anyOf": [
@@ -2077,8 +1908,7 @@
             }
           ],
           "default": null,
-          "description": "can: nominal bit rate, bit/s.",
-          "title": "Bitrate"
+          "description": "can: nominal bit rate, bit/s."
         },
         "can": {
           "anyOf": [
@@ -2093,8 +1923,7 @@
             }
           ],
           "default": null,
-          "description": "can: the transceiver's RXD (or the controller's TX/RX).",
-          "title": "Can"
+          "description": "can: the transceiver's RXD (or the controller's TX/RX)."
         },
         "capture": {
           "default": "last",
@@ -2103,7 +1932,6 @@
             "last",
             "new"
           ],
-          "title": "Capture",
           "type": "string"
         },
         "channels": {
@@ -2122,8 +1950,7 @@
             }
           ],
           "default": null,
-          "description": "pwm: the channels to measure.",
-          "title": "Channels"
+          "description": "pwm: the channels to measure."
         },
         "cs": {
           "anyOf": [
@@ -2137,8 +1964,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Cs"
+          "default": null
         },
         "data_bitrate": {
           "anyOf": [
@@ -2152,8 +1978,7 @@
             }
           ],
           "default": null,
-          "description": "can: CAN FD data bit rate, bit/s (left out: the nominal rate).",
-          "title": "Data Bitrate"
+          "description": "can: CAN FD data bit rate, bit/s (left out: the nominal rate)."
         },
         "dm": {
           "anyOf": [
@@ -2168,8 +1993,7 @@
             }
           ],
           "default": null,
-          "description": "usb: the channel on D-.",
-          "title": "Dm"
+          "description": "usb: the channel on D-."
         },
         "dp": {
           "anyOf": [
@@ -2184,14 +2008,12 @@
             }
           ],
           "default": null,
-          "description": "usb: the channel on D+.",
-          "title": "Dp"
+          "description": "usb: the channel on D+."
         },
         "max_items": {
           "default": 200,
           "maximum": 5000,
           "minimum": 1,
-          "title": "Max Items",
           "type": "integer"
         },
         "miso": {
@@ -2206,8 +2028,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Miso"
+          "default": null
         },
         "mode": {
           "default": 0,
@@ -2217,7 +2038,6 @@
             2,
             3
           ],
-          "title": "Mode",
           "type": "integer"
         },
         "mosi": {
@@ -2232,8 +2052,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Mosi"
+          "default": null
         },
         "onewire": {
           "anyOf": [
@@ -2248,8 +2067,7 @@
             }
           ],
           "default": null,
-          "description": "onewire: the bus line.",
-          "title": "Onewire"
+          "description": "onewire: the bus line."
         },
         "pec": {
           "default": "auto",
@@ -2259,7 +2077,6 @@
             "on",
             "off"
           ],
-          "title": "Pec",
           "type": "string"
         },
         "protocol": {
@@ -2275,7 +2092,6 @@
             "smbus",
             "pmbus"
           ],
-          "title": "Protocol",
           "type": "string"
         },
         "rx": {
@@ -2290,8 +2106,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Rx"
+          "default": null
         },
         "sample_point": {
           "anyOf": [
@@ -2305,21 +2120,18 @@
             }
           ],
           "default": null,
-          "description": "can: where a bit is read, as a fraction of it (default 0.75).",
-          "title": "Sample Point"
+          "description": "can: where a bit is read, as a fraction of it (default 0.75)."
         },
         "sample_rate_hz": {
           "default": 1000000,
           "exclusiveMinimum": 0,
           "maximum": 50000000,
-          "title": "Sample Rate Hz",
           "type": "number"
         },
         "samples": {
           "default": 16384,
           "maximum": 8000000,
           "minimum": 1,
-          "title": "Samples",
           "type": "integer"
         },
         "scl": {
@@ -2334,8 +2146,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Scl"
+          "default": null
         },
         "sclk": {
           "anyOf": [
@@ -2349,8 +2160,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Sclk"
+          "default": null
         },
         "sda": {
           "anyOf": [
@@ -2364,13 +2174,11 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Sda"
+          "default": null
         },
         "servo": {
           "default": false,
           "description": "pwm: also read the high pulses as servo positions (1 ms = 0 %, 2 ms = 100 %).",
-          "title": "Servo",
           "type": "boolean"
         },
         "speed": {
@@ -2381,7 +2189,6 @@
             "full",
             "low"
           ],
-          "title": "Speed",
           "type": "string"
         },
         "tx": {
@@ -2397,14 +2204,12 @@
             }
           ],
           "default": null,
-          "description": "modbus: the other direction on a two-line tap (rx alone for an RS-485 receive output).",
-          "title": "Tx"
+          "description": "modbus: the other direction on a two-line tap (rx alone for an RS-485 receive output)."
         }
       },
       "required": [
         "protocol"
       ],
-      "title": "decode_laArguments",
       "type": "object"
     }
   },
@@ -2420,14 +2225,12 @@
       "properties": {
         "name": {
           "description": "The pod profile to delete (not the default).",
-          "title": "Name",
           "type": "string"
         }
       },
       "required": [
         "name"
       ],
-      "title": "delete_wiringArguments",
       "type": "object"
     }
   },
@@ -2444,7 +2247,6 @@
         "invasive": {
           "default": true,
           "description": "true (default): also run the probes that reset the chip (programming-mode ID read, ESP32 ROM loader). false: only swd, jtag and usb, which never reset or write the chip.",
-          "title": "Invasive",
           "type": "boolean"
         },
         "methods": {
@@ -2472,11 +2274,9 @@
             }
           ],
           "default": null,
-          "description": "Only these probes: swd, jtag, updi, pic, c2, tpi, pdi, sbw, esp32, usb. Omit for every probe the wiring profile makes possible. A named probe the profile does not wire is reported in skipped.",
-          "title": "Methods"
+          "description": "Only these probes: swd, jtag, updi, pic, c2, tpi, pdi, sbw, esp32, usb. Omit for every probe the wiring profile makes possible. A named probe the profile does not wire is reported in skipped."
         }
       },
-      "title": "detectArguments",
       "type": "object"
     }
   },
@@ -2490,7 +2290,6 @@
     },
     "input": {
       "properties": {},
-      "title": "disconnectArguments",
       "type": "object"
     }
   },
@@ -2520,8 +2319,7 @@
             }
           ],
           "default": null,
-          "description": "I2C chips: the 7-bit address (default the chip's first, 0x20 = 32), or a list for several chips on one bus (EXT pins in that order). INA current monitors: one address (default 0x40 = 64), one chip per call. mcp23s17: hardware address 0-7. With detach: the INA monitor to detach.",
-          "title": "Addr"
+          "description": "I2C chips: the 7-bit address (default the chip's first, 0x20 = 32), or a list for several chips on one bus (EXT pins in that order). INA current monitors: one address (default 0x40 = 64), one chip per call. mcp23s17: hardware address 0-7. With detach: the INA monitor to detach."
         },
         "averaging": {
           "anyOf": [
@@ -2533,8 +2331,7 @@
             }
           ],
           "default": null,
-          "description": "INA chips: conversions averaged per result: 1, 4, 16, 64, 128, 256, 512 or 1024 (ina219: 1-128 in powers of two). Default 16.",
-          "title": "Averaging"
+          "description": "INA chips: conversions averaged per result: 1, 4, 16, 64, 128, 256, 512 or 1024 (ina219: 1-128 in powers of two). Default 16."
         },
         "channel": {
           "anyOf": [
@@ -2548,8 +2345,7 @@
             }
           ],
           "default": null,
-          "description": "ina3221 only: channel 1-3.",
-          "title": "Channel"
+          "description": "ina3221 only: channel 1-3."
         },
         "chip": {
           "anyOf": [
@@ -2561,8 +2357,7 @@
             }
           ],
           "default": null,
-          "description": "The expander chip to attach: tca9555, pca9555, mcp23017, pcf8574, pcf8574a, pcf8575, tca6416a, tca6424a, mcp23s17, 74hc595, 74hc165, ina226, ina228, ina238, ina219, ina260, ina3221. Omit for the status (what is attached, its pins' modes and live levels).",
-          "title": "Chip"
+          "description": "The expander chip to attach: tca9555, pca9555, mcp23017, pcf8574, pcf8574a, pcf8575, tca6416a, tca6424a, mcp23s17, 74hc595, 74hc165, ina226, ina228, ina238, ina219, ina260, ina3221. Omit for the status (what is attached, its pins' modes and live levels)."
         },
         "conversion_time_s": {
           "anyOf": [
@@ -2575,8 +2370,7 @@
             }
           ],
           "default": null,
-          "description": "INA chips: seconds per shunt and bus conversion (the nearest the chip has, 50 us to 8.2 ms). Default about 1.1 ms.",
-          "title": "Conversion Time S"
+          "description": "INA chips: seconds per shunt and bus conversion (the nearest the chip has, 50 us to 8.2 ms). Default about 1.1 ms."
         },
         "count": {
           "anyOf": [
@@ -2590,13 +2384,11 @@
             }
           ],
           "default": null,
-          "description": "74hc595 / 74hc165: chips in the chain (8 pins each).",
-          "title": "Count"
+          "description": "74hc595 / 74hc165: chips in the chain (8 pins each)."
         },
         "detach": {
           "default": false,
           "description": "Detach everything: every EXT pin back to input, the bus released, the INA monitors removed. With addr or name only that INA monitor is detached.",
-          "title": "Detach",
           "type": "boolean"
         },
         "hz": {
@@ -2611,8 +2403,7 @@
             }
           ],
           "default": null,
-          "description": "Bus clock; default 400 kHz for I2C (100 kHz pcf8574), 1 MHz for SPI.",
-          "title": "Hz"
+          "description": "Bus clock; default 400 kHz for I2C (100 kHz pcf8574), 1 MHz for SPI."
         },
         "load": {
           "anyOf": [
@@ -2634,8 +2425,7 @@
             }
           ],
           "default": null,
-          "description": "74hc165 only: the LA channel on SH/LD, pulsed low before each read.",
-          "title": "Load"
+          "description": "74hc165 only: the LA channel on SH/LD, pulsed low before each read."
         },
         "max_current_a": {
           "anyOf": [
@@ -2648,8 +2438,7 @@
             }
           ],
           "default": null,
-          "description": "INA chips: the largest current expected, amps: ina219, ina228 and ina238 pick their narrowest input range that covers it (finer steps).",
-          "title": "Max Current A"
+          "description": "INA chips: the largest current expected, amps: ina219, ina228 and ina238 pick their narrowest input range that covers it (finer steps)."
         },
         "name": {
           "anyOf": [
@@ -2661,8 +2450,7 @@
             }
           ],
           "default": null,
-          "description": "INA current monitors: the monitor's name (default 'ina226@0x40'; not 'ext'). With detach: the monitor to detach.",
-          "title": "Name"
+          "description": "INA current monitors: the monitor's name (default 'ina226@0x40'; not 'ext'). With detach: the monitor to detach."
         },
         "names": {
           "anyOf": [
@@ -2677,8 +2465,7 @@
             }
           ],
           "default": null,
-          "description": "Names for the pins, {'EXT1': 'LED1', ...}; usable wherever EXTn is.",
-          "title": "Names"
+          "description": "Names for the pins, {'EXT1': 'LED1', ...}; usable wherever EXTn is."
         },
         "pullups": {
           "anyOf": [
@@ -2694,8 +2481,7 @@
             }
           ],
           "default": null,
-          "description": "I2C pull-ups: pod (LA1-LA6 only, pull to the LA voltage, switched on here) or external (the breakout's). Default pod on LA1-LA6 when the pod has pull-ups at this voltage (1.8 V: firmware newer than 3.10.12), else external.",
-          "title": "Pullups"
+          "description": "I2C pull-ups: pod (LA1-LA6 only, pull to the LA voltage, switched on here) or external (the breakout's). Default pod on LA1-LA6 when the pod has pull-ups at this voltage (1.8 V: firmware newer than 3.10.12), else external."
         },
         "scl": {
           "anyOf": [
@@ -2717,8 +2503,7 @@
             }
           ],
           "default": null,
-          "description": "I2C SCL; omit for the wiring's i2c_scl.",
-          "title": "Scl"
+          "description": "I2C SCL; omit for the wiring's i2c_scl."
         },
         "sda": {
           "anyOf": [
@@ -2740,8 +2525,7 @@
             }
           ],
           "default": null,
-          "description": "I2C SDA; omit for the wiring's i2c_sda.",
-          "title": "Sda"
+          "description": "I2C SDA; omit for the wiring's i2c_sda."
         },
         "shunt_ohm": {
           "anyOf": [
@@ -2754,8 +2538,7 @@
             }
           ],
           "default": null,
-          "description": "INA current monitors: the shunt resistor in ohms (e.g. 10.0). Required, except for the ina260 (own 2 mohm).",
-          "title": "Shunt Ohm"
+          "description": "INA current monitors: the shunt resistor in ohms (e.g. 10.0). Required, except for the ina260 (own 2 mohm)."
         },
         "spi": {
           "anyOf": [
@@ -2782,11 +2565,9 @@
             }
           ],
           "default": null,
-          "description": "SPI chips: [sck, mosi, miso, cs]; omit for the wiring's spi_* roles. All four are needed: a 74hc595's MISO and a 74hc165's MOSI are free pins.",
-          "title": "Spi"
+          "description": "SPI chips: [sck, mosi, miso, cs]; omit for the wiring's spi_* roles. All four are needed: a 74hc595's MISO and a 74hc165's MOSI are free pins."
         }
       },
-      "title": "expansionArguments",
       "type": "object"
     }
   },
@@ -2803,7 +2584,6 @@
         "artifact": {
           "default": "",
           "description": "With build: the file to flash when the build holds several (default: its .elf, then .hex, then .bin).",
-          "title": "Artifact",
           "type": "string"
         },
         "boot": {
@@ -2826,13 +2606,11 @@
             }
           ],
           "default": null,
-          "description": "ESP32 only: LA channel (or wiring name) wired to the target's IO0 (IO9 on the C3/C6); omit for a profile signal named BOOT, IO0 or IO9.",
-          "title": "Boot"
+          "description": "ESP32 only: LA channel (or wiring name) wired to the target's IO0 (IO9 on the C3/C6); omit for a profile signal named BOOT, IO0 or IO9."
         },
         "build": {
           "default": "",
           "description": "Flash a build uploaded to embeddedci.com instead of a file: its build id (the upload's build_id output), or 'latest' for the newest one that matches repo/ref.",
-          "title": "Build",
           "type": "string"
         },
         "clk": {
@@ -2855,14 +2633,12 @@
             }
           ],
           "default": null,
-          "description": "pic, efm8, attiny-tpi, xmega: LA channel (or wiring name) wired to the chip's clock (ICSPCLK, C2CK, TPICLK, PDI_CLK); omit for a profile signal of that name, else swd_swclk.",
-          "title": "Clk"
+          "description": "pic, efm8, attiny-tpi, xmega: LA channel (or wiring name) wired to the chip's clock (ICSPCLK, C2CK, TPICLK, PDI_CLK); omit for a profile signal of that name, else swd_swclk."
         },
         "connect_attempts": {
           "default": 5,
           "maximum": 20,
           "minimum": 1,
-          "title": "Connect Attempts",
           "type": "integer"
         },
         "connect_under_reset": {
@@ -2874,8 +2650,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Connect Under Reset"
+          "default": null
         },
         "data": {
           "anyOf": [
@@ -2897,19 +2672,16 @@
             }
           ],
           "default": null,
-          "description": "avr-updi, pic, efm8, attiny-tpi, xmega: LA channel (or wiring name) wired to the chip's data pin (UPDI, ICSPDAT, C2D, TPIDATA, PDI_DATA); omit for a profile signal of that name, else swd_swdio.",
-          "title": "Data"
+          "description": "avr-updi, pic, efm8, attiny-tpi, xmega: LA channel (or wiring name) wired to the chip's data pin (UPDI, ICSPDAT, C2D, TPIDATA, PDI_DATA); omit for a profile signal of that name, else swd_swdio."
         },
         "device": {
           "default": "",
           "description": "avr-updi, pic, efm8, attiny-tpi, xmega: the chip, e.g. 'ATtiny1616' or 'PIC16F18446'. Omit: the chip's ID identifies it. Given, the ID must match.",
-          "title": "Device",
           "type": "string"
         },
         "dry_run": {
           "default": false,
           "description": "avr-updi, pic, efm8, attiny-tpi, xmega: only enter programming mode and read the chip's ID (a wiring test): stdout_tail names the chip, nothing is written. Other targets (SWD, JTAG, ESP32) have no dry run and refuse it: use the detect tool to read their IDs.",
-          "title": "Dry Run",
           "type": "boolean"
         },
         "erase": {
@@ -2920,7 +2692,6 @@
             "page",
             "none"
           ],
-          "title": "Erase",
           "type": "string"
         },
         "extra_args": {
@@ -2935,8 +2706,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Extra Args"
+          "default": null
         },
         "extra_configs": {
           "anyOf": [
@@ -2950,19 +2720,16 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Extra Configs"
+          "default": null
         },
         "file": {
           "default": "",
           "description": "Firmware image path on the machine running this server. Leave empty to flash an uploaded build instead (build/repo/ref/artifact). For an ESP32: a .bin written at 0 (esptool merge_bin) or an ESP-IDF build/flasher_args.json. For avr-updi, pic, efm8, attiny-tpi and xmega: a .hex, .elf or .bin (a .bin goes at load_address into the flash). Empty is fine with dry_run.",
-          "title": "File",
           "type": "string"
         },
         "load_address": {
           "default": "",
           "description": "Load address for raw .bin images, e.g. 0x08000000.",
-          "title": "Load Address",
           "type": "string"
         },
         "nreset": {
@@ -2975,24 +2742,20 @@
             }
           ],
           "default": null,
-          "description": "The target's reset line is wired to the pod's reset pin: enables connect-under-reset. Omit for the profile's swd_nreset.",
-          "title": "Nreset"
+          "description": "The target's reset line is wired to the pod's reset pin: enables connect-under-reset. Omit for the profile's swd_nreset."
         },
         "ref": {
           "default": "",
           "description": "With build: the branch or tag of the uploaded build, e.g. 'main'.",
-          "title": "Ref",
           "type": "string"
         },
         "repo": {
           "default": "",
           "description": "With build: the GitHub repository of the uploaded build, 'owner/name'.",
-          "title": "Repo",
           "type": "string"
         },
         "reset": {
           "default": true,
-          "title": "Reset",
           "type": "boolean"
         },
         "reset_pin": {
@@ -3015,8 +2778,7 @@
             }
           ],
           "default": null,
-          "description": "pic and attiny-tpi: LA channel (or wiring name) wired to the chip's reset (MCLR, RESET), driven open drain; omit for the pod's reset pin (nreset) or a profile signal named MCLR or RESET.",
-          "title": "Reset Pin"
+          "description": "pic and attiny-tpi: LA channel (or wiring name) wired to the chip's reset (MCLR, RESET), driven open drain; omit for the pod's reset pin (nreset) or a profile signal named MCLR or RESET."
         },
         "rx": {
           "anyOf": [
@@ -3038,8 +2800,7 @@
             }
           ],
           "default": null,
-          "description": "ESP32 only: LA channel (or wiring name) wired to the target's TXD0; omit for the profile's uart_rx.",
-          "title": "Rx"
+          "description": "ESP32 only: LA channel (or wiring name) wired to the target's TXD0; omit for the profile's uart_rx."
         },
         "server_side": {
           "anyOf": [
@@ -3051,8 +2812,7 @@
             }
           ],
           "default": null,
-          "description": "With build: true has embeddedci.com run OpenOCD (the default on an 'embeddedci:<pod>' connection), false downloads the file and runs OpenOCD here (the default on LAN/USB).",
-          "title": "Server Side"
+          "description": "With build: true has embeddedci.com run OpenOCD (the default on an 'embeddedci:<pod>' connection), false downloads the file and runs OpenOCD here (the default on LAN/USB)."
         },
         "swclk": {
           "anyOf": [
@@ -3074,8 +2834,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to the DUT's SWCLK; omit for the profile's swd_swclk.",
-          "title": "Swclk"
+          "description": "LA channel (or wiring name) wired to the DUT's SWCLK; omit for the profile's swd_swclk."
         },
         "swdio": {
           "anyOf": [
@@ -3097,13 +2856,11 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to the DUT's SWDIO; omit for the profile's swd_swdio.",
-          "title": "Swdio"
+          "description": "LA channel (or wiring name) wired to the DUT's SWDIO; omit for the profile's swd_swdio."
         },
         "target": {
           "default": "",
           "description": "OpenOCD target config, e.g. target/stm32f4x.cfg; omit for the profile's swd_target. 'esp32' (or esp32s3, esp32c3, ...) flashes an ESP32-family target over its UART ROM bootloader instead of SWD. 'avr-updi' (tinyAVR 0/1/2, megaAVR 0, AVR DA/DB/DD), 'pic' (PIC16F1xxx, PIC16F18xxx, PIC18F Q), 'efm8' (Silicon Labs EFM8, C8051F), 'attiny-tpi' (ATtiny4/5/9/10/20/40/102/104), 'xmega' and 'msp430' (MSP430 FRAM parts over Spy-Bi-Wire: clk = TEST, data = RST; gateware v52+) flash a chip over its own programming pins instead (updi, pic, c2, tpi, pdi and sbw work too).",
-          "title": "Target",
           "type": "string"
         },
         "target_power": {
@@ -3129,8 +2886,7 @@
             }
           ],
           "default": null,
-          "description": "Power this supply on before flashing: 5v (the pod's 5 V, eFuse 1), external (eFuse 2) or, on BenchPod v4, 3v3 / 1v8. The numbers 1 and 2 are the deprecated names of 5v and external.",
-          "title": "Target Power"
+          "description": "Power this supply on before flashing: 5v (the pod's 5 V, eFuse 1), external (eFuse 2) or, on BenchPod v4, 3v3 / 1v8. The numbers 1 and 2 are the deprecated names of 5v and external."
         },
         "tck": {
           "anyOf": [
@@ -3152,8 +2908,7 @@
             }
           ],
           "default": null,
-          "description": "JTAG: LA channel (or wiring name) wired to the DUT's TCK; omit for the profile's jtag_tck.",
-          "title": "Tck"
+          "description": "JTAG: LA channel (or wiring name) wired to the DUT's TCK; omit for the profile's jtag_tck."
         },
         "tdi": {
           "anyOf": [
@@ -3175,8 +2930,7 @@
             }
           ],
           "default": null,
-          "description": "JTAG: LA channel (or wiring name) wired to the DUT's TDI; omit for the profile's jtag_tdi.",
-          "title": "Tdi"
+          "description": "JTAG: LA channel (or wiring name) wired to the DUT's TDI; omit for the profile's jtag_tdi."
         },
         "tdo": {
           "anyOf": [
@@ -3198,14 +2952,12 @@
             }
           ],
           "default": null,
-          "description": "JTAG: LA channel (or wiring name) wired to the DUT's TDO; omit for the profile's jtag_tdo.",
-          "title": "Tdo"
+          "description": "JTAG: LA channel (or wiring name) wired to the DUT's TDO; omit for the profile's jtag_tdo."
         },
         "timeout_s": {
           "default": 300.0,
           "exclusiveMinimum": 0,
           "maximum": 3600,
-          "title": "Timeout S",
           "type": "number"
         },
         "tms": {
@@ -3228,8 +2980,7 @@
             }
           ],
           "default": null,
-          "description": "JTAG: LA channel (or wiring name) wired to the DUT's TMS; omit for the profile's jtag_tms.",
-          "title": "Tms"
+          "description": "JTAG: LA channel (or wiring name) wired to the DUT's TMS; omit for the profile's jtag_tms."
         },
         "trst": {
           "anyOf": [
@@ -3251,8 +3002,7 @@
             }
           ],
           "default": null,
-          "description": "JTAG: LA channel (or wiring name) wired to the DUT's nTRST (optional); omit for the profile's jtag_trst.",
-          "title": "Trst"
+          "description": "JTAG: LA channel (or wiring name) wired to the DUT's nTRST (optional); omit for the profile's jtag_trst."
         },
         "tx": {
           "anyOf": [
@@ -3274,16 +3024,13 @@
             }
           ],
           "default": null,
-          "description": "ESP32 only: LA channel (or wiring name) wired to the target's RXD0; omit for the profile's uart_tx.",
-          "title": "Tx"
+          "description": "ESP32 only: LA channel (or wiring name) wired to the target's RXD0; omit for the profile's uart_tx."
         },
         "verify": {
           "default": true,
-          "title": "Verify",
           "type": "boolean"
         }
       },
-      "title": "flashArguments",
       "type": "object"
     }
   },
@@ -3304,14 +3051,12 @@
             "deep_replay",
             "emulation"
           ],
-          "title": "Image",
           "type": "string"
         }
       },
       "required": [
         "image"
       ],
-      "title": "fpga_imageArguments",
       "type": "object"
     }
   },
@@ -3328,7 +3073,6 @@
         "amplitude": {
           "description": "Peak volts. On dac_path current_out: peak AMPS (0.006 = 6 mA).",
           "exclusiveMinimum": 0,
-          "title": "Amplitude",
           "type": "number"
         },
         "dac_path": {
@@ -3348,8 +3092,7 @@
             }
           ],
           "default": null,
-          "description": "DAC output. Omitted: 3v3, the lowest voltage output (with route false: the output last routed, cal1 = 5v). Pick the one the DUT pin tolerates: 5v and 12v can damage a 3.3 V pin. cal1 = the 5 V stage routed into the ADC loopback (5 V output disconnected; needs firmware with dac_out_cal1).",
-          "title": "Dac Path"
+          "description": "DAC output. Omitted: 3v3, the lowest voltage output (with route false: the output last routed, cal1 = 5v). Pick the one the DUT pin tolerates: 5v and 12v can damage a 3.3 V pin. cal1 = the 5 V stage routed into the ADC loopback (5 V output disconnected; needs firmware with dac_out_cal1)."
         },
         "duration_s": {
           "anyOf": [
@@ -3361,12 +3104,10 @@
             }
           ],
           "default": null,
-          "description": "Seconds; omit to run until dac_stop.",
-          "title": "Duration S"
+          "description": "Seconds; omit to run until dac_stop."
         },
         "freq_hz": {
           "exclusiveMinimum": 0,
-          "title": "Freq Hz",
           "type": "number"
         },
         "offset": {
@@ -3379,19 +3120,16 @@
             }
           ],
           "default": null,
-          "description": "Center volts; default mid-range of dac_path. On current_out: center AMPS (0.012 = 12 mA).",
-          "title": "Offset"
+          "description": "Center volts; default mid-range of dac_path. On current_out: center AMPS (0.012 = 12 mA)."
         },
         "on_capture": {
           "default": false,
           "description": "Start on the next capture's hardware t0 (phase-locked).",
-          "title": "On Capture",
           "type": "boolean"
         },
         "route": {
           "default": true,
           "description": "Route dac_path first. false = keep the current analog path (e.g. after analog_path('cal1') for a DAC-to-ADC loopback); dac_path then only sets the volts scaling.",
-          "title": "Route",
           "type": "boolean"
         },
         "sample_rate_hz": {
@@ -3404,8 +3142,7 @@
             }
           ],
           "default": null,
-          "description": "Sample rate in Hz; omit for the device maximum.",
-          "title": "Sample Rate Hz"
+          "description": "Sample rate in Hz; omit for the device maximum."
         },
         "waveform": {
           "enum": [
@@ -3413,7 +3150,6 @@
             "square",
             "sawtooth"
           ],
-          "title": "Waveform",
           "type": "string"
         }
       },
@@ -3422,7 +3158,6 @@
         "freq_hz",
         "amplitude"
       ],
-      "title": "generateArguments",
       "type": "object"
     }
   },
@@ -3453,7 +3188,6 @@
           },
           "maxItems": 256,
           "minItems": 1,
-          "title": "La",
           "type": "array"
         },
         "level": {
@@ -3470,8 +3204,7 @@
             }
           ],
           "default": null,
-          "description": "Starting level of an output (default 0) or open-drain channel (default 1, released). Not allowed for input.",
-          "title": "Level"
+          "description": "Starting level of an output (default 0) or open-drain channel (default 1, released). Not allowed for input."
         },
         "mode": {
           "default": "output",
@@ -3481,14 +3214,12 @@
             "output",
             "open_drain"
           ],
-          "title": "Mode",
           "type": "string"
         }
       },
       "required": [
         "la"
       ],
-      "title": "gpio_modeArguments",
       "type": "object"
     }
   },
@@ -3507,7 +3238,6 @@
           "description": "Number of pulses (at most 65535).",
           "maximum": 65535,
           "minimum": 1,
-          "title": "Count",
           "type": "integer"
         },
         "la": {
@@ -3521,14 +3251,12 @@
               "type": "string"
             }
           ],
-          "description": "LA channel 1-14, or a name from the wiring profile \u2014 a signal ('READY') or a role ('uart_rx', 'i2c_sda', 'swd_swclk'). Call `wiring` to see the names. The gpio_* tools also take expander pins ('EXT1') once one is attached (expansion).",
-          "title": "La"
+          "description": "LA channel 1-14, or a name from the wiring profile \u2014 a signal ('READY') or a role ('uart_rx', 'i2c_sda', 'swd_swclk'). Call `wiring` to see the names. The gpio_* tools also take expander pins ('EXT1') once one is attached (expansion)."
         },
         "width_s": {
           "description": "Seconds the pulse is high (and low between pulses), 4 us to 65.535 ms.",
           "maximum": 0.065535,
           "minimum": 4e-06,
-          "title": "Width S",
           "type": "number"
         }
       },
@@ -3536,7 +3264,6 @@
         "la",
         "width_s"
       ],
-      "title": "gpio_pulseArguments",
       "type": "object"
     }
   },
@@ -3573,11 +3300,9 @@
             }
           ],
           "default": null,
-          "description": "LA channels as numbers 1-14 or wiring-profile names, and expander pins 'EXT1'..'EXTn' (or their names) once an expander is attached (expansion).",
-          "title": "La"
+          "description": "LA channels as numbers 1-14 or wiring-profile names, and expander pins 'EXT1'..'EXTn' (or their names) once an expander is attached (expansion)."
         }
       },
-      "title": "gpio_readArguments",
       "type": "object"
     }
   },
@@ -3615,11 +3340,9 @@
             }
           ],
           "default": null,
-          "description": "LA channels as numbers 1-14 or wiring-profile names, and expander pins 'EXT1'..'EXTn' (or their names) once an expander is attached (expansion).",
-          "title": "La"
+          "description": "LA channels as numbers 1-14 or wiring-profile names, and expander pins 'EXT1'..'EXTn' (or their names) once an expander is attached (expansion)."
         }
       },
-      "title": "gpio_releaseArguments",
       "type": "object"
     }
   },
@@ -3643,8 +3366,7 @@
               "type": "string"
             }
           ],
-          "description": "LA channel 1-14, or a name from the wiring profile \u2014 a signal ('READY') or a role ('uart_rx', 'i2c_sda', 'swd_swclk'). Call `wiring` to see the names. The gpio_* tools also take expander pins ('EXT1') once one is attached (expansion).",
-          "title": "La"
+          "description": "LA channel 1-14, or a name from the wiring profile \u2014 a signal ('READY') or a role ('uart_rx', 'i2c_sda', 'swd_swclk'). Call `wiring` to see the names. The gpio_* tools also take expander pins ('EXT1') once one is attached (expansion)."
         },
         "level": {
           "default": 1,
@@ -3653,7 +3375,6 @@
             0,
             1
           ],
-          "title": "Level",
           "type": "integer"
         },
         "timeout_s": {
@@ -3661,14 +3382,12 @@
           "description": "Seconds to wait.",
           "maximum": 600,
           "minimum": 0,
-          "title": "Timeout S",
           "type": "number"
         }
       },
       "required": [
         "la"
       ],
-      "title": "gpio_waitArguments",
       "type": "object"
     }
   },
@@ -3699,7 +3418,6 @@
           },
           "maxItems": 256,
           "minItems": 1,
-          "title": "La",
           "type": "array"
         },
         "level": {
@@ -3722,15 +3440,13 @@
               "type": "array"
             }
           ],
-          "description": "0 = low; 1 = high (open_drain: released). One level for every channel, or a list with one level per channel.",
-          "title": "Level"
+          "description": "0 = low; 1 = high (open_drain: released). One level for every channel, or a list with one level per channel."
         }
       },
       "required": [
         "la",
         "level"
       ],
-      "title": "gpio_writeArguments",
       "type": "object"
     }
   },
@@ -3744,7 +3460,6 @@
     },
     "input": {
       "properties": {},
-      "title": "i2c_closeArguments",
       "type": "object"
     }
   },
@@ -3763,7 +3478,6 @@
           "description": "SCL rate.",
           "maximum": 1000000,
           "minimum": 10000,
-          "title": "Hz",
           "type": "integer"
         },
         "pullups": {
@@ -3773,7 +3487,6 @@
             "pod",
             "external"
           ],
-          "title": "Pullups",
           "type": "string"
         },
         "scl": {
@@ -3796,8 +3509,7 @@
             }
           ],
           "default": null,
-          "description": "SCL channel; omit for the profile's i2c_scl.",
-          "title": "Scl"
+          "description": "SCL channel; omit for the profile's i2c_scl."
         },
         "sda": {
           "anyOf": [
@@ -3819,11 +3531,9 @@
             }
           ],
           "default": null,
-          "description": "SDA channel; omit for the profile's i2c_sda.",
-          "title": "Sda"
+          "description": "SDA channel; omit for the profile's i2c_sda."
         }
       },
-      "title": "i2c_openArguments",
       "type": "object"
     }
   },
@@ -3840,18 +3550,15 @@
           "default": 119,
           "maximum": 127,
           "minimum": 0,
-          "title": "End",
           "type": "integer"
         },
         "start": {
           "default": 8,
           "maximum": 127,
           "minimum": 0,
-          "title": "Start",
           "type": "integer"
         }
       },
-      "title": "i2c_scanArguments",
       "type": "object"
     }
   },
@@ -3869,7 +3576,6 @@
           "description": "7-bit address.",
           "maximum": 127,
           "minimum": 0,
-          "title": "Addr",
           "type": "integer"
         },
         "read": {
@@ -3877,20 +3583,17 @@
           "description": "Bytes to read after a repeated START.",
           "maximum": 248,
           "minimum": 0,
-          "title": "Read",
           "type": "integer"
         },
         "write_hex": {
           "default": "",
           "description": "Bytes to write, hex (up to 128), e.g. a register.",
-          "title": "Write Hex",
           "type": "string"
         }
       },
       "required": [
         "addr"
       ],
-      "title": "i2c_transferArguments",
       "type": "object"
     }
   },
@@ -3920,13 +3623,11 @@
             }
           ],
           "default": null,
-          "description": "Which way the DUT signal goes. On dut_output the pod refuses push-pull drivers.",
-          "title": "Dir"
+          "description": "Which way the DUT signal goes. On dut_output the pod refuses push-pull drivers."
         },
         "from_wiring": {
           "default": false,
           "description": "Send the wiring profile's directions again (each role's and signal's default, or the profile's dut_dirs).",
-          "title": "From Wiring",
           "type": "boolean"
         },
         "la": {
@@ -3956,11 +3657,9 @@
             }
           ],
           "default": null,
-          "description": "Channels or wiring names, or 'all'. Omit with dir to list every pin.",
-          "title": "La"
+          "description": "Channels or wiring names, or 'all'. Omit with dir to list every pin."
         }
       },
-      "title": "la_dirArguments",
       "type": "object"
     }
   },
@@ -3973,7 +3672,6 @@
     },
     "input": {
       "properties": {},
-      "title": "la_pinsArguments",
       "type": "object"
     }
   },
@@ -3991,7 +3689,6 @@
           "description": "HALF the step period in seconds: each pulse is high for delay_s, then low for delay_s, so pulses are 2 x delay_s apart. 4 us to 65.535 ms.",
           "maximum": 0.065535,
           "minimum": 4e-06,
-          "title": "Delay S",
           "type": "number"
         },
         "dir_la": {
@@ -4006,8 +3703,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Dir La"
+          "default": null
         },
         "direction": {
           "default": 0,
@@ -4015,21 +3711,18 @@
             0,
             1
           ],
-          "title": "Direction",
           "type": "integer"
         },
         "la": {
           "description": "LA channel (1-14) the signal is wired to.",
           "maximum": 14,
           "minimum": 1,
-          "title": "La",
           "type": "integer"
         },
         "steps": {
           "description": "Number of step pulses (at most 65535).",
           "maximum": 65535,
           "minimum": 1,
-          "title": "Steps",
           "type": "integer"
         }
       },
@@ -4038,7 +3731,6 @@
         "steps",
         "delay_s"
       ],
-      "title": "la_stepArguments",
       "type": "object"
     }
   },
@@ -4055,7 +3747,6 @@
           "default": 0.0,
           "description": "Ignore edges earlier than this many seconds into the capture.",
           "minimum": 0,
-          "title": "After",
           "type": "number"
         },
         "edge": {
@@ -4066,21 +3757,18 @@
             "falling",
             "both"
           ],
-          "title": "Edge",
           "type": "string"
         },
         "la": {
           "description": "LA channel (1-14) the signal is wired to.",
           "maximum": 14,
           "minimum": 1,
-          "title": "La",
           "type": "integer"
         },
         "max_edges": {
           "default": 100,
           "maximum": 5000,
           "minimum": 1,
-          "title": "Max Edges",
           "type": "integer"
         },
         "to_edge": {
@@ -4090,7 +3778,6 @@
             "falling",
             "both"
           ],
-          "title": "To Edge",
           "type": "string"
         },
         "to_la": {
@@ -4106,14 +3793,12 @@
             }
           ],
           "default": null,
-          "description": "Also measure the delay to the next to_edge on this channel.",
-          "title": "To La"
+          "description": "Also measure the delay to the next to_edge on this channel."
         }
       },
       "required": [
         "la"
       ],
-      "title": "la_timingArguments",
       "type": "object"
     }
   },
@@ -4137,17 +3822,14 @@
             }
           ],
           "default": null,
-          "description": "Omit to read. True: the pod refuses plaintext port 8080 on Ethernet and Wi-Fi, so only TLS (8443) crosses the LAN; its USB link keeps 8080. False turns it back off, which the pod only takes over TLS, USB or the cloud.",
-          "title": "Https Only"
+          "description": "Omit to read. True: the pod refuses plaintext port 8080 on Ethernet and Wi-Fi, so only TLS (8443) crosses the LAN; its USB link keeps 8080. False turns it back off, which the pod only takes over TLS, USB or the cloud."
         },
         "regenerate": {
           "default": false,
           "description": "True: the pod makes a new key and self-signed certificate. Clients that pinned the old one must trust the new one (`benchpod lan-tls trust`); this server's pin follows.",
-          "title": "Regenerate",
           "type": "boolean"
         }
       },
-      "title": "lan_tlsArguments",
       "type": "object"
     }
   },
@@ -4160,7 +3842,6 @@
     },
     "input": {
       "properties": {},
-      "title": "list_waveformsArguments",
       "type": "object"
     }
   },
@@ -4184,11 +3865,9 @@
             }
           ],
           "default": null,
-          "description": "The pod profile to use; omit for the pod's default.",
-          "title": "Name"
+          "description": "The pod profile to use; omit for the pod's default."
         }
       },
-      "title": "load_wiringArguments",
       "type": "object"
     }
   },
@@ -4212,11 +3891,9 @@
             }
           ],
           "default": null,
-          "description": "Omit to only check. 'update-loader' writes the loader. Only give it after the user said yes.",
-          "title": "Confirm"
+          "description": "Omit to only check. 'update-loader' writes the loader. Only give it after the user said yes."
         }
       },
-      "title": "loader_updateArguments",
       "type": "object"
     }
   },
@@ -4246,11 +3923,9 @@
             }
           ],
           "default": null,
-          "description": "Omit to read the level. Set one to change it; the pod stores it across reboots and firmware updates.",
-          "title": "Level"
+          "description": "Omit to read the level. Set one to change it; the pod stores it across reboots and firmware updates."
         }
       },
-      "title": "log_levelArguments",
       "type": "object"
     }
   },
@@ -4275,8 +3950,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Input Code"
+          "default": null
         },
         "source": {
           "anyOf": [
@@ -4292,8 +3966,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Source"
+          "default": null
         },
         "step": {
           "anyOf": [
@@ -4306,11 +3979,9 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Step"
+          "default": null
         }
       },
-      "title": "loop_inputArguments",
       "type": "object"
     }
   },
@@ -4323,7 +3994,6 @@
     },
     "input": {
       "properties": {},
-      "title": "loop_probeArguments",
       "type": "object"
     }
   },
@@ -4341,7 +4011,6 @@
           "description": "Seconds to sample (blocking).",
           "exclusiveMinimum": 0,
           "maximum": 600,
-          "title": "Duration S",
           "type": "number"
         },
         "efuse": {
@@ -4358,8 +4027,7 @@
             }
           ],
           "default": null,
-          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply.",
-          "title": "Efuse"
+          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply."
         },
         "monitor": {
           "anyOf": [
@@ -4374,15 +4042,13 @@
             }
           ],
           "default": null,
-          "description": "Profile an external INA current monitor (attached with expansion) instead of one of the pod's supplies, for uA currents: its name ('ina226@0x40', or the name it was given), or true when exactly one is attached. Omit supply and efuse then.",
-          "title": "Monitor"
+          "description": "Profile an external INA current monitor (attached with expansion) instead of one of the pod's supplies, for uA currents: its name ('ina226@0x40', or the name it was given), or true when exactly one is attached. Omit supply and efuse then."
         },
         "points": {
           "default": 0,
           "description": "Points of current/voltage trace to return alongside the statistics; 0 = statistics only.",
           "maximum": 500,
           "minimum": 0,
-          "title": "Points",
           "type": "integer"
         },
         "rate_hz": {
@@ -4390,7 +4056,6 @@
           "description": "Samples per second. Accurate to ~200 Hz; above that the pod delivers what its sampling loop allows, flattening near 365 Hz. rate_hz in the result is what you actually got, adc_rate_hz what the sensor was configured for. With monitor: at most 200, default one read per conversion cycle.",
           "maximum": 500,
           "minimum": 100,
-          "title": "Rate Hz",
           "type": "number"
         },
         "supply": {
@@ -4409,14 +4074,12 @@
             }
           ],
           "default": null,
-          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8).",
-          "title": "Supply"
+          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8)."
         }
       },
       "required": [
         "duration_s"
       ],
-      "title": "measure_powerArguments",
       "type": "object"
     }
   },
@@ -4442,15 +4105,13 @@
             }
           ],
           "default": null,
-          "description": "UART baud rate; omit for the wiring profile's uart_baud.",
-          "title": "Baud"
+          "description": "UART baud rate; omit for the wiring profile's uart_baud."
         },
         "delay_s": {
           "default": 1.0,
           "description": "Seconds into the capture the power comes back.",
           "maximum": 60,
           "minimum": 0,
-          "title": "Delay S",
           "type": "number"
         },
         "duration_s": {
@@ -4458,7 +4119,6 @@
           "description": "Capture window in seconds; must exceed delay_s.",
           "exclusiveMinimum": 0,
           "maximum": 600,
-          "title": "Duration S",
           "type": "number"
         },
         "efuse": {
@@ -4475,14 +4135,12 @@
             }
           ],
           "default": null,
-          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply.",
-          "title": "Efuse"
+          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply."
         },
         "off_settle_s": {
           "default": 0.3,
           "maximum": 10,
           "minimum": 0,
-          "title": "Off Settle S",
           "type": "number"
         },
         "parity": {
@@ -4500,8 +4158,7 @@
             }
           ],
           "default": null,
-          "description": "Parity bit after the 8 data bits; omit for the profile's uart_parity (none unless set). Anything but 8N1 needs firmware 3.10.8+ (gateware v56).",
-          "title": "Parity"
+          "description": "Parity bit after the 8 data bits; omit for the profile's uart_parity (none unless set). Anything but 8N1 needs firmware 3.10.8+ (gateware v56)."
         },
         "rx": {
           "anyOf": [
@@ -4523,8 +4180,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to the DUT's TX; omit for the profile's uart_rx.",
-          "title": "Rx"
+          "description": "LA channel (or wiring name) wired to the DUT's TX; omit for the profile's uart_rx."
         },
         "stop_bits": {
           "anyOf": [
@@ -4540,8 +4196,7 @@
             }
           ],
           "default": null,
-          "description": "Stop bits after the data (and parity) bits; omit for the profile's uart_stop_bits (1 unless set).",
-          "title": "Stop Bits"
+          "description": "Stop bits after the data (and parity) bits; omit for the profile's uart_stop_bits (1 unless set)."
         },
         "supply": {
           "anyOf": [
@@ -4559,8 +4214,7 @@
             }
           ],
           "default": null,
-          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8).",
-          "title": "Supply"
+          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8)."
         },
         "tx": {
           "anyOf": [
@@ -4582,8 +4236,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to the DUT's RX; omit for the profile's uart_tx.",
-          "title": "Tx"
+          "description": "LA channel (or wiring name) wired to the DUT's RX; omit for the profile's uart_tx."
         },
         "until_regex": {
           "anyOf": [
@@ -4595,11 +4248,9 @@
             }
           ],
           "default": null,
-          "description": "Python regular expression; stop as soon as it matches.",
-          "title": "Until Regex"
+          "description": "Python regular expression; stop as soon as it matches."
         }
       },
-      "title": "power_cycle_and_captureArguments",
       "type": "object"
     }
   },
@@ -4623,8 +4274,7 @@
             }
           ],
           "default": null,
-          "description": "Seconds: schedule the power-off pod-side.",
-          "title": "Delay S"
+          "description": "Seconds: schedule the power-off pod-side."
         },
         "efuse": {
           "anyOf": [
@@ -4640,8 +4290,7 @@
             }
           ],
           "default": null,
-          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply.",
-          "title": "Efuse"
+          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply."
         },
         "supply": {
           "anyOf": [
@@ -4659,11 +4308,9 @@
             }
           ],
           "default": null,
-          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8).",
-          "title": "Supply"
+          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8)."
         }
       },
-      "title": "power_offArguments",
       "type": "object"
     }
   },
@@ -4687,8 +4334,7 @@
             }
           ],
           "default": null,
-          "description": "Seconds: schedule the power-on pod-side and return at once (e.g. to power on during a capture).",
-          "title": "Delay S"
+          "description": "Seconds: schedule the power-on pod-side and return at once (e.g. to power on during a capture)."
         },
         "efuse": {
           "anyOf": [
@@ -4704,8 +4350,7 @@
             }
           ],
           "default": null,
-          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply.",
-          "title": "Efuse"
+          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply."
         },
         "supply": {
           "anyOf": [
@@ -4723,8 +4368,7 @@
             }
           ],
           "default": null,
-          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8).",
-          "title": "Supply"
+          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8)."
         },
         "wiring_profile": {
           "anyOf": [
@@ -4736,11 +4380,9 @@
             }
           ],
           "default": null,
-          "description": "A stored wiring profile to power the board with (it becomes this connection's profile); omit to use the current one.",
-          "title": "Wiring Profile"
+          "description": "A stored wiring profile to power the board with (it becomes this connection's profile); omit to use the current one."
         }
       },
-      "title": "power_onArguments",
       "type": "object"
     }
   },
@@ -4768,15 +4410,13 @@
             }
           ],
           "default": null,
-          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply.",
-          "title": "Efuse"
+          "description": "Deprecated, use supply: eFuse 1 is 5v, eFuse 2 is external. Omit for the wiring profile's supply."
         },
         "max_duration_s": {
           "default": 60.0,
           "description": "Seconds after which the pod stops sampling by itself (the result is then truncated).",
           "exclusiveMinimum": 0,
           "maximum": 600,
-          "title": "Max Duration S",
           "type": "number"
         },
         "monitor": {
@@ -4792,15 +4432,13 @@
             }
           ],
           "default": null,
-          "description": "Profile an external INA current monitor (attached with expansion) instead of one of the pod's supplies, for uA currents: its name ('ina226@0x40', or the name it was given), or true when exactly one is attached. Omit supply and efuse then.",
-          "title": "Monitor"
+          "description": "Profile an external INA current monitor (attached with expansion) instead of one of the pod's supplies, for uA currents: its name ('ina226@0x40', or the name it was given), or true when exactly one is attached. Omit supply and efuse then."
         },
         "rate_hz": {
           "default": 500.0,
           "description": "Samples per second; accurate to ~200 Hz, flattening near 365 Hz above that.",
           "maximum": 500,
           "minimum": 100,
-          "title": "Rate Hz",
           "type": "number"
         },
         "supply": {
@@ -4819,11 +4457,9 @@
             }
           ],
           "default": null,
-          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8).",
-          "title": "Supply"
+          "description": "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). 3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has 3v3 and 1v8)."
         }
       },
-      "title": "power_profile_startArguments",
       "type": "object"
     }
   },
@@ -4842,11 +4478,9 @@
           "description": "Points of current/voltage trace to return alongside the statistics; 0 = statistics only.",
           "maximum": 500,
           "minimum": 0,
-          "title": "Points",
           "type": "integer"
         }
       },
-      "title": "power_profile_stopArguments",
       "type": "object"
     }
   },
@@ -4859,7 +4493,6 @@
     },
     "input": {
       "properties": {},
-      "title": "power_statusArguments",
       "type": "object"
     }
   },
@@ -4872,7 +4505,6 @@
     },
     "input": {
       "properties": {},
-      "title": "pull_statusArguments",
       "type": "object"
     }
   },
@@ -4893,11 +4525,9 @@
             "soft",
             "hard"
           ],
-          "title": "Mode",
           "type": "string"
         }
       },
-      "title": "rebootArguments",
       "type": "object"
     }
   },
@@ -4926,14 +4556,12 @@
                 }
               ],
               "default": null,
-              "description": "Raw DAC code to hold (default per fault type).",
-              "title": "Level"
+              "description": "Raw DAC code to hold (default per fault type)."
             },
             "start": {
               "default": 0,
               "description": "First replay sample the fault covers.",
               "minimum": 0,
-              "title": "Start",
               "type": "integer"
             },
             "type": {
@@ -4942,21 +4570,18 @@
                 "spike",
                 "stuck"
               ],
-              "title": "Type",
               "type": "string"
             },
             "width": {
               "default": 0,
               "description": "Samples covered; 0 = to the end.",
               "minimum": 0,
-              "title": "Width",
               "type": "integer"
             }
           },
           "required": [
             "type"
           ],
-          "title": "FaultSpec",
           "type": "object"
         }
       },
@@ -4978,8 +4603,7 @@
             }
           ],
           "default": null,
-          "description": "DAC output. Omitted: 3v3, the lowest voltage output (with route false: the output last routed, cal1 = 5v; for waveform_id: the waveform's own, else 3v3). Pick the one the DUT pin tolerates: 5v and 12v can damage a 3.3 V pin. cal1 is for generate and dac_output, not replay.",
-          "title": "Dac Path"
+          "description": "DAC output. Omitted: 3v3, the lowest voltage output (with route false: the output last routed, cal1 = 5v; for waveform_id: the waveform's own, else 3v3). Pick the one the DUT pin tolerates: 5v and 12v can damage a 3.3 V pin. cal1 is for generate and dac_output, not replay."
         },
         "fault": {
           "anyOf": [
@@ -4995,7 +4619,6 @@
         "from_last_capture": {
           "default": false,
           "description": "Replay the last capture_adc instead of volts.",
-          "title": "From Last Capture",
           "type": "boolean"
         },
         "mapping": {
@@ -5005,18 +4628,15 @@
             "faithful",
             "fit"
           ],
-          "title": "Mapping",
           "type": "string"
         },
         "on_capture": {
           "default": false,
-          "title": "On Capture",
           "type": "boolean"
         },
         "route": {
           "default": true,
           "description": "Route dac_path first (false = keep the current analog path).",
-          "title": "Route",
           "type": "boolean"
         },
         "sample_rate_hz": {
@@ -5029,20 +4649,17 @@
             }
           ],
           "default": null,
-          "description": "Replay rate; defaults to the capture's own rate.",
-          "title": "Sample Rate Hz"
+          "description": "Replay rate; defaults to the capture's own rate."
         },
         "switch_image": {
           "default": true,
           "description": "If the pod is on the other gateware image, switch it first (~3 s). The switch resets the FPGA, stopping any DAC output, UART session or sensor emulation. false = fail instead.",
-          "title": "Switch Image",
           "type": "boolean"
         },
         "target_samples": {
           "default": 0,
           "description": "waveform_id: downsample a shallow replay to this many samples.",
           "minimum": 0,
-          "title": "Target Samples",
           "type": "integer"
         },
         "volts": {
@@ -5058,8 +4675,7 @@
             }
           ],
           "default": null,
-          "description": "Waveform in volts, one value per sample. On dac_path current_out the values are AMPS (0.004 to 0.020).",
-          "title": "Volts"
+          "description": "Waveform in volts, one value per sample. On dac_path current_out the values are AMPS (0.004 to 0.020)."
         },
         "waveform_id": {
           "anyOf": [
@@ -5071,25 +4687,21 @@
             }
           ],
           "default": null,
-          "description": "Instead of volts: a waveform from the cloud library (list_waveforms; needs server access).",
-          "title": "Waveform Id"
+          "description": "Instead of volts: a waveform from the cloud library (list_waveforms; needs server access)."
         },
         "window_len": {
           "default": 0,
           "description": "waveform_id: samples to replay; 0 = to the end.",
           "minimum": 0,
-          "title": "Window Len",
           "type": "integer"
         },
         "window_start": {
           "default": 0,
           "description": "waveform_id: first recording sample to replay.",
           "minimum": 0,
-          "title": "Window Start",
           "type": "integer"
         }
       },
-      "title": "replayArguments",
       "type": "object"
     }
   },
@@ -5112,7 +4724,6 @@
             "release",
             "status"
           ],
-          "title": "Action",
           "type": "string"
         },
         "pulse_s": {
@@ -5120,11 +4731,9 @@
           "description": "Pulse length in seconds (at most 1).",
           "exclusiveMinimum": 0,
           "maximum": 1,
-          "title": "Pulse S",
           "type": "number"
         }
       },
-      "title": "reset_targetArguments",
       "type": "object"
     }
   },
@@ -5170,8 +4779,7 @@
                 }
               ],
               "default": null,
-              "description": "A time in seconds after t0, or a step: {'step': 4} (a step index), {'step': 'power_on'} (the first step of that call) or {'line': 12} (the first step on that line of `source`); add 'iter' for a step inside a loop: {'step': 4, 'iter': 2} (the pass in that loop) or {'line': 12, 'iter': [1, 0]} (one number per loop around it, outermost first). Default t0.",
-              "title": "After"
+              "description": "A time in seconds after t0, or a step: {'step': 4} (a step index), {'step': 'power_on'} (the first step of that call) or {'line': 12} (the first step on that line of `source`); add 'iter' for a step inside a loop: {'step': 4, 'iter': 2} (the pass in that loop) or {'line': 12, 'iter': [1, 0]} (one number per loop around it, outermost first). Default t0."
             },
             "check": {
               "description": "assert_timing: every measured step within `tol` seconds of its plan (default 100 us). stays_in: `signal` stays between `lo` and `hi` for at least `strictness` of the samples in `during`. settles_within: `signal` is within `target` +- `tol` within `within` seconds after `after`, and stays there. responds_within: a digital `signal` has an `edge` within `within` seconds after `after`. cycle_time: the periods between rising edges of a digital `signal` are `period` +- `tol` in `during`.",
@@ -5182,7 +4790,6 @@
                 "responds_within",
                 "cycle_time"
               ],
-              "title": "Check",
               "type": "string"
             },
             "during": {
@@ -5198,8 +4805,7 @@
                 }
               ],
               "default": null,
-              "description": "[start, stop] seconds after t0 (stays_in, cycle_time); default the whole capture.",
-              "title": "During"
+              "description": "[start, stop] seconds after t0 (stays_in, cycle_time); default the whole capture."
             },
             "edge": {
               "anyOf": [
@@ -5215,8 +4821,7 @@
                 }
               ],
               "default": null,
-              "description": "responds_within: the edge direction.",
-              "title": "Edge"
+              "description": "responds_within: the edge direction."
             },
             "hi": {
               "anyOf": [
@@ -5228,8 +4833,7 @@
                 }
               ],
               "default": null,
-              "description": "stays_in: upper limit.",
-              "title": "Hi"
+              "description": "stays_in: upper limit."
             },
             "lo": {
               "anyOf": [
@@ -5241,8 +4845,7 @@
                 }
               ],
               "default": null,
-              "description": "stays_in: lower limit (volts for the ADC, 0 or 1 for a digital line).",
-              "title": "Lo"
+              "description": "stays_in: lower limit (volts for the ADC, 0 or 1 for a digital line)."
             },
             "period": {
               "anyOf": [
@@ -5254,8 +4857,7 @@
                 }
               ],
               "default": null,
-              "description": "cycle_time: the expected period, seconds.",
-              "title": "Period"
+              "description": "cycle_time: the expected period, seconds."
             },
             "signal": {
               "anyOf": [
@@ -5270,15 +4872,13 @@
                 }
               ],
               "default": null,
-              "description": "A wiring name or LA number (digital, from the LA), or 'ext' (analog, from the ADC; the run needs capture with adc).",
-              "title": "Signal"
+              "description": "A wiring name or LA number (digital, from the LA), or 'ext' (analog, from the ADC; the run needs capture with adc)."
             },
             "strictness": {
               "default": 1.0,
               "description": "stays_in: the fraction of samples that must be inside (0.99).",
               "maximum": 1,
               "minimum": 0,
-              "title": "Strictness",
               "type": "number"
             },
             "target": {
@@ -5291,8 +4891,7 @@
                 }
               ],
               "default": null,
-              "description": "settles_within: the level to settle at.",
-              "title": "Target"
+              "description": "settles_within: the level to settle at."
             },
             "tol": {
               "anyOf": [
@@ -5304,8 +4903,7 @@
                 }
               ],
               "default": null,
-              "description": "assert_timing and cycle_time: seconds. settles_within: the signal's unit (volts for the ADC).",
-              "title": "Tol"
+              "description": "assert_timing and cycle_time: seconds. settles_within: the signal's unit (volts for the ADC)."
             },
             "within": {
               "anyOf": [
@@ -5317,22 +4915,19 @@
                 }
               ],
               "default": null,
-              "description": "settles_within, responds_within: seconds after `after`.",
-              "title": "Within"
+              "description": "settles_within, responds_within: seconds after `after`."
             }
           },
           "required": [
             "check"
           ],
-          "title": "SequenceCheckSpec",
           "type": "object"
         }
       },
       "properties": {
         "allow_overlap": {
           "default": false,
-          "description": "True runs steps that collide on one resource anyway and marks the later one (conflict_with), instead of refusing the run with a schedule conflict. A write that would hold interrupts off for over 60 us is always refused.",
-          "title": "Allow Overlap",
+          "description": "True runs steps that collide on one resource anyway and marks the later one (overlapped_with), instead of refusing the run with a schedule conflict. A write that would hold interrupts off for over 60 us is always refused.",
           "type": "boolean"
         },
         "args": {
@@ -5346,8 +4941,7 @@
             }
           ],
           "default": null,
-          "description": "Values for the function's parameters after `bp`, by name: numbers, strings, bytes as {'b64': '...'} or lists of those. Times are seconds.",
-          "title": "Args"
+          "description": "Values for the function's parameters after `bp`, by name: numbers, strings, bytes as {'b64': '...'} or lists of those. Times are seconds."
         },
         "capture": {
           "anyOf": [
@@ -5363,8 +4957,7 @@
             }
           ],
           "default": null,
-          "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix.",
-          "title": "Capture"
+          "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix."
         },
         "checks": {
           "anyOf": [
@@ -5379,8 +4972,7 @@
             }
           ],
           "default": null,
-          "description": "Checks evaluated on the capture after the run (needs `capture`): assert_timing (tol), stays_in (signal, lo, hi, during, strictness), settles_within (signal, target, tol, within, after), responds_within (signal, edge, within, after) and cycle_time (signal, period, tol, during). A failed check becomes a fault (expect, owner DUT, for the signal checks; timing, owner bench, for assert_timing) and sets the verdict; one that needs data the capture lacks is inconclusive. The outcomes come back in capture_checks.",
-          "title": "Checks"
+          "description": "Checks evaluated on the capture after the run (needs `capture`): assert_timing (tol), stays_in (signal, lo, hi, during, strictness), settles_within (signal, target, tol, within, after), responds_within (signal, edge, within, after) and cycle_time (signal, period, tol, during). A failed check becomes a fault (expect, owner DUT, for the signal checks; timing, owner bench, for assert_timing) and sets the verdict; one that needs data the capture lacks is inconclusive. The outcomes come back in capture_checks."
         },
         "faults": {
           "anyOf": [
@@ -5395,8 +4987,7 @@
             }
           ],
           "default": null,
-          "description": "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, connection, safe_state, monitor, max_duration, start_timeout, timing, unsplit, expect, bus, power, wait_timeout, deadline, capture. Default: everything fails except unsplit (ignored), capture (a warning) and timing (a warning: a bounded step started more than 2 us late; a tolerance you gave and a hard step that broke its guarantee still fail). Set timing to fail to make late steps fail, or {'timing': 'timing(max_misses=2)'} to let two misses through and stop the body (safe_state, then finally) on the third.",
-          "title": "Faults"
+          "description": "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, connection, safe_state, monitor, max_duration, start_timeout, timing, unsplit, expect, bus, power, wait_timeout, deadline, capture. Default: everything fails except unsplit (ignored), capture (a warning) and timing (a warning: a bounded step started more than 2 us late; a tolerance you gave and a hard step that broke its guarantee still fail). Set timing to fail to make late steps fail, or {'timing': 'timing(max_misses=2)'} to let two misses through and stop the body (safe_state, then finally) on the third."
         },
         "link_timeout": {
           "anyOf": [
@@ -5410,8 +5001,7 @@
             }
           ],
           "default": null,
-          "description": "Heartbeat in seconds (0.2 to 600; 0 turns it off): the pod trips (safe_state, then finally) when no command arrives on the run's connection for this long, for a connection that is open but dead (a pulled cable). A closed connection always trips at once. Default: 2 s on the LAN and USB, 10 s over the cloud, for runs that are polled (more than 2 s). Needs `sequence_safety`.",
-          "title": "Link Timeout"
+          "description": "Heartbeat in seconds (0.2 to 600; 0 turns it off): the pod trips (safe_state, then finally) when no command arrives on the run's connection for this long, for a connection that is open but dead (a pulled cable). A closed connection always trips at once. Default: 2 s on the LAN and USB, 10 s over the cloud, for runs that are polled (more than 2 s). Needs `sequence_safety`."
         },
         "mark_steps": {
           "anyOf": [
@@ -5428,8 +5018,7 @@
             }
           ],
           "default": null,
-          "description": "A pin that is driven low before t0 and toggles with every body step (in the same write as a bounded step), and goes low again when the body ends; for a scope or logic analyzer.",
-          "title": "Mark Steps"
+          "description": "A pin that is driven low before t0 and toggles with every body step (in the same write as a bounded step), and goes low again when the body ends; for a scope or logic analyzer."
         },
         "require": {
           "anyOf": [
@@ -5441,12 +5030,14 @@
               "type": "string"
             },
             {
+              "type": "number"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "'bounded': refuse the program (a tool error at the step's line, nothing runs) when a body step would run best effort instead of at the bounded timing level. 'hard': refuse it at the first body step that would run below hard (bounded or best effort; needs gateware 70 or later and enough room between steps). See the timing levels in the run_sequence description.",
-          "title": "Require"
+          "description": "Refuse the program (a tool error at the step's line, nothing runs) when a body step would run below this timing level: 'bounded' (within 2 us of its plan), 'hard' (within 84 ns), or a tolerance in seconds (0.000001 for 1 us) that maps to the level that keeps it; none is that tight below 84 ns."
         },
         "safe_state_on": {
           "anyOf": [
@@ -5462,12 +5053,10 @@
             }
           ],
           "default": null,
-          "description": "Which faults run the program's `with safe_state():` block. 'emergency' (the default): a monitor with on_fail='safe_state', a lost link, an abort, the run's timeout, a max_duration expiry or more timing misses than max_misses. 'any_fault': also any other fault that stops the body (a failed check, a wait timeout, a step error). Needs firmware with the `sequence_safety` feature.",
-          "title": "Safe State On"
+          "description": "Which faults run the program's `with safe_state():` block. 'emergency' (the default): a monitor with on_fail='safe_state', a lost link, an abort, the run's timeout, a max_duration expiry or more timing misses than max_misses. 'any_fault': also any other fault that stops the body (a failed check, a wait timeout, a step error). Needs firmware with the `sequence_safety` feature."
         },
         "source": {
-          "description": "One Python `def` (optionally with `@on_pod` above it) in the sequence subset: calls on `bp` that mirror the SDK (bp.gpio('BOOT0').high(), .low(), .pulse(2 * ms), .release(), bp.power_on('3v3'), bp.power_off(), bp.can.write(0x7F, b'\\x01'), bp.i2c.write_read(0x48, b'\\x00', 2), bp.adc_read('ext')), sleep(5 * ms), at(10 * ms), x = expr, check(cond, 'message'), fail('message'), one return, `with setup():` (untimed, before the clock starts) and try/finally (finally always runs, also after a fault or an abort). Control flow runs on the pod's clock: if/elif/else on any expression (a read of the pod in the condition runs as its own step first), `for` over range() with bounds known before the run (at most 10000 iterations in all, 4 nested), `while` only inside `with deadline(T, fault=True):`, break, continue, variables (up to 16 numbers). Waits: bp.wait_for(rising('READY'), timeout=10 * ms) (also falling, edge), bp.wait_for(bp.adc_read('ext') > 1.2, timeout=20 * ms, every=200 * us), bp.uart.wait_for(b'APP_OK', timeout=5), bp.can.wait_for(0x123, timeout=50 * ms); the steps after a wait are timed from its edge. Safety: `with safe_state():` (after setup, up to 16 calls that put the bench in a safe state, run when the body trips, before finally), monitor(bp.gpio('ESTOP').read() == 0, every=100 * us, on_fail='safe_state', name='estop') as one of the first statements of the body, and max_duration=50 * ms on gpio high/low/set/open_drain, dac_output, power_on and current_out. Tasks: `with task(name='heartbeat', join=True):` at the top level of the body runs the block on its own times next to the body (at most 3; the body goes on at once; join=True makes the body's end wait for it, otherwise it is cancelled then; two cursors may not use one pin or bus while both run). Units: s ms us ns V mV A mA uA Hz kHz MHz. sleep, at, setup, safe_state, monitor, task, deadline, rising, falling and edge need no import; no imports. Pin and supply names come from the wiring profile. Line 1 is the first line of this text.",
-          "title": "Source",
+          "description": "One Python `def` (optionally with `@on_pod` above it) in the sequence language: calls on `bp`, sleep(), at(), check(), if/for/while, waits, `with prepare():`, try/finally. The language is in the resource benchpod://sequences. Line 1 is the first line of this text.",
           "type": "string"
         },
         "start_on": {
@@ -5489,8 +5078,7 @@
             }
           ],
           "default": null,
-          "description": "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms with the default start_timeout; pass start_timeout_s of 0.1 or less for 60 us). A pin (rising edge: an LA channel 1-14, 'LA5' or a wiring name) or {'la': pin, 'edge': 'rising'|'falling'|'edge'}. The pin must be an input (give the DUT's signal a pull or drive it from the DUT, not from the pod); not with trigger_out or capture. Needs `sequence_wait` and gateware 70.",
-          "title": "Start On"
+          "description": "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms with the default start_timeout; pass start_timeout_s of 0.1 or less for 60 us). A pin (rising edge: an LA channel 1-14, 'LA5' or a wiring name) or {'la': pin, 'edge': 'rising'|'falling'|'edge'}. The pin must be an input (give the DUT's signal a pull or drive it from the DUT, not from the pod); not with trigger_out or capture. Needs `sequence_wait` and gateware 70."
         },
         "start_timeout_s": {
           "anyOf": [
@@ -5504,8 +5092,17 @@
             }
           ],
           "default": null,
-          "description": "start_on only: seconds to wait for the edge (default 10, at most 600). No edge in time is a start_timeout fault (owner bench) and nothing in the body runs (finally does).",
-          "title": "Start Timeout S"
+          "description": "start_on only: seconds to wait for the edge (default 10, at most 600). No edge in time is a start_timeout fault (owner bench) and nothing in the body runs (finally does)."
+        },
+        "steps": {
+          "default": "problems",
+          "description": "Which steps come back in `steps`: problems (default: a failed or faulted step, a wait, a step late past its level's bound), all, or none. The text `table` always lists every step.",
+          "enum": [
+            "problems",
+            "all",
+            "none"
+          ],
+          "type": "string"
         },
         "timeout_s": {
           "anyOf": [
@@ -5519,8 +5116,7 @@
             }
           ],
           "default": null,
-          "description": "Longest body time in seconds (default 60, at most 600). A run planned or limited to more than 2 s (5 s over the cloud) is started and polled, so cancelling the request aborts it on the pod.",
-          "title": "Timeout S"
+          "description": "Longest body time in seconds (default 60, at most 600). A run planned or limited to more than 2 s (5 s over the cloud) is started and polled, so cancelling the request aborts it on the pod."
         },
         "trigger_out": {
           "anyOf": [
@@ -5537,14 +5133,12 @@
             }
           ],
           "default": null,
-          "description": "A pin that gets a 1 us high pulse at t0 (the start of the body), for a scope or logic analyzer. When the first bounded step is within about 23 us of t0 the pulse rides in that step's write. The pin is driven by the pod: do not wire it to a DUT input you care about.",
-          "title": "Trigger Out"
+          "description": "A pin that gets a 1 us high pulse at t0 (the start of the body), for a scope or logic analyzer. When the first bounded step is within about 23 us of t0 the pulse rides in that step's write. The pin is driven by the pod: do not wire it to a DUT input you care about."
         }
       },
       "required": [
         "source"
       ],
-      "title": "run_sequenceArguments",
       "type": "object"
     }
   },
@@ -5568,19 +5162,16 @@
             }
           ],
           "default": null,
-          "description": "Volts the top code represents; default the peak.",
-          "title": "Full Scale V"
+          "description": "Volts the top code represents; default the peak."
         },
         "name": {
           "minLength": 1,
-          "title": "Name",
           "type": "string"
         }
       },
       "required": [
         "name"
       ],
-      "title": "save_capture_as_recordingArguments",
       "type": "object"
     }
   },
@@ -5604,8 +5195,7 @@
             }
           ],
           "default": null,
-          "description": "The pod profile to store it as (1-40 characters: a-z, 0-9, -). Default: the profile this connection loaded, else the pod's default. Use a new name for a different board.",
-          "title": "Name"
+          "description": "The pod profile to store it as (1-40 characters: a-z, 0-9, -). Default: the profile this connection loaded, else the pod's default. Use a new name for a different board."
         },
         "profile": {
           "anyOf": [
@@ -5618,11 +5208,9 @@
             }
           ],
           "default": null,
-          "description": "A full profile to store instead of this connection's (schema version 2).",
-          "title": "Profile"
+          "description": "A full profile to store instead of this connection's (schema version 2)."
         }
       },
-      "title": "save_wiringArguments",
       "type": "object"
     }
   },
@@ -5646,13 +5234,11 @@
             }
           ],
           "default": null,
-          "description": "Also report whether the DUT addressed this device.",
-          "title": "Address"
+          "description": "Also report whether the DUT addressed this device."
         },
         "instance": {
           "description": "Instance name, 1 to 16 lowercase letters, digits or _; sensor_start defaults it to the definition's name (pass one when that name is longer).",
           "pattern": "^[a-z0-9_]{1,16}$",
-          "title": "Instance",
           "type": "string"
         },
         "register": {
@@ -5665,22 +5251,19 @@
             }
           ],
           "default": null,
-          "description": "With address: the bytes the DUT read from this register.",
-          "title": "Register"
+          "description": "With address: the bytes the DUT read from this register."
         },
         "samples": {
           "default": 4096,
           "description": "Packed bytes to capture (4 samples each).",
           "maximum": 4096,
           "minimum": 1,
-          "title": "Samples",
           "type": "integer"
         }
       },
       "required": [
         "instance"
       ],
-      "title": "sensor_captureArguments",
       "type": "object"
     }
   },
@@ -5706,8 +5289,7 @@
             }
           ],
           "default": null,
-          "description": "corrupt: the register.",
-          "title": "At"
+          "description": "corrupt: the register."
         },
         "duration_s": {
           "anyOf": [
@@ -5720,13 +5302,11 @@
             }
           ],
           "default": null,
-          "description": "Omit to last until sensor_fault_clear.",
-          "title": "Duration S"
+          "description": "Omit to last until sensor_fault_clear."
         },
         "instance": {
           "description": "Instance name, 1 to 16 lowercase letters, digits or _; sensor_start defaults it to the definition's name (pass one when that name is longer).",
           "pattern": "^[a-z0-9_]{1,16}$",
-          "title": "Instance",
           "type": "string"
         },
         "mask": {
@@ -5741,8 +5321,7 @@
             }
           ],
           "default": null,
-          "description": "corrupt: the XOR mask.",
-          "title": "Mask"
+          "description": "corrupt: the XOR mask."
         },
         "param": {
           "anyOf": [
@@ -5754,8 +5333,7 @@
             }
           ],
           "default": null,
-          "description": "The param a stuck/offset/gain fault applies to.",
-          "title": "Param"
+          "description": "The param a stuck/offset/gain fault applies to."
         },
         "rate_hz": {
           "anyOf": [
@@ -5768,8 +5346,7 @@
             }
           ],
           "default": null,
-          "description": "garbage: bytes per second (default 100).",
-          "title": "Rate Hz"
+          "description": "garbage: bytes per second (default 100)."
         },
         "type": {
           "description": "stuck (readings freeze), offset/gain (param + value), no_response (I2C NACK, SPI MISO released, UART silent), corrupt (register at XOR mask), bus_stuck (I2C SDA low, at most 1 s), garbage/drop/baud_error (UART), open/short (analog).",
@@ -5786,7 +5363,6 @@
             "open",
             "short"
           ],
-          "title": "Type",
           "type": "string"
         },
         "value": {
@@ -5799,15 +5375,13 @@
             }
           ],
           "default": null,
-          "description": "offset/gain amount, drop probability, baud error percent, or a stuck/open/short value.",
-          "title": "Value"
+          "description": "offset/gain amount, drop probability, baud error percent, or a stuck/open/short value."
         }
       },
       "required": [
         "instance",
         "type"
       ],
-      "title": "sensor_faultArguments",
       "type": "object"
     }
   },
@@ -5824,14 +5398,12 @@
         "instance": {
           "description": "Instance name, 1 to 16 lowercase letters, digits or _; sensor_start defaults it to the definition's name (pass one when that name is longer).",
           "pattern": "^[a-z0-9_]{1,16}$",
-          "title": "Instance",
           "type": "string"
         }
       },
       "required": [
         "instance"
       ],
-      "title": "sensor_fault_clearArguments",
       "type": "object"
     }
   },
@@ -5854,11 +5426,9 @@
             }
           ],
           "default": null,
-          "description": "Sensor library version: 'latest', a release such as '0.2.0', or 'default' (the version the SDK pins). Sets it for the other sensor tools too. Omit to keep the current one.",
-          "title": "Version"
+          "description": "Sensor library version: 'latest', a release such as '0.2.0', or 'default' (the version the SDK pins). Sets it for the other sensor tools too. Omit to keep the current one."
         }
       },
-      "title": "sensor_formatArguments",
       "type": "object"
     }
   },
@@ -5881,11 +5451,9 @@
             }
           ],
           "default": null,
-          "description": "Sensor library version: 'latest', a release such as '0.2.0', or 'default' (the version the SDK pins). Sets it for the other sensor tools too. Omit to keep the current one.",
-          "title": "Version"
+          "description": "Sensor library version: 'latest', a release such as '0.2.0', or 'default' (the version the SDK pins). Sets it for the other sensor tools too. Omit to keep the current one."
         }
       },
-      "title": "sensor_libraryArguments",
       "type": "object"
     }
   },
@@ -5901,7 +5469,6 @@
         "instance": {
           "description": "Instance name, 1 to 16 lowercase letters, digits or _; sensor_start defaults it to the definition's name (pass one when that name is longer).",
           "pattern": "^[a-z0-9_]{1,16}$",
-          "title": "Instance",
           "type": "string"
         },
         "length": {
@@ -5916,22 +5483,19 @@
             }
           ],
           "default": null,
-          "description": "Bytes to read; omit for the rest of the image.",
-          "title": "Length"
+          "description": "Bytes to read; omit for the rest of the image."
         },
         "start": {
           "default": 0,
           "description": "Offset in the 256-byte register image (i2c.page is its window).",
           "maximum": 255,
           "minimum": 0,
-          "title": "Start",
           "type": "integer"
         }
       },
       "required": [
         "instance"
       ],
-      "title": "sensor_regsArguments",
       "type": "object"
     }
   },
@@ -5948,7 +5512,6 @@
         "instance": {
           "description": "Instance name, 1 to 16 lowercase letters, digits or _; sensor_start defaults it to the definition's name (pass one when that name is longer).",
           "pattern": "^[a-z0-9_]{1,16}$",
-          "title": "Instance",
           "type": "string"
         },
         "values": {
@@ -5956,7 +5519,6 @@
             "type": "number"
           },
           "description": "Param key -> value, e.g. {\"temperature_c\": 31.5}; the keys, units and ranges are the definition's params (sensor_show, or the params sensor_start returns).",
-          "title": "Values",
           "type": "object"
         }
       },
@@ -5964,7 +5526,6 @@
         "instance",
         "values"
       ],
-      "title": "sensor_setArguments",
       "type": "object"
     }
   },
@@ -5979,7 +5540,6 @@
       "properties": {
         "name": {
           "description": "Library entry name ('sht4x') or path.",
-          "title": "Name",
           "type": "string"
         },
         "version": {
@@ -5992,14 +5552,12 @@
             }
           ],
           "default": null,
-          "description": "Sensor library version: 'latest', a release such as '0.2.0', or 'default' (the version the SDK pins). Sets it for the other sensor tools too. Omit to keep the current one.",
-          "title": "Version"
+          "description": "Sensor library version: 'latest', a release such as '0.2.0', or 'default' (the version the SDK pins). Sets it for the other sensor tools too. Omit to keep the current one."
         }
       },
       "required": [
         "name"
       ],
-      "title": "sensor_showArguments",
       "type": "object"
     }
   },
@@ -6026,8 +5584,7 @@
             }
           ],
           "default": null,
-          "description": "I2C: the definition's address or one of its alt_addresses (0x77 or \"0x77\"); omit for its address.",
-          "title": "Address"
+          "description": "I2C: the definition's address or one of its alt_addresses (0x77 or \"0x77\"); omit for its address."
         },
         "baud": {
           "anyOf": [
@@ -6041,8 +5598,7 @@
             }
           ],
           "default": null,
-          "description": "UART: override the definition's baud rate.",
-          "title": "Baud"
+          "description": "UART: override the definition's baud rate."
         },
         "definition": {
           "anyOf": [
@@ -6054,8 +5610,7 @@
               "type": "object"
             }
           ],
-          "description": "A library sensor name ('bme280', see sensor_library), a .yaml/.json path on the machine running this server, the definition itself as YAML or JSON text, or a JSON object. Write your own from a datasheet in the format sensor_format describes.",
-          "title": "Definition"
+          "description": "A library sensor name ('bme280', see sensor_library), a .yaml/.json path on the machine running this server, the definition itself as YAML or JSON text, or a JSON object. Write your own from a datasheet in the format sensor_format describes."
         },
         "instance": {
           "anyOf": [
@@ -6068,8 +5623,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Instance"
+          "default": null
         },
         "pins": {
           "anyOf": [
@@ -6091,8 +5645,7 @@
             }
           ],
           "default": null,
-          "description": "Role -> LA channel (1-14) or wiring name. I2C: sda, scl (default: the profile's i2c_sda/i2c_scl), optional drdy. SPI: sclk, mosi, miso, cs (default: the profile's spi_*; no data-ready pin). UART: tx (pod to DUT RX, required), optional rx. Analog: output 'dac' (default) or 'current'.",
-          "title": "Pins"
+          "description": "Role -> LA channel (1-14) or wiring name. I2C: sda, scl (default: the profile's i2c_sda/i2c_scl), optional drdy. SPI: sclk, mosi, miso, cs (default: the profile's spi_*; no data-ready pin). UART: tx (pod to DUT RX, required), optional rx. Analog: output 'dac' (default) or 'current'."
         },
         "values": {
           "anyOf": [
@@ -6107,14 +5660,12 @@
             }
           ],
           "default": null,
-          "description": "Initial param values; omitted ones start at their defaults.",
-          "title": "Values"
+          "description": "Initial param values; omitted ones start at their defaults."
         }
       },
       "required": [
         "definition"
       ],
-      "title": "sensor_startArguments",
       "type": "object"
     }
   },
@@ -6127,7 +5678,6 @@
     },
     "input": {
       "properties": {},
-      "title": "sensor_statusArguments",
       "type": "object"
     }
   },
@@ -6151,14 +5701,12 @@
               "type": "object"
             }
           ],
-          "description": "A stimulus (kind: stimulus): YAML or JSON text, a JSON object, or a path on the machine running this server. Signals are params ('temperature_c', or 'env.temperature_c' with several sensors); segments hold, step, ramp, sine, saw, pulse, noise, data, repeat; optional faults at_s.",
-          "title": "Stimulus"
+          "description": "A stimulus (kind: stimulus): YAML or JSON text, a JSON object, or a path on the machine running this server. Signals are params ('temperature_c', or 'env.temperature_c' with several sensors); segments hold, step, ramp, sine, saw, pulse, noise, data, repeat; optional faults at_s."
         }
       },
       "required": [
         "stimulus"
       ],
-      "title": "sensor_stimulus_loadArguments",
       "type": "object"
     }
   },
@@ -6183,11 +5731,9 @@
             }
           ],
           "default": null,
-          "description": "Start this many seconds into the stimulus; omit for t = 0.",
-          "title": "At S"
+          "description": "Start this many seconds into the stimulus; omit for t = 0."
         }
       },
-      "title": "sensor_stimulus_startArguments",
       "type": "object"
     }
   },
@@ -6201,7 +5747,6 @@
     },
     "input": {
       "properties": {},
-      "title": "sensor_stimulus_stopArguments",
       "type": "object"
     }
   },
@@ -6227,11 +5772,9 @@
             }
           ],
           "default": null,
-          "description": "The instance to stop; omit to stop every sensor.",
-          "title": "Instance"
+          "description": "The instance to stop; omit to stop every sensor."
         }
       },
-      "title": "sensor_stopArguments",
       "type": "object"
     }
   },
@@ -6254,14 +5797,12 @@
               "type": "object"
             }
           ],
-          "description": "A library sensor name ('bme280', see sensor_library), a .yaml/.json path on the machine running this server, the definition itself as YAML or JSON text, or a JSON object. Write your own from a datasheet in the format sensor_format describes.",
-          "title": "Definition"
+          "description": "A library sensor name ('bme280', see sensor_library), a .yaml/.json path on the machine running this server, the definition itself as YAML or JSON text, or a JSON object. Write your own from a datasheet in the format sensor_format describes."
         }
       },
       "required": [
         "definition"
       ],
-      "title": "sensor_validateArguments",
       "type": "object"
     }
   },
@@ -6277,14 +5818,12 @@
       "properties": {
         "name": {
           "description": "The pod profile every connection uses when it names none.",
-          "title": "Name",
           "type": "string"
         }
       },
       "required": [
         "name"
       ],
-      "title": "set_default_wiringArguments",
       "type": "object"
     }
   },
@@ -6313,8 +5852,7 @@
             }
           ],
           "default": null,
-          "description": "The DUT's I/O voltage. 5.0 needs a pod with BenchPod v4 (status capabilities vref_out). Omit it to read the current voltage and VREF OUT without changing anything.",
-          "title": "La Voltage"
+          "description": "The DUT's I/O voltage. 5.0 needs a pod with BenchPod v4 (status capabilities vref_out). Omit it to read the current voltage and VREF OUT without changing anything."
         },
         "vref": {
           "anyOf": [
@@ -6330,11 +5868,9 @@
             }
           ],
           "default": null,
-          "description": "BenchPod v4 (feature vref_dut) only: who supplies J1 pin 21 (VREF OUT). dut: the DUT's own I/O rail is wired to pin 21, so the pod switches both of its sources off; it accepts 1.65 to 5.5 V and refuses with BP0096 otherwise (power the DUT first). pod: the pod supplies it again (the default). Not with la_voltage 5.0. Normally set by vref in the wiring profile.",
-          "title": "Vref"
+          "description": "BenchPod v4 (feature vref_dut) only: who supplies J1 pin 21 (VREF OUT). dut: the DUT's own I/O rail is wired to pin 21, so the pod switches both of its sources off; it accepts 1.65 to 5.5 V and refuses with BP0096 otherwise (power the DUT first). pod: the pod supplies it again (the default). Not with la_voltage 5.0. Normally set by vref in the wiring profile."
         }
       },
-      "title": "set_la_voltageArguments",
       "type": "object"
     }
   },
@@ -6357,7 +5893,6 @@
           },
           "maxItems": 14,
           "minItems": 1,
-          "title": "La",
           "type": "array"
         },
         "pull": {
@@ -6367,7 +5902,6 @@
             "down",
             "off"
           ],
-          "title": "Pull",
           "type": "string"
         }
       },
@@ -6375,7 +5909,6 @@
         "la",
         "pull"
       ],
-      "title": "set_pullArguments",
       "type": "object"
     }
   },
@@ -6392,20 +5925,17 @@
         "profile": {
           "additionalProperties": true,
           "description": "The profile as a JSON object (schema version 2): la_mv, vref (\"dut\" on BenchPod v4 when the DUT's own I/O rail is wired to J1 pin 21 and supplies it: the pod then uses it instead of its own sources, checked 1.65 to 5.5 V; left out: the pod supplies pin 21; not with la_mv 5000; ask the user, power_on applies it), supply (5v, external, 3v3 or 1v8), uart_rx/uart_tx/uart_baud, i2c_sda/i2c_scl/i2c_addr, swd_swclk/swd_swdio/swd_nreset/swd_target, jtag_tck/jtag_tms/jtag_tdi/jtag_tdo/jtag_trst, debug_port (\"swd\" or \"jtag\": what flash uses when the call passes no pins; null: automatic), spi_*, and signals [{name, la, direction, active_low, description}], pulls (the pull resistors power_on switches on, the others off: {\"1\": \"up\", \"2\": \"up\", \"8\": \"down\"}, or a list of channels that pull their own way, e.g. [1, 2]; today LA1-LA6 pull up, LA7/LA8 down; left out: power_on leaves the pulls as they are). What it leaves out is undefined (not wired); a pin set to null is not wired. {\"version\": 1} objects fill in the old default pins.",
-          "title": "Profile",
           "type": "object"
         },
         "save": {
           "default": false,
           "description": "Also store it on the pod (as save_wiring does). Default false: this connection only, unless the server runs with --wiring-autosave.",
-          "title": "Save",
           "type": "boolean"
         }
       },
       "required": [
         "profile"
       ],
-      "title": "set_wiringArguments",
       "type": "object"
     }
   },
@@ -6429,13 +5959,11 @@
             }
           ],
           "default": null,
-          "description": "The word that confirms a lock: 'require-pq' for require_pq, 'revoke-key' for revoke. Only give it after the user said yes.",
-          "title": "Confirm"
+          "description": "The word that confirms a lock: 'require-pq' for require_pq, 'revoke-key' for revoke. Only give it after the user said yes."
         },
         "force": {
           "default": false,
           "description": "With require_pq: set it even when the running firmware was not installed from a format 2 manifest, which can leave the pod unable to update. The reply has a warning.",
-          "title": "Force",
           "type": "boolean"
         },
         "kind": {
@@ -6453,13 +5981,11 @@
             }
           ],
           "default": null,
-          "description": "With revoke: the kind of key.",
-          "title": "Kind"
+          "description": "With revoke: the kind of key."
         },
         "require_pq": {
           "default": false,
           "description": "True: from now on the pod accepts only format 2 (post-quantum, .sig2) firmware manifests. CANNOT BE UNDONE over the network: only the pod's USB serial console clears it. Needs confirm='require-pq'. The pod refuses it unless its running firmware was installed from a format 2 manifest.",
-          "title": "Require Pq",
           "type": "boolean"
         },
         "revoke": {
@@ -6472,11 +5998,9 @@
             }
           ],
           "default": null,
-          "description": "A signing key id (16 hex digits) to revoke, from the keys this tool lists. CANNOT BE UNDONE over the network: only the pod's USB serial console clears it. Needs kind and confirm='revoke-key'.",
-          "title": "Revoke"
+          "description": "A signing key id (16 hex digits) to revoke, from the keys this tool lists. CANNOT BE UNDONE over the network: only the pod's USB serial console clears it. Needs kind and confirm='revoke-key'."
         }
       },
-      "title": "sig_lockArguments",
       "type": "object"
     }
   },
@@ -6509,15 +6033,13 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for CS; omit for the profile's spi_cs.",
-          "title": "Cs"
+          "description": "LA channel (or wiring name) for CS; omit for the profile's spi_cs."
         },
         "hz": {
           "default": 1000000,
           "description": "SCK rate; rounded down to what the pod can do.",
           "maximum": 6000000,
           "minimum": 190000,
-          "title": "Hz",
           "type": "integer"
         },
         "miso": {
@@ -6540,8 +6062,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for MISO (the chip's DO); omit for the profile's spi_miso.",
-          "title": "Miso"
+          "description": "LA channel (or wiring name) for MISO (the chip's DO); omit for the profile's spi_miso."
         },
         "mode": {
           "default": 0,
@@ -6552,7 +6073,6 @@
             2,
             3
           ],
-          "title": "Mode",
           "type": "integer"
         },
         "mosi": {
@@ -6575,8 +6095,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for MOSI (the chip's DI); omit for the profile's spi_mosi.",
-          "title": "Mosi"
+          "description": "LA channel (or wiring name) for MOSI (the chip's DI); omit for the profile's spi_mosi."
         },
         "sck": {
           "anyOf": [
@@ -6598,11 +6117,9 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for SCK; omit for the profile's spi_sclk.",
-          "title": "Sck"
+          "description": "LA channel (or wiring name) for SCK; omit for the profile's spi_sclk."
         }
       },
-      "title": "spi_flash_infoArguments",
       "type": "object"
     }
   },
@@ -6621,7 +6138,6 @@
           "description": "Flash address to write the image at.",
           "exclusiveMaximum": 16777216,
           "minimum": 0,
-          "title": "Addr",
           "type": "integer"
         },
         "cs": {
@@ -6644,31 +6160,26 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for CS; omit for the profile's spi_cs.",
-          "title": "Cs"
+          "description": "LA channel (or wiring name) for CS; omit for the profile's spi_cs."
         },
         "erase": {
           "default": true,
           "description": "Erase the 4 KB sectors the image covers first.",
-          "title": "Erase",
           "type": "boolean"
         },
         "file": {
           "description": "Image path on the machine running this server (raw binary).",
-          "title": "File",
           "type": "string"
         },
         "hold_reset": {
           "default": false,
           "description": "Hold the DUT in reset for the job (its controller then cannot drive the same bus); released after.",
-          "title": "Hold Reset",
           "type": "boolean"
         },
         "hz": {
           "default": 6000000,
           "maximum": 6000000,
           "minimum": 190000,
-          "title": "Hz",
           "type": "integer"
         },
         "miso": {
@@ -6691,8 +6202,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for MISO (the chip's DO); omit for the profile's spi_miso.",
-          "title": "Miso"
+          "description": "LA channel (or wiring name) for MISO (the chip's DO); omit for the profile's spi_miso."
         },
         "mode": {
           "default": 0,
@@ -6703,7 +6213,6 @@
             2,
             3
           ],
-          "title": "Mode",
           "type": "integer"
         },
         "mosi": {
@@ -6726,8 +6235,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for MOSI (the chip's DI); omit for the profile's spi_mosi.",
-          "title": "Mosi"
+          "description": "LA channel (or wiring name) for MOSI (the chip's DI); omit for the profile's spi_mosi."
         },
         "sck": {
           "anyOf": [
@@ -6749,20 +6257,17 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for SCK; omit for the profile's spi_sclk.",
-          "title": "Sck"
+          "description": "LA channel (or wiring name) for SCK; omit for the profile's spi_sclk."
         },
         "verify": {
           "default": true,
           "description": "The pod reads every chunk back and fails on a difference.",
-          "title": "Verify",
           "type": "boolean"
         }
       },
       "required": [
         "file"
       ],
-      "title": "spi_flash_programArguments",
       "type": "object"
     }
   },
@@ -6778,7 +6283,6 @@
         "addr": {
           "exclusiveMaximum": 16777216,
           "minimum": 0,
-          "title": "Addr",
           "type": "integer"
         },
         "cs": {
@@ -6801,26 +6305,22 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for CS; omit for the profile's spi_cs.",
-          "title": "Cs"
+          "description": "LA channel (or wiring name) for CS; omit for the profile's spi_cs."
         },
         "file": {
           "default": "",
           "description": "Write the bytes to this path on the server's machine; omit to get up to 4096 bytes back as hex.",
-          "title": "File",
           "type": "string"
         },
         "hz": {
           "default": 6000000,
           "maximum": 6000000,
           "minimum": 190000,
-          "title": "Hz",
           "type": "integer"
         },
         "length": {
           "exclusiveMinimum": 0,
           "maximum": 16777216,
-          "title": "Length",
           "type": "integer"
         },
         "miso": {
@@ -6843,8 +6343,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for MISO (the chip's DO); omit for the profile's spi_miso.",
-          "title": "Miso"
+          "description": "LA channel (or wiring name) for MISO (the chip's DO); omit for the profile's spi_miso."
         },
         "mode": {
           "default": 0,
@@ -6855,7 +6354,6 @@
             2,
             3
           ],
-          "title": "Mode",
           "type": "integer"
         },
         "mosi": {
@@ -6878,8 +6376,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for MOSI (the chip's DI); omit for the profile's spi_mosi.",
-          "title": "Mosi"
+          "description": "LA channel (or wiring name) for MOSI (the chip's DI); omit for the profile's spi_mosi."
         },
         "sck": {
           "anyOf": [
@@ -6901,15 +6398,13 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for SCK; omit for the profile's spi_sclk.",
-          "title": "Sck"
+          "description": "LA channel (or wiring name) for SCK; omit for the profile's spi_sclk."
         }
       },
       "required": [
         "addr",
         "length"
       ],
-      "title": "spi_flash_readArguments",
       "type": "object"
     }
   },
@@ -6943,14 +6438,12 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for CS; omit for the profile's spi_cs.",
-          "title": "Cs"
+          "description": "LA channel (or wiring name) for CS; omit for the profile's spi_cs."
         },
         "hz": {
           "default": 1000000,
           "maximum": 6000000,
           "minimum": 190000,
-          "title": "Hz",
           "type": "integer"
         },
         "miso": {
@@ -6973,8 +6466,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for MISO; omit for the profile's spi_miso.",
-          "title": "Miso"
+          "description": "LA channel (or wiring name) for MISO; omit for the profile's spi_miso."
         },
         "mode": {
           "default": 0,
@@ -6985,7 +6477,6 @@
             2,
             3
           ],
-          "title": "Mode",
           "type": "integer"
         },
         "mosi": {
@@ -7008,8 +6499,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for MOSI; omit for the profile's spi_mosi.",
-          "title": "Mosi"
+          "description": "LA channel (or wiring name) for MOSI; omit for the profile's spi_mosi."
         },
         "sck": {
           "anyOf": [
@@ -7031,19 +6521,16 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) for SCK; omit for the profile's spi_sclk.",
-          "title": "Sck"
+          "description": "LA channel (or wiring name) for SCK; omit for the profile's spi_sclk."
         },
         "tx_hex": {
           "description": "Bytes to send, as hex (e.g. 9f000000 reads a JEDEC ID). Up to 4096 bytes.",
-          "title": "Tx Hex",
           "type": "string"
         }
       },
       "required": [
         "tx_hex"
       ],
-      "title": "spi_transferArguments",
       "type": "object"
     }
   },
@@ -7056,7 +6543,6 @@
     },
     "input": {
       "properties": {},
-      "title": "statusArguments",
       "type": "object"
     }
   },
@@ -7070,7 +6556,6 @@
     },
     "input": {
       "properties": {},
-      "title": "uart_closeArguments",
       "type": "object"
     }
   },
@@ -7091,7 +6576,6 @@
               "default": "",
               "description": "Bytes sent right after idle_ms, as hex (at most 32 bytes).",
               "pattern": "^([0-9a-fA-F]{2}){0,32}$",
-              "title": "Data Hex",
               "type": "string"
             },
             "hold_ms": {
@@ -7099,7 +6583,6 @@
               "description": "After the reset release, TX stays low this long, ms.",
               "maximum": 1000,
               "minimum": 0,
-              "title": "Hold Ms",
               "type": "integer"
             },
             "idle_ms": {
@@ -7107,7 +6590,6 @@
               "description": "From TX release (line idles high) to the first byte, ms.",
               "maximum": 1000,
               "minimum": 0,
-              "title": "Idle Ms",
               "type": "integer"
             },
             "reset_ms": {
@@ -7115,17 +6597,14 @@
               "description": "Target held in reset (the pod's reset pin), ms.",
               "maximum": 1000,
               "minimum": 0,
-              "title": "Reset Ms",
               "type": "integer"
             },
             "tx_low": {
               "default": true,
               "description": "Hold TX low across the reset release (a boot strap on the UART pin).",
-              "title": "Tx Low",
               "type": "boolean"
             }
           },
-          "title": "UartEntryArg",
           "type": "object"
         }
       },
@@ -7142,8 +6621,7 @@
             }
           ],
           "default": null,
-          "description": "UART baud rate; omit for the wiring profile's uart_baud.",
-          "title": "Baud"
+          "description": "UART baud rate; omit for the wiring profile's uart_baud."
         },
         "de": {
           "anyOf": [
@@ -7165,13 +6643,11 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to an RS-485 transceiver's DE + /RE. The pod drives it high while it sends and low otherwise, so the transceiver listens whenever the pod is not sending and a fast device's reply is heard. Needs gateware v58. Omit for a plain UART.",
-          "title": "De"
+          "description": "LA channel (or wiring name) wired to an RS-485 transceiver's DE + /RE. The pod drives it high while it sends and low otherwise, so the transceiver listens whenever the pod is not sending and a fast device's reply is heard. Needs gateware v58. Omit for a plain UART."
         },
         "de_active_low": {
           "default": false,
           "description": "Drive DE low while sending (an active-low enable).",
-          "title": "De Active Low",
           "type": "boolean"
         },
         "dtr": {
@@ -7184,8 +6660,7 @@
             }
           ],
           "default": null,
-          "description": "port usb only: the DTR line (default true). Many boards reset or enter their loader on DTR and RTS: set them to what the board expects.",
-          "title": "Dtr"
+          "description": "port usb only: the DTR line (default true). Many boards reset or enter their loader on DTR and RTS: set them to what the board expects."
         },
         "entry": {
           "anyOf": [
@@ -7202,7 +6677,6 @@
         "half_duplex": {
           "default": false,
           "description": "One-wire UART: rx alone carries both directions (tx defaults to rx). The pod only pulls the line low and its pull-up (LA1-LA6) or the board's holds it high; the pod does not read back its own bytes. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57.",
-          "title": "Half Duplex",
           "type": "boolean"
         },
         "parity": {
@@ -7220,8 +6694,7 @@
             }
           ],
           "default": null,
-          "description": "Parity bit after the 8 data bits; omit for the profile's uart_parity (none unless set). Anything but 8N1 needs firmware 3.10.8+ (gateware v56).",
-          "title": "Parity"
+          "description": "Parity bit after the 8 data bits; omit for the profile's uart_parity (none unless set). Anything but 8N1 needs firmware 3.10.8+ (gateware v56)."
         },
         "port": {
           "anyOf": [
@@ -7234,8 +6707,7 @@
             }
           ],
           "default": null,
-          "description": "usb: the serial port of the board the pod hosts over USB (usb_host; a CDC ACM port, or the FTDI, CP210x or CH34x chip of a dev kit) instead of LA pins: the boot log over the cable the board was flashed through. No LA channel, wiring profile or I/O voltage is used; rx, tx, half_duplex, entry and de do not apply. Needs pod firmware 4.0.3+ and host mode on with the board mounted. Omit for the UART on LA pins.",
-          "title": "Port"
+          "description": "usb: the serial port of the board the pod hosts over USB (usb_host; a CDC ACM port, or the FTDI, CP210x or CH34x chip of a dev kit) instead of LA pins: the boot log over the cable the board was flashed through. No LA channel, wiring profile or I/O voltage is used; rx, tx, half_duplex, entry and de do not apply. Needs pod firmware 4.0.3+ and host mode on with the board mounted. Omit for the UART on LA pins."
         },
         "rts": {
           "anyOf": [
@@ -7247,8 +6719,7 @@
             }
           ],
           "default": null,
-          "description": "port usb only: the RTS line (default true).",
-          "title": "Rts"
+          "description": "port usb only: the RTS line (default true)."
         },
         "rx": {
           "anyOf": [
@@ -7270,8 +6741,7 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to the DUT's TX; omit for the profile's uart_rx.",
-          "title": "Rx"
+          "description": "LA channel (or wiring name) wired to the DUT's TX; omit for the profile's uart_rx."
         },
         "stop_bits": {
           "anyOf": [
@@ -7287,8 +6757,7 @@
             }
           ],
           "default": null,
-          "description": "Stop bits after the data (and parity) bits; omit for the profile's uart_stop_bits (1 unless set).",
-          "title": "Stop Bits"
+          "description": "Stop bits after the data (and parity) bits; omit for the profile's uart_stop_bits (1 unless set)."
         },
         "tx": {
           "anyOf": [
@@ -7310,11 +6779,9 @@
             }
           ],
           "default": null,
-          "description": "LA channel (or wiring name) wired to the DUT's RX; omit for the profile's uart_tx.",
-          "title": "Tx"
+          "description": "LA channel (or wiring name) wired to the DUT's RX; omit for the profile's uart_tx."
         }
       },
-      "title": "uart_openArguments",
       "type": "object"
     }
   },
@@ -7332,7 +6799,6 @@
           "description": "Seconds to wait for until_regex (or, without one, for any new output).",
           "maximum": 600,
           "minimum": 0,
-          "title": "Timeout S",
           "type": "number"
         },
         "until_regex": {
@@ -7345,11 +6811,9 @@
             }
           ],
           "default": null,
-          "description": "Python regular expression; stop as soon as it matches.",
-          "title": "Until Regex"
+          "description": "Python regular expression; stop as soon as it matches."
         }
       },
-      "title": "uart_readArguments",
       "type": "object"
     }
   },
@@ -7371,18 +6835,15 @@
             "lf",
             "crlf"
           ],
-          "title": "Line Ending",
           "type": "string"
         },
         "text": {
-          "title": "Text",
           "type": "string"
         }
       },
       "required": [
         "text"
       ],
-      "title": "uart_writeArguments",
       "type": "object"
     }
   },
@@ -7408,8 +6869,7 @@
             }
           ],
           "default": null,
-          "description": "enumerate (default 10) and reset (default 20): cycles. replug (default 10, up to 100): cycles per dropout length.",
-          "title": "Count"
+          "description": "enumerate (default 10) and reset (default 20): cycles. replug (default 10, up to 100): cycles per dropout length."
         },
         "duration_ms": {
           "anyOf": [
@@ -7423,8 +6883,7 @@
             }
           ],
           "default": null,
-          "description": "power (default 3000) and suspend (default 1000): the measuring time.",
-          "title": "Duration Ms"
+          "description": "power (default 3000) and suspend (default 1000): the measuring time."
         },
         "off_ms": {
           "anyOf": [
@@ -7442,8 +6901,7 @@
             }
           ],
           "default": null,
-          "description": "enumerate: how long the rail stays off, 50 to 10000 (default 500). replug: a dropout length or a list of up to 6, 1 to 5000 ms (default [5, 20, 100, 500]).",
-          "title": "Off Ms"
+          "description": "enumerate: how long the rail stays off, 50 to 10000 (default 500). replug: a dropout length or a list of up to 6, 1 to 5000 ms (default [5, 20, 100, 500])."
         },
         "port": {
           "anyOf": [
@@ -7459,8 +6917,7 @@
             }
           ],
           "default": null,
-          "description": "Host port when host mode is off and has to be started; omit for the board's own.",
-          "title": "Port"
+          "description": "Host port when host mode is off and has to be started; omit for the board's own."
         },
         "settle_ms": {
           "anyOf": [
@@ -7474,8 +6931,7 @@
             }
           ],
           "default": null,
-          "description": "suspend: the wait after the bus is suspended before measuring (default 200).",
-          "title": "Settle Ms"
+          "description": "suspend: the wait after the bus is suspended before measuring (default 200)."
         },
         "test": {
           "description": "enumerate: power-cycles the board through the 5v supply (eFuse 1) and times power-on to pull-up, descriptor and mounted. power: the board's current (5v supply, eFuse 1) against the configuration's bMaxPower. suspend: the suspended current against the 2.5 mA a bus-powered device may draw, resume, and the board still answers. reset: port resets and the time to enumerate again. replug: VBUS dropouts of off_ms: does the board come back.",
@@ -7486,7 +6942,6 @@
             "reset",
             "replug"
           ],
-          "title": "Test",
           "type": "string"
         },
         "timeout_ms": {
@@ -7501,8 +6956,7 @@
             }
           ],
           "default": null,
-          "description": "enumerate, reset, replug: how long to wait for the board after each cycle (default 5000).",
-          "title": "Timeout Ms"
+          "description": "enumerate, reset, replug: how long to wait for the board after each cycle (default 5000)."
         },
         "timeout_s": {
           "anyOf": [
@@ -7516,14 +6970,12 @@
             }
           ],
           "default": null,
-          "description": "Abort the check after this long. Omit: its worst case plus a margin.",
-          "title": "Timeout S"
+          "description": "Abort the check after this long. Omit: its worst case plus a margin."
         }
       },
       "required": [
         "test"
       ],
-      "title": "usb_checkArguments",
       "type": "object"
     }
   },
@@ -7547,18 +6999,15 @@
             }
           ],
           "default": null,
-          "description": "Start address for a .bin (\"0x08000000\" for an STM32, \"0x2000\" for a SAMD sketch, \"0x10000\" for an ESP32 app). Omit: from a .hex or .dfu file, else the loader's usual one.",
-          "title": "Address"
+          "description": "Start address for a .bin (\"0x08000000\" for an STM32, \"0x2000\" for a SAMD sketch, \"0x10000\" for an ESP32 app). Omit: from a .hex or .dfu file, else the loader's usual one."
         },
         "file": {
           "description": "Firmware path on the machine running this server: .uf2, .bin, .hex or .dfu.",
-          "title": "File",
           "type": "string"
         },
         "leave": {
           "default": true,
           "description": "false keeps a DFU, Teensy, AVR, SAMD or ESP board in its bootloader at the end.",
-          "title": "Leave",
           "type": "boolean"
         },
         "mode": {
@@ -7581,8 +7030,7 @@
             }
           ],
           "default": null,
-          "description": "Override the loader. Omit: the server picks it from the file and the board (see reason in the result).",
-          "title": "Mode"
+          "description": "Override the loader. Omit: the server picks it from the file and the board (see reason in the result)."
         },
         "name": {
           "anyOf": [
@@ -7594,8 +7042,7 @@
             }
           ],
           "default": null,
-          "description": "For a board that shows a drive: the file name on it (8.3). Omit: the file's name.",
-          "title": "Name"
+          "description": "For a board that shows a drive: the file name on it (8.3). Omit: the file's name."
         },
         "port": {
           "anyOf": [
@@ -7611,8 +7058,7 @@
             }
           ],
           "default": null,
-          "description": "Host port when host mode is off and has to be started; omit for the board's own.",
-          "title": "Port"
+          "description": "Host port when host mode is off and has to be started; omit for the board's own."
         },
         "timeout_s": {
           "anyOf": [
@@ -7626,20 +7072,17 @@
             }
           ],
           "default": null,
-          "description": "Abort the flash after this long. Omit: a minute plus the file size at 2.5 KB/s.",
-          "title": "Timeout S"
+          "description": "Abort the flash after this long. Omit: a minute plus the file size at 2.5 KB/s."
         },
         "verify": {
           "default": false,
           "description": "Read the drive back after a drive flash: the loader's FAIL.TXT is reported as the failure (a DAPLink board says why it refused the file), and a UF2 file is compared with the loader's CURRENT.UF2 while the board stays in it. The result's note says what was found. A Pico flashed through picoboot always reads every page back.",
-          "title": "Verify",
           "type": "boolean"
         }
       },
       "required": [
         "file"
       ],
-      "title": "usb_flashArguments",
       "type": "object"
     }
   },
@@ -7662,7 +7105,6 @@
             "stop",
             "read"
           ],
-          "title": "Action",
           "type": "string"
         },
         "count": {
@@ -7670,7 +7112,6 @@
           "description": "read: at most this many reports.",
           "maximum": 32,
           "minimum": 1,
-          "title": "Count",
           "type": "integer"
         },
         "instance": {
@@ -7687,19 +7128,16 @@
             }
           ],
           "default": null,
-          "description": "read: only the reports of this HID interface (the others stay in the ring).",
-          "title": "Instance"
+          "description": "read: only the reports of this HID interface (the others stay in the ring)."
         },
         "timeout_s": {
           "default": 2.0,
           "description": "read: when the ring holds no report, wait up to this long for one. The result holds what is there, possibly none.",
           "exclusiveMinimum": 0,
           "maximum": 10,
-          "title": "Timeout S",
           "type": "number"
         }
       },
-      "title": "usb_hidArguments",
       "type": "object"
     }
   },
@@ -7723,8 +7161,7 @@
             }
           ],
           "default": null,
-          "description": "Omit to read the state. true starts host mode (or renews its timeout), false stops it.",
-          "title": "Enabled"
+          "description": "Omit to read the state. true starts host mode (or renews its timeout), false stops it."
         },
         "pid": {
           "anyOf": [
@@ -7736,8 +7173,7 @@
             }
           ],
           "default": null,
-          "description": "Wait for this product ID only (hex, \"0478\").",
-          "title": "Pid"
+          "description": "Wait for this product ID only (hex, \"0478\")."
         },
         "port": {
           "anyOf": [
@@ -7753,15 +7189,13 @@
             }
           ],
           "default": null,
-          "description": "usb_a: the USB-A host port (digital v4 and later). usb_c: the pod's own USB-C connector through a breakout, on any pod. Omit to let the server pick from the board revision.",
-          "title": "Port"
+          "description": "usb_a: the USB-A host port (digital v4 and later). usb_c: the pod's own USB-C connector through a breakout, on any pod. Omit to let the server pick from the board revision."
         },
         "timeout_s": {
           "default": 60,
           "description": "Seconds until the pod goes back to being a USB device by itself.",
           "maximum": 3600,
           "minimum": 1,
-          "title": "Timeout S",
           "type": "integer"
         },
         "vid": {
@@ -7774,19 +7208,16 @@
             }
           ],
           "default": null,
-          "description": "Wait for this vendor ID only (hex, \"16c0\").",
-          "title": "Vid"
+          "description": "Wait for this vendor ID only (hex, \"16c0\")."
         },
         "wait_s": {
           "default": 0.0,
           "description": "With enabled true, or with it omitted while hosting: wait up to this long for a board to mount. 0 does not wait.",
           "maximum": 60,
           "minimum": 0,
-          "title": "Wait S",
           "type": "number"
         }
       },
-      "title": "usb_hostArguments",
       "type": "object"
     }
   },
@@ -7811,11 +7242,9 @@
             }
           ],
           "default": null,
-          "description": "Omit to read the setting. false turns the pod's USB network adapter off (only over the pod's USB network link: connection 'usb'); the pod then re-enumerates as its USB console only and this connection ends. Turning it back on needs the USB console: the user runs `benchpod usb-network on`.",
-          "title": "Enabled"
+          "description": "Omit to read the setting. false turns the pod's USB network adapter off (only over the pod's USB network link: connection 'usb'); the pod then re-enumerates as its USB console only and this connection ends. Turning it back on needs the USB console: the user runs `benchpod usb-network on`."
         }
       },
-      "title": "usb_networkArguments",
       "type": "object"
     }
   },
@@ -7835,16 +7264,13 @@
             "screen",
             "template"
           ],
-          "title": "Kind",
           "type": "string"
         },
         "name": {
-          "title": "Name",
           "type": "string"
         },
         "overwrite": {
           "default": false,
-          "title": "Overwrite",
           "type": "boolean"
         },
         "region": {
@@ -7862,14 +7288,12 @@
             }
           ],
           "default": null,
-          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen.",
-          "title": "Region"
+          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen."
         }
       },
       "required": [
         "name"
       ],
-      "title": "vision_add_referenceArguments",
       "type": "object"
     }
   },
@@ -7901,8 +7325,7 @@
             }
           ],
           "default": null,
-          "description": "The screen's top-left, top-right, bottom-right, bottom-left corners in camera pixels (read them from vision_look(space='camera')). Or omit and use method.",
-          "title": "Corners"
+          "description": "The screen's top-left, top-right, bottom-right, bottom-left corners in camera pixels (read them from vision_look(space='camera')). Or omit and use method."
         },
         "method": {
           "anyOf": [
@@ -7918,8 +7341,7 @@
             }
           ],
           "default": null,
-          "description": "auto: find the bright screen (show white on it); markers: the screen shows markers.png.",
-          "title": "Method"
+          "description": "auto: find the bright screen (show white on it); markers: the screen shows markers.png."
         },
         "screen_size": {
           "anyOf": [
@@ -7936,11 +7358,9 @@
             }
           ],
           "default": null,
-          "description": "The screen's own resolution [w, h], e.g. [1920, 720].",
-          "title": "Screen Size"
+          "description": "The screen's own resolution [w, h], e.g. [1920, 720]."
         }
       },
-      "title": "vision_calibrateArguments",
       "type": "object"
     }
   },
@@ -7953,7 +7373,6 @@
     },
     "input": {
       "properties": {},
-      "title": "vision_cloud_boardsArguments",
       "type": "object"
     }
   },
@@ -7977,19 +7396,16 @@
             }
           ],
           "default": null,
-          "description": "Areas to ignore: names of the reference's masks ('clock') or [x, y, w, h].",
-          "title": "Mask"
+          "description": "Areas to ignore: names of the reference's masks ('clock') or [x, y, w, h]."
         },
         "reference": {
           "description": "Name of a reference screen (vision_add_reference).",
-          "title": "Reference",
           "type": "string"
         }
       },
       "required": [
         "reference"
       ],
-      "title": "vision_compareArguments",
       "type": "object"
     }
   },
@@ -8013,8 +7429,7 @@
             }
           ],
           "default": null,
-          "description": "host[:port] or URL of the ai-vision-2 board, 'discover' (mDNS), or 'embeddedci:<name>' for a board on embeddedci.com (vision_cloud_boards lists them). Omit for AIVISION_CONNECTION.",
-          "title": "Connection"
+          "description": "host[:port] or URL of the ai-vision-2 board, 'discover' (mDNS), or 'embeddedci:<name>' for a board on embeddedci.com (vision_cloud_boards lists them). Omit for AIVISION_CONNECTION."
         },
         "lease_as": {
           "anyOf": [
@@ -8026,8 +7441,7 @@
             }
           ],
           "default": null,
-          "description": "Take the board's lease under this name, so nobody else drives the camera or the actuator until vision_disconnect.",
-          "title": "Lease As"
+          "description": "Take the board's lease under this name, so nobody else drives the camera or the actuator until vision_disconnect."
         },
         "token": {
           "anyOf": [
@@ -8039,11 +7453,9 @@
             }
           ],
           "default": null,
-          "description": "The board's API token on the LAN; omit for AIVISION_TOKEN. Over embeddedci.com the `benchpod login` session or BENCHPOD_API_KEY is used instead.",
-          "title": "Token"
+          "description": "The board's API token on the LAN; omit for AIVISION_TOKEN. Over embeddedci.com the `benchpod login` session or BENCHPOD_API_KEY is used instead."
         }
       },
-      "title": "vision_connectArguments",
       "type": "object"
     }
   },
@@ -8057,7 +7469,6 @@
     },
     "input": {
       "properties": {},
-      "title": "vision_disconnectArguments",
       "type": "object"
     }
   },
@@ -8080,8 +7491,7 @@
             }
           ],
           "default": null,
-          "description": "Element kind instead: button, icon, text.",
-          "title": "Label"
+          "description": "Element kind instead: button, icon, text."
         },
         "match": {
           "anyOf": [
@@ -8099,8 +7509,7 @@
             }
           ],
           "default": null,
-          "description": "How text is compared; default exact (case-insensitive).",
-          "title": "Match"
+          "description": "How text is compared; default exact (case-insensitive)."
         },
         "region": {
           "anyOf": [
@@ -8117,8 +7526,7 @@
             }
           ],
           "default": null,
-          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen.",
-          "title": "Region"
+          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen."
         },
         "template": {
           "anyOf": [
@@ -8130,8 +7538,7 @@
             }
           ],
           "default": null,
-          "description": "Name of a template reference instead.",
-          "title": "Template"
+          "description": "Name of a template reference instead."
         },
         "text": {
           "anyOf": [
@@ -8143,11 +7550,9 @@
             }
           ],
           "default": null,
-          "description": "Text to look for.",
-          "title": "Text"
+          "description": "Text to look for."
         }
       },
-      "title": "vision_findArguments",
       "type": "object"
     }
   },
@@ -8175,8 +7580,7 @@
             }
           ],
           "default": null,
-          "description": "Draw what the board recognised on the image.",
-          "title": "Overlay"
+          "description": "Draw what the board recognised on the image."
         },
         "region": {
           "anyOf": [
@@ -8193,8 +7597,7 @@
             }
           ],
           "default": null,
-          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen.",
-          "title": "Region"
+          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen."
         },
         "space": {
           "default": "screen",
@@ -8203,11 +7606,9 @@
             "screen",
             "camera"
           ],
-          "title": "Space",
           "type": "string"
         }
       },
-      "title": "vision_lookArguments",
       "type": "object"
     }
   },
@@ -8235,8 +7636,7 @@
             }
           ],
           "default": null,
-          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen.",
-          "title": "Region"
+          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen."
         },
         "zoom": {
           "anyOf": [
@@ -8250,11 +7650,9 @@
             }
           ],
           "default": null,
-          "description": "Read at this many image pixels per screen pixel (small text).",
-          "title": "Zoom"
+          "description": "Read at this many image pixels per screen pixel (small text)."
         }
       },
-      "title": "vision_ocrArguments",
       "type": "object"
     }
   },
@@ -8278,8 +7676,7 @@
             }
           ],
           "default": null,
-          "description": "Actuator id; omit for the first one.",
-          "title": "Actuator"
+          "description": "Actuator id; omit for the first one."
         },
         "match": {
           "anyOf": [
@@ -8297,12 +7694,10 @@
             }
           ],
           "default": null,
-          "description": "How text is compared; default exact (case-insensitive).",
-          "title": "Match"
+          "description": "How text is compared; default exact (case-insensitive)."
         },
         "text": {
           "description": "Text of the button or element to press.",
-          "title": "Text",
           "type": "string"
         },
         "verify_text": {
@@ -8315,22 +7710,19 @@
             }
           ],
           "default": null,
-          "description": "Then wait for this text to appear.",
-          "title": "Verify Text"
+          "description": "Then wait for this text to appear."
         },
         "verify_timeout_s": {
           "default": 5.0,
           "description": "Seconds to wait for verify_text; the board caps one request at 90 s.",
           "exclusiveMinimum": 0,
           "maximum": 90,
-          "title": "Verify Timeout S",
           "type": "number"
         }
       },
       "required": [
         "text"
       ],
-      "title": "vision_pressArguments",
       "type": "object"
     }
   },
@@ -8346,18 +7738,15 @@
         "expect_motion": {
           "default": false,
           "description": "Count a frozen screen as a problem.",
-          "title": "Expect Motion",
           "type": "boolean"
         },
         "window_ms": {
           "default": 1000,
           "maximum": 10000,
           "minimum": 100,
-          "title": "Window Ms",
           "type": "integer"
         }
       },
-      "title": "vision_screen_healthArguments",
       "type": "object"
     }
   },
@@ -8370,7 +7759,6 @@
     },
     "input": {
       "properties": {},
-      "title": "vision_statusArguments",
       "type": "object"
     }
   },
@@ -8394,26 +7782,22 @@
             }
           ],
           "default": null,
-          "description": "Actuator id; omit for the first one.",
-          "title": "Actuator"
+          "description": "Actuator id; omit for the first one."
         },
         "hold_ms": {
           "default": 0,
           "maximum": 10000,
           "minimum": 0,
-          "title": "Hold Ms",
           "type": "integer"
         },
         "x": {
           "description": "Screen pixels.",
           "minimum": 0,
-          "title": "X",
           "type": "number"
         },
         "y": {
           "description": "Screen pixels.",
           "minimum": 0,
-          "title": "Y",
           "type": "number"
         }
       },
@@ -8421,7 +7805,6 @@
         "x",
         "y"
       ],
-      "title": "vision_tapArguments",
       "type": "object"
     }
   },
@@ -8437,7 +7820,6 @@
         "gone": {
           "default": false,
           "description": "Wait until the text has left the screen instead.",
-          "title": "Gone",
           "type": "boolean"
         },
         "match": {
@@ -8456,8 +7838,7 @@
             }
           ],
           "default": null,
-          "description": "How text is compared; default exact (case-insensitive).",
-          "title": "Match"
+          "description": "How text is compared; default exact (case-insensitive)."
         },
         "region": {
           "anyOf": [
@@ -8474,26 +7855,22 @@
             }
           ],
           "default": null,
-          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen.",
-          "title": "Region"
+          "description": "[x, y, w, h] in screen pixels (camera pixels before calibration). Omit for the whole screen."
         },
         "text": {
           "description": "Text to wait for.",
-          "title": "Text",
           "type": "string"
         },
         "timeout_s": {
           "default": 10.0,
           "exclusiveMinimum": 0,
           "maximum": 600,
-          "title": "Timeout S",
           "type": "number"
         }
       },
       "required": [
         "text"
       ],
-      "title": "vision_wait_forArguments",
       "type": "object"
     }
   },
@@ -8506,7 +7883,6 @@
     },
     "input": {
       "properties": {},
-      "title": "wiringArguments",
       "type": "object"
     }
   }
