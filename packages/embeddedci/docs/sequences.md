@@ -1217,6 +1217,39 @@ earlier attempts. With `--embeddedci-upload` (or any run folder: `--embeddedci-r
 plugin saves the sequences of each test as `seq/<n>-<name>.seq.json.gz` in the run folder and lists
 them in the case's `sequence_runs`; the upload sends them with the run, for passing tests too.
 
+### An HTML report
+
+A saved run, or the runs of a whole test session, can be read as one HTML file that needs no pod, no web
+app and no other files (inline CSS and SVG, no scripts), so it can be attached to a CI run or mailed.
+
+```bash
+pytest --benchpod-html=report.html                      # every sequence run of the session, per test
+python -m embeddedci.benchpod.sequences.report wake.seq.json.gz -o wake.html    # saved runs
+```
+
+`benchpod_html = report.html` in the ini file does the same as the option (a relative path counts from the
+directory pytest was started in). The report lists, per test (the failed ones open):
+
+- the test's outcome and the run's verdict, with the reason of an `inconclusive` one;
+- the faults, each with its `file:line`, the source line, its category, step and what the fault policy
+  did with it (`fail`, `warn`, `retry(n)`), and the checks that held or failed;
+- the step table: the file line, section, task, command and timing level, the planned time, the time the
+  step actually started and how late that was (a wait also says which edge it saw and when), plus
+  the measured time and error of a run with a capture;
+- the tasks, the monitors with their counts, what `safe_state` did, `max_duration` outputs, the link, and the
+  timing summary (hard and bounded steps, worst lateness, timing misses, pod load);
+- a timing chart (one row per body step, grouped by task: a diamond at the planned time, a bar from the start to the
+  end of the step, the task spans behind their rows, a dashed line where `safe_state` ran) and a chart of
+  each step's lateness;
+- the program's source, with the lines that faulted or failed a check marked.
+
+The report is written when the session ends, and only for tests that ran a timed sequence (the line
+`BenchPod sequence report: <path>` says where). A retried sequence has a section per attempt. The option does
+not work with `pytest-xdist` workers (each worker would see only its own tests); run the suite without `-n`
+for the report, or make the report afterwards from the saved runs of a run folder
+(`--embeddedci-run-dir`) with the command above. The `benchpod seq show FILE` command of the CLI prints a
+saved run as text.
+
 ## Timeline mode
 
 Needs pod firmware with the `sequence_timeline` feature. On any other pod, entering the block raises

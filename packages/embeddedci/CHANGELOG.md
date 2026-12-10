@@ -4,6 +4,11 @@
 
 Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
 
+- HTML report of sequence runs: `pytest --benchpod-html=report.html` (or the ini key `benchpod_html`) writes one
+  self-contained file with, per test, the verdict, the faults with their `file:line`, the step table with planned
+  and actual times and lateness, tasks, monitors, `safe_state` and a timing chart (inline SVG, no scripts, no external
+  assets). `python -m embeddedci.benchpod.sequences.report run.seq.json.gz -o run.html` makes the same report from
+  saved runs with no pod. It reads the saved document, not the result objects. See "An HTML report" in `docs/sequences.md`.
 - Timeline mode: `with benchpod.timeline(lead=50 * ms) as tl:` runs ordinary SDK calls at times on the pod's clock.
   `benchpod.sleep()` (and `tl.sleep()`, `tl.at()`, `sleep`/`at` from `embeddedci.benchpod.pod`) moves the timeline
   instead of sleeping; a read is a sync point that returns the real value; faults are raised at the next sync point
