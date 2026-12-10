@@ -1321,6 +1321,155 @@
       "type": "object"
     }
   },
+  "check_sequence": {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Check a timed sequence without running it"
+    },
+    "input": {
+      "properties": {
+        "allow_overlap": {
+          "default": false,
+          "description": "As for run_sequence: schedule conflicts are marked, not refused.",
+          "title": "Allow Overlap",
+          "type": "boolean"
+        },
+        "args": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Values for the function's parameters after `bp`, by name (seconds, volts). With them the result carries the planned timeline (sequence engine only). Pin and supply names resolve against the connected pod's wiring profile; with no pod connected use numbers or LA names.",
+          "title": "Args"
+        },
+        "capture": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix.",
+          "title": "Capture"
+        },
+        "mark_steps": {
+          "anyOf": [
+            {
+              "maximum": 14,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An LA channel 1-14, 'LA5' or a name from the wiring profile.",
+          "title": "Mark Steps"
+        },
+        "require": {
+          "anyOf": [
+            {
+              "enum": [
+                "bounded",
+                "hard"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "'bounded': refuse the program (a tool error at the step's line, nothing runs) when a body step would run best effort instead of at the bounded timing level. 'hard': refuse it at the first body step that would run below hard (bounded or best effort; needs gateware 70 or later and enough room between steps). See the timing levels in the run_sequence description.",
+          "title": "Require"
+        },
+        "source": {
+          "description": "The sequence source, as for run_sequence: one `def`, optionally with `@on_pod` above it. Line 1 is the first line of this text.",
+          "title": "Source",
+          "type": "string"
+        },
+        "start_on": {
+          "anyOf": [
+            {
+              "maximum": 14,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms with the default start_timeout; pass start_timeout_s of 0.1 or less for 60 us). A pin (rising edge: an LA channel 1-14, 'LA5' or a wiring name) or {'la': pin, 'edge': 'rising'|'falling'|'edge'}. The pin must be an input (give the DUT's signal a pull or drive it from the DUT, not from the pod); not with trigger_out or capture. Needs `sequence_wait` and gateware 70.",
+          "title": "Start On"
+        },
+        "start_timeout_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 600,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "start_on only: seconds to wait for the edge (default 10, at most 600). No edge in time is a start_timeout fault (owner bench) and nothing in the body runs (finally does).",
+          "title": "Start Timeout S"
+        },
+        "trigger_out": {
+          "anyOf": [
+            {
+              "maximum": 14,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An LA channel 1-14, 'LA5' or a name from the wiring profile.",
+          "title": "Trigger Out"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "check_sequenceArguments",
+      "type": "object"
+    }
+  },
   "cloud_list_devices": {
     "annotations": {
       "idempotentHint": false,
@@ -4976,6 +5125,426 @@
         }
       },
       "title": "reset_targetArguments",
+      "type": "object"
+    }
+  },
+  "run_sequence": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Run a timed sequence on the pod"
+    },
+    "input": {
+      "$defs": {
+        "SequenceCheckSpec": {
+          "description": "One check evaluated on the capture after the run (times in seconds, signals as wiring names or LA numbers).",
+          "properties": {
+            "after": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "integer"
+                        },
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A time in seconds after t0, or a step: {'step': 4} (a step index), {'step': 'power_on'} (the first step of that call) or {'line': 12} (the first step on that line of `source`); add 'iter' for a step inside a loop: {'step': 4, 'iter': 2} (the pass in that loop) or {'line': 12, 'iter': [1, 0]} (one number per loop around it, outermost first). Default t0.",
+              "title": "After"
+            },
+            "check": {
+              "description": "assert_timing: every measured step within `tol` seconds of its plan (default 100 us). stays_in: `signal` stays between `lo` and `hi` for at least `strictness` of the samples in `during`. settles_within: `signal` is within `target` +- `tol` within `within` seconds after `after`, and stays there. responds_within: a digital `signal` has an `edge` within `within` seconds after `after`. cycle_time: the periods between rising edges of a digital `signal` are `period` +- `tol` in `during`.",
+              "enum": [
+                "assert_timing",
+                "stays_in",
+                "settles_within",
+                "responds_within",
+                "cycle_time"
+              ],
+              "title": "Check",
+              "type": "string"
+            },
+            "during": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "[start, stop] seconds after t0 (stays_in, cycle_time); default the whole capture.",
+              "title": "During"
+            },
+            "edge": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "rising",
+                    "falling"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "responds_within: the edge direction.",
+              "title": "Edge"
+            },
+            "hi": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "stays_in: upper limit.",
+              "title": "Hi"
+            },
+            "lo": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "stays_in: lower limit (volts for the ADC, 0 or 1 for a digital line).",
+              "title": "Lo"
+            },
+            "period": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "cycle_time: the expected period, seconds.",
+              "title": "Period"
+            },
+            "signal": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A wiring name or LA number (digital, from the LA), or 'ext' (analog, from the ADC; the run needs capture with adc).",
+              "title": "Signal"
+            },
+            "strictness": {
+              "default": 1.0,
+              "description": "stays_in: the fraction of samples that must be inside (0.99).",
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Strictness",
+              "type": "number"
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "settles_within: the level to settle at.",
+              "title": "Target"
+            },
+            "tol": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "assert_timing and cycle_time: seconds. settles_within: the signal's unit (volts for the ADC).",
+              "title": "Tol"
+            },
+            "within": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "settles_within, responds_within: seconds after `after`.",
+              "title": "Within"
+            }
+          },
+          "required": [
+            "check"
+          ],
+          "title": "SequenceCheckSpec",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "allow_overlap": {
+          "default": false,
+          "description": "True runs steps that collide on one resource anyway and marks the later one (conflict_with), instead of refusing the run with a schedule conflict. A write that would hold interrupts off for over 60 us is always refused.",
+          "title": "Allow Overlap",
+          "type": "boolean"
+        },
+        "args": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Values for the function's parameters after `bp`, by name: numbers, strings, bytes as {'b64': '...'} or lists of those. Times are seconds.",
+          "title": "Args"
+        },
+        "capture": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), 'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: `truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix.",
+          "title": "Capture"
+        },
+        "checks": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SequenceCheckSpec"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Checks evaluated on the capture after the run (needs `capture`): assert_timing (tol), stays_in (signal, lo, hi, during, strictness), settles_within (signal, target, tol, within, after), responds_within (signal, edge, within, after) and cycle_time (signal, period, tol, during). A failed check becomes a fault (expect, owner DUT, for the signal checks; timing, owner bench, for assert_timing) and sets the verdict; one that needs data the capture lacks is inconclusive. The outcomes come back in capture_checks.",
+          "title": "Checks"
+        },
+        "faults": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, connection, safe_state, monitor, max_duration, start_timeout, timing, unsplit, expect, bus, power, wait_timeout, deadline, capture. Default: everything fails except unsplit (ignored), capture (a warning) and timing (a warning: a bounded step started more than 2 us late; a tolerance you gave and a hard step that broke its guarantee still fail). Set timing to fail to make late steps fail, or {'timing': 'timing(max_misses=2)'} to let two misses through and stop the body (safe_state, then finally) on the third.",
+          "title": "Faults"
+        },
+        "link_timeout": {
+          "anyOf": [
+            {
+              "maximum": 600,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Heartbeat in seconds (0.2 to 600; 0 turns it off): the pod trips (safe_state, then finally) when no command arrives on the run's connection for this long, for a connection that is open but dead (a pulled cable). A closed connection always trips at once. Default: 2 s on the LAN and USB, 10 s over the cloud, for runs that are polled (more than 2 s). Needs `sequence_safety`.",
+          "title": "Link Timeout"
+        },
+        "mark_steps": {
+          "anyOf": [
+            {
+              "maximum": 14,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A pin that is driven low before t0 and toggles with every body step (in the same write as a bounded step), and goes low again when the body ends; for a scope or logic analyzer.",
+          "title": "Mark Steps"
+        },
+        "require": {
+          "anyOf": [
+            {
+              "enum": [
+                "bounded",
+                "hard"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "'bounded': refuse the program (a tool error at the step's line, nothing runs) when a body step would run best effort instead of at the bounded timing level. 'hard': refuse it at the first body step that would run below hard (bounded or best effort; needs gateware 70 or later and enough room between steps). See the timing levels in the run_sequence description.",
+          "title": "Require"
+        },
+        "safe_state_on": {
+          "anyOf": [
+            {
+              "enum": [
+                "emergency",
+                "any_fault"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which faults run the program's `with safe_state():` block. 'emergency' (the default): a monitor with on_fail='safe_state', a lost link, an abort, the run's timeout, a max_duration expiry or more timing misses than max_misses. 'any_fault': also any other fault that stops the body (a failed check, a wait timeout, a step error). Needs firmware with the `sequence_safety` feature.",
+          "title": "Safe State On"
+        },
+        "source": {
+          "description": "One Python `def` (optionally with `@on_pod` above it) in the sequence subset: calls on `bp` that mirror the SDK (bp.gpio('BOOT0').high(), .low(), .pulse(2 * ms), .release(), bp.power_on('3v3'), bp.power_off(), bp.can.write(0x7F, b'\\x01'), bp.i2c.write_read(0x48, b'\\x00', 2), bp.adc_read('ext')), sleep(5 * ms), at(10 * ms), x = expr, check(cond, 'message'), fail('message'), one return, `with setup():` (untimed, before the clock starts) and try/finally (finally always runs, also after a fault or an abort). Control flow runs on the pod's clock: if/elif/else on any expression (a read of the pod in the condition runs as its own step first), `for` over range() with bounds known before the run (at most 10000 iterations in all, 4 nested), `while` only inside `with deadline(T, fault=True):`, break, continue, variables (up to 16 numbers). Waits: bp.wait_for(rising('READY'), timeout=10 * ms) (also falling, edge), bp.wait_for(bp.adc_read('ext') > 1.2, timeout=20 * ms, every=200 * us), bp.uart.wait_for(b'APP_OK', timeout=5), bp.can.wait_for(0x123, timeout=50 * ms); the steps after a wait are timed from its edge. Safety: `with safe_state():` (after setup, up to 16 calls that put the bench in a safe state, run when the body trips, before finally), monitor(bp.gpio('ESTOP').read() == 0, every=100 * us, on_fail='safe_state', name='estop') as one of the first statements of the body, and max_duration=50 * ms on gpio high/low/set/open_drain, dac_output, power_on and current_out. Units: s ms us ns V mV A mA uA Hz kHz MHz. sleep, at, setup, safe_state, monitor, deadline, rising, falling and edge need no import; no imports. Pin and supply names come from the wiring profile. Line 1 is the first line of this text.",
+          "title": "Source",
+          "type": "string"
+        },
+        "start_on": {
+          "anyOf": [
+            {
+              "maximum": 14,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms with the default start_timeout; pass start_timeout_s of 0.1 or less for 60 us). A pin (rising edge: an LA channel 1-14, 'LA5' or a wiring name) or {'la': pin, 'edge': 'rising'|'falling'|'edge'}. The pin must be an input (give the DUT's signal a pull or drive it from the DUT, not from the pod); not with trigger_out or capture. Needs `sequence_wait` and gateware 70.",
+          "title": "Start On"
+        },
+        "start_timeout_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 600,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "start_on only: seconds to wait for the edge (default 10, at most 600). No edge in time is a start_timeout fault (owner bench) and nothing in the body runs (finally does).",
+          "title": "Start Timeout S"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 600,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longest body time in seconds (default 60, at most 600). A run planned or limited to more than 2 s (5 s over the cloud) is started and polled, so cancelling the request aborts it on the pod.",
+          "title": "Timeout S"
+        },
+        "trigger_out": {
+          "anyOf": [
+            {
+              "maximum": 14,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A pin that gets a 1 us high pulse at t0 (the start of the body), for a scope or logic analyzer. When the first bounded step is within about 23 us of t0 the pulse rides in that step's write. The pin is driven by the pod: do not wire it to a DUT input you care about.",
+          "title": "Trigger Out"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "run_sequenceArguments",
       "type": "object"
     }
   },

@@ -14,11 +14,13 @@ Results are pydantic models, so every tool publishes an output schema and return
 content. No protocol, flash or decode logic lives here — it all comes from the SDK.
 """
 
+import ctypes
 import dataclasses
 import inspect
 import json
 import os
 import re
+import threading
 from dataclasses import replace
 import time
 from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Tuple, TypeVar, Union
@@ -80,6 +82,7 @@ from embeddedci.benchpod.server_api import ServerApi
 from . import cli_login
 from ._version import __version__
 from . import models as m
+from . import seq_render
 from .guide import INSTRUCTIONS, WIRING
 from .session import SESSION, SessionStateError
 from .summaries import adc_summary, clip, la_summary, pin_state, power_summary, wiring_summary
@@ -3810,6 +3813,528 @@ async def can_close() -> m.CanOpenResult:
     """Clear responder rules, stop CAN and switch the 120 ohm termination off (safe when not open)."""
     await _call(SESSION.close_can)
     return m.CanOpenResult(open=False)
+
+
+# -- timed sequences ---------------------------------------------------------------------------
+
+TimingRequire = Annotated[Optional[Literal["bounded", "hard"]], Field(description=(
+    "'bounded': refuse the program (a tool error at the step's line, nothing runs) when a body step "
+    "would run best effort instead of at the bounded timing level. 'hard': refuse it at the first body "
+    "step that would run below hard (bounded or best effort; needs gateware 70 or later and enough room "
+    "between steps). See the timing levels in the run_sequence description."))]
+TimingPin = Annotated[Optional[Union[Annotated[int, Field(ge=1, le=14)], str]], Field(description=(
+    "An LA channel 1-14, 'LA5' or a name from the wiring profile."))]
+
+CaptureArg = Annotated[Optional[Union[bool, Dict[str, Any]]], Field(description=(
+    "Measured run: true records the LA channels the program drives (plus the wiring's pins of the buses it "
+    "uses); an object sets it: {'la': [3, 'READY'], 'adc': 'ext' (or {'source': 'ext', 'rate_hz': 400000}), "
+    "'pre': 0.0001, 'post': 0.001, 'rate': 12000000} with times in seconds and the LA rate in Hz. The pod "
+    "records its own pins on the same clock as the steps; the result gets measured_us and error_us per step, "
+    "the capture, and the verdict can use `checks`. Needs firmware with the `sequence_capture` feature; the "
+    "sample memory holds 5.4 ms at 12 MS/s, 49 ms at 4 MS/s and 0.69 s at 3 MS/s (a longer window is cut: "
+    "`truncated`). The pod refuses a capture it cannot arm with BP0112 and the fix."))]
+
+
+_us = seq_render.us
+
+
+def _after(value: Any) -> Any:
+    """A check's `after`: seconds, or {'step': index or call name} or {'line': n}, each with an optional
+    'iter' (a pass number, or one per loop around the step, outermost first) for a step inside a loop."""
+    from embeddedci.benchpod.sequences import line, step
+
+    if value is None or isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    if isinstance(value, dict) and 1 <= len(value) <= 2 and set(value) <= {"step", "line", "iter"} \
+            and len(value) == 1 + ("iter" in value):
+        it = value.get("iter")
+        if "step" in value:
+            return step(value["step"], iter=it)
+        if "line" in value and isinstance(value["line"], int):
+            return line(value["line"], iter=it)
+    raise ValueError(f"after is seconds, {{'step': index or call name}} or {{'line': n}} (each with an optional "
+                     f"'iter'), got {value!r}")
+
+
+def _need(spec: "m.SequenceCheckSpec", *names: str) -> None:
+    missing = [n for n in names if getattr(spec, n) is None]
+    if missing:
+        raise ValueError(f"check {spec.check} needs {', '.join(missing)}")
+
+
+def _evaluate_check(result: Any, spec: "m.SequenceCheckSpec") -> None:
+    """Run one check on the result. A failing check adds its fault and, under the default policy, raises: the
+    outcome is read from result.check_results, so the error is not needed."""
+    from embeddedci.benchpod.sequences import SequenceFaultError, falling, rising
+
+    during = None
+    if spec.during is not None:
+        if len(spec.during) != 2:
+            raise ValueError("during is [start, stop] in seconds")
+        during = (spec.during[0], spec.during[1])
+    try:
+        if spec.check == "assert_timing":
+            result.assert_timing(**({} if spec.tol is None else {"tol": spec.tol}))
+        elif spec.check == "stays_in":
+            _need(spec, "signal", "lo", "hi")
+            result.stays_in(spec.signal, spec.lo, spec.hi, during=during, strictness=spec.strictness)
+        elif spec.check == "settles_within":
+            _need(spec, "signal", "target", "tol", "within")
+            result.settles_within(spec.signal, spec.target, tol=spec.tol, within=spec.within, after=_after(spec.after))
+        elif spec.check == "responds_within":
+            _need(spec, "signal", "edge", "within")
+            result.responds_within(spec.signal, rising if spec.edge == "rising" else falling, within=spec.within,
+                                   after=_after(spec.after))
+        else:
+            _need(spec, "signal", "period", "tol")
+            result.cycle_time(spec.signal, spec.period, tol=spec.tol, during=during)
+    except SequenceFaultError:
+        pass
+
+
+SafeStateOn = Annotated[Optional[Literal["emergency", "any_fault"]], Field(description=(
+    "Which faults run the program's `with safe_state():` block. 'emergency' (the default): a monitor with "
+    "on_fail='safe_state', a lost link, an abort, the run's timeout, a max_duration expiry or more timing "
+    "misses than max_misses. 'any_fault': also any other fault that stops the body (a failed check, a wait "
+    "timeout, a step error). Needs firmware with the `sequence_safety` feature."))]
+LinkTimeout = Annotated[Optional[float], Field(ge=0, le=600, description=(
+    "Heartbeat in seconds (0.2 to 600; 0 turns it off): the pod trips (safe_state, then finally) when no "
+    "command arrives on the run's connection for this long, for a connection that is open but dead (a pulled "
+    "cable). A closed connection always trips at once. Default: 2 s on the LAN and USB, 10 s over the cloud, "
+    "for runs that are polled (more than 2 s). Needs `sequence_safety`."))]
+StartOn = Annotated[Optional[Union[Annotated[int, Field(ge=1, le=14)], str, Dict[str, Any]]], Field(description=(
+    "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, "
+    "and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms "
+    "with the default start_timeout; pass start_timeout_s of 0.1 or less for 60 us). A pin (rising edge: an LA "
+    "channel 1-14, 'LA5' or a wiring name) or {'la': pin, 'edge': 'rising'|'falling'|'edge'}. The pin must be "
+    "an input (give the DUT's signal a pull or drive it from the DUT, not from the pod); not with "
+    "trigger_out or capture. Needs `sequence_wait` and gateware 70."))]
+StartTimeout = Annotated[Optional[float], Field(gt=0, le=600, description=(
+    "start_on only: seconds to wait for the edge (default 10, at most 600). No edge in time is a "
+    "start_timeout fault (owner bench) and nothing in the body runs (finally does)."))]
+
+
+def _capture_row(cap: Any) -> "m.SequenceCaptureRow":
+    return m.SequenceCaptureRow(
+        la_channels=list(cap.la_channels), la_rate_hz=cap.la_rate_hz, la_samples=cap.la_samples,
+        la_t0_sample=cap.la_t0_sample, adc_rate_hz=cap.adc_rate_hz, adc_samples=cap.adc_samples,
+        adc_source=cap.adc_source, pre_us=cap.pre_us, post_us=cap.post_us,
+        t0_uncertainty_ns=cap.t0_uncertainty_ns, truncated=cap.truncated, error=cap.error,
+        read_error=cap.read_error)
+
+
+def _sequence_error(message: str, line: int = 0, col: int = 0, fix: str = "",
+                    kind: str = "SequenceCompileError") -> ToolError:
+    """A compile error as a tool error: where it is in `source`, what is wrong and what to do.
+    `kind` is the SDK class: SequenceScheduleError and SequenceLevelError are program errors at a step's line too."""
+    where = (f"line {line}" + (f", column {col}" if col else "")) if line else "source"
+    text = f"{kind}: {where}: {message}"
+    return ToolError(f"{text}. Fix: {fix}" if fix else text)
+
+
+def _sequence_function(source: str, **options: Any) -> Any:
+    """The SDK function for `source` (line 1 of the text is line 1 in every error and result)."""
+    try:
+        from embeddedci.benchpod.sequences import SequenceCompileError, on_pod_source
+    except ImportError as exc:  # an SDK older than timed sequences
+        raise ToolError("timed sequences need a newer embeddedci SDK (embeddedci.benchpod.sequences); "
+                        "upgrade the embeddedci package") from exc
+    try:
+        return on_pod_source(source, filename="source", **options)
+    except SyntaxError as exc:
+        raise _sequence_error(exc.msg or "invalid syntax", exc.lineno or 0, exc.offset or 0,
+                              "write one def, optionally with @on_pod above it") from exc
+    except SequenceCompileError as exc:
+        raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
+
+
+async def _call_abortable(ctx: Optional[Context], label: str, fn: Callable[[], T]) -> T:
+    """Like :func:`_call_reporting`, and when the request is cancelled while ``fn`` runs, interrupts
+    the worker thread so the SDK aborts the run on the pod (its ``finally`` runs there). A run the
+    SDK sent as one request (a short one) cannot be aborted until the pod finishes it."""
+    guard = threading.Lock()
+    state: Dict[str, Optional[int]] = {"tid": None}
+
+    def run() -> T:
+        with guard:
+            state["tid"] = threading.get_ident()
+        try:
+            with SESSION.lock:
+                return fn()
+        except KeyboardInterrupt:
+            raise ToolError("the sequence was aborted on the pod (the request was cancelled)") from None
+        finally:
+            with guard:
+                state["tid"] = None
+
+    def interrupt() -> None:
+        with guard:
+            tid = state["tid"]
+            if tid is not None:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(tid), ctypes.py_object(KeyboardInterrupt))
+
+    done = anyio.Event()
+    outcome: Dict[str, Any] = {}
+
+    async def heartbeat() -> None:
+        start = time.monotonic()
+        while True:
+            with anyio.move_on_after(2.0):
+                await done.wait()
+            if done.is_set():
+                return
+            elapsed = time.monotonic() - start
+            await _report(ctx, elapsed, f"{label}: {elapsed:.0f} s")
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(heartbeat)
+        try:
+            outcome["value"] = await anyio.to_thread.run_sync(run, abandon_on_cancel=True)
+        except anyio.get_cancelled_exc_class():
+            interrupt()
+            raise
+        except BenchPodError as exc:
+            outcome["error"] = _tool_error(exc)
+        except (ValueError, TypeError, re.error) as exc:
+            outcome["error"] = ToolError(f"invalid argument: {exc}")
+        except Exception as exc:
+            outcome["error"] = exc
+        finally:
+            done.set()
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
+
+
+@mcp.tool(annotations=_ann("Run a timed sequence on the pod", destructive=True))
+async def run_sequence(
+    source: Annotated[str, Field(description=(
+        "One Python `def` (optionally with `@on_pod` above it) in the sequence subset: calls on `bp` "
+        "that mirror the SDK (bp.gpio('BOOT0').high(), .low(), .pulse(2 * ms), .release(), "
+        "bp.power_on('3v3'), bp.power_off(), bp.can.write(0x7F, b'\\x01'), bp.i2c.write_read(0x48, b'\\x00', 2), "
+        "bp.adc_read('ext')), sleep(5 * ms), at(10 * ms), x = expr, check(cond, 'message'), fail('message'), "
+        "one return, `with setup():` (untimed, before the clock starts) and try/finally (finally always "
+        "runs, also after a fault or an abort). Control flow runs on the pod's clock: if/elif/else on any "
+        "expression (a read of the pod in the condition runs as its own step first), `for` over range() with "
+        "bounds known before the run (at most 10000 iterations in all, 4 nested), `while` only inside "
+        "`with deadline(T, fault=True):`, break, continue, variables (up to 16 numbers). Waits: "
+        "bp.wait_for(rising('READY'), timeout=10 * ms) (also falling, edge), bp.wait_for(bp.adc_read('ext') > 1.2, "
+        "timeout=20 * ms, every=200 * us), bp.uart.wait_for(b'APP_OK', timeout=5), bp.can.wait_for(0x123, "
+        "timeout=50 * ms); the steps after a wait are timed from its edge. Safety: `with safe_state():` "
+        "(after setup, up to 16 calls that put the bench in a safe state, run when the body trips, before finally), "
+        "monitor(bp.gpio('ESTOP').read() == 0, every=100 * us, on_fail='safe_state', name='estop') as one of the first "
+        "statements of the body, and max_duration=50 * ms on gpio high/low/set/open_drain, dac_output, power_on and "
+        "current_out. Units: s ms us ns V mV A mA uA Hz kHz MHz. sleep, at, setup, safe_state, monitor, deadline, "
+        "rising, falling and edge need no import; no imports. Pin and supply names come from the wiring profile. "
+        "Line 1 is the first line of this text."))],
+    args: Annotated[Optional[Dict[str, Any]], Field(description=(
+        "Values for the function's parameters after `bp`, by name: numbers, strings, bytes as "
+        "{'b64': '...'} or lists of those. Times are seconds."))] = None,
+    timeout_s: Annotated[Optional[float], Field(gt=0, le=600, description=(
+        "Longest body time in seconds (default 60, at most 600). A run planned or limited to more "
+        "than 2 s (5 s over the cloud) is started and polled, so cancelling the request aborts it on "
+        "the pod."))] = None,
+    faults: Annotated[Optional[Dict[str, str]], Field(description=(
+        "Fault policy for this run: category, 'bench', 'dut' or a BP code mapped to fail, warn, ignore "
+        "or retry(n), for example {'bus': 'warn', 'bench': 'retry(2)'}. Categories: step_error, "
+        "connection, safe_state, monitor, max_duration, start_timeout, timing, unsplit, expect, bus, power, "
+        "wait_timeout, deadline, capture. Default: everything fails except unsplit (ignored), capture (a warning) "
+        "and timing (a warning: a bounded step started more than 2 us late; a tolerance you gave and a hard step "
+        "that broke its guarantee still fail). Set timing to fail to make late steps fail, or "
+        "{'timing': 'timing(max_misses=2)'} to let two misses through and stop the body (safe_state, then finally) "
+        "on the third."))] = None,
+    require: TimingRequire = None,
+    trigger_out: Annotated[TimingPin, Field(description=(
+        "A pin that gets a 1 us high pulse at t0 (the start of the body), for a scope or logic analyzer. "
+        "When the first bounded step is within about 23 us of t0 the pulse rides in that step's write. "
+        "The pin is driven by the pod: do not wire it to a DUT input you care about."))] = None,
+    mark_steps: Annotated[TimingPin, Field(description=(
+        "A pin that is driven low before t0 and toggles with every body step (in the same write as a "
+        "bounded step), and goes low again when the body ends; for a scope or logic analyzer."))] = None,
+    allow_overlap: Annotated[bool, Field(description=(
+        "True runs steps that collide on one resource anyway and marks the later one (conflict_with), "
+        "instead of refusing the run with a schedule conflict. A write that would hold interrupts off "
+        "for over 60 us is always refused."))] = False,
+    capture: CaptureArg = None,
+    safe_state_on: SafeStateOn = None,
+    link_timeout: LinkTimeout = None,
+    start_on: StartOn = None,
+    start_timeout_s: StartTimeout = None,
+    checks: Annotated[Optional[List[m.SequenceCheckSpec]], Field(description=(
+        "Checks evaluated on the capture after the run (needs `capture`): assert_timing (tol), stays_in "
+        "(signal, lo, hi, during, strictness), settles_within (signal, target, tol, within, after), "
+        "responds_within (signal, edge, within, after) and cycle_time (signal, period, tol, during). "
+        "A failed check becomes a fault (expect, owner DUT, for the signal checks; timing, owner bench, for "
+        "assert_timing) and sets the verdict; one that needs data the capture lacks is inconclusive. "
+        "The outcomes come back in capture_checks."))] = None,
+    ctx: Context = None,  # type: ignore[assignment]
+) -> m.SequenceRunResult:
+    """Run a timed command sequence on the pod's own clock. Use it when the ORDER and SPACING of pin
+    changes, power, CAN frames or bytes matter to the DUT, for example "hold BOOT0 high, power on,
+    release NRST 5 ms later, send a CAN frame". Separate tool calls cost network round trips (tens
+    of ms, with jitter); a sequence sends the whole program once and the pod issues each step at its
+    deadline, counted from the start of the body so waits never add up drift. For a single command
+    or steps that do not depend on timing, use the dedicated tools instead.
+
+    The result has the status, the verdict (passed, failed for a DUT fault, error for a bench
+    fault, inconclusive), the returned value, a steps table (line, section, command, level, planned,
+    issued, late; us), faults (category, line, code, message), checks, the worst lateness and a
+    `timing` summary. While it runs the pod answers other commands with `busy`. Needs pod firmware
+    with the `sequences` feature (the timing options need `sequence_timing`). A compile error comes
+    back as a tool error with the line, column, message and fix; fix the source and call again, or
+    use check_sequence first. Free pins and power afterwards with a `finally` section: the run does
+    not clean up for you.
+
+    Measured runs: with `capture` the pod records its own pins (and the ADC) on the same clock while the
+    body runs, and the result adds, per step, measured_us (when the effect was seen in the capture),
+    error_us (measured minus planned) and for pulses measured_width_us; frame steps (spi.xfer,
+    i2c.write) add measured_end_us and measured_ok (the decoded bytes equal the bytes sent). Use it to
+    show a pulse was 100 us and not 140, or that a step landed within a tolerance (a tolerance in the
+    program, `sleep(1 * ms, tol=5 * us)`, is checked automatically). `checks` evaluates assert_timing,
+    stays_in, settles_within, responds_within and cycle_time on the capture; each outcome is in
+    capture_checks, a failure is a fault and sets the verdict (failed for the device under test, error
+    for the bench), and a check whose data is missing makes the verdict `inconclusive` with
+    verdict_reason. The pod needs firmware with `sequence_capture`.
+
+    Timing levels: each body step runs `bounded` or `best_effort` (the `level` of every step). A
+    bounded step has only a prepared FPGA write at its deadline and starts within 2 us of its planned
+    time: gpio on one pin (high, low, set, open_drain, input, release), gpio.pulse / la_step, and
+    bp.trigger_out(pin, pulse, polarity, level) (a marker pulse for a scope, always bounded). Every
+    other command (power, DAC, CAN, I2C, SPI, ADC reads) runs its whole command at the deadline, so it
+    lands tens of us to a few ms late: read `late`. setup and finally steps are always best effort. A
+    step with no sleep or at before it is moved after the previous step on its resource (`chained`).
+    Before anything moves the pod checks the schedule: a gap you ask for (sleep or at) shorter than
+    the resource needs (two writes on the FPGA link are about 7 us per pin apart at least) is refused
+    with SequenceScheduleError at the later step's line, unless allow_overlap is set. Use
+    require='bounded' when the program must not contain a best-effort step: it is refused with
+    SequenceLevelError at the first such step. A bounded step that starts more than 2 us late is a
+    `timing` fault, a warning by default. A third level, `hard` (gateware 70 or later; require='hard'
+    refuses a program with a step below it), applies FPGA frames armed before the deadline: gpio, la_step,
+    trigger_out, dac_output, adc_read, spi.xfer, i2c.write and the sensor faults, within one FPGA clock
+    (41.7 ns) of the plan. Keep hard steps in a loop 45 us or more apart (about 41 us outside one). A hard
+    step that misses its plan by more than 84 ns is a `timing` fault with guarantee_broken, which fails by
+    default.
+
+    Control flow and waits (needs `sequence_flow` and `sequence_wait`): a step in a loop comes back once per
+    pass (`iter` lists the pass numbers; the pod lists the first 128 occurrences, `steps_truncated` counts the
+    rest). A wait entry has `wait` (edge, poll, uart or can), `edge_time_us` (when the pod saw it) and
+    `waited_us`; the steps after it are timed from the edge, 60 us at the earliest (`after_edge`). A decision
+    needs 20 us before the next step (`after_decision`). A wait that ran out is a `wait_timeout` fault, a
+    `with deadline(T, fault=True)` that ran out a `deadline` fault (both owner DUT, fail by default). Not
+    supported yet: `at()` after or inside a block, a `sleep()` whose time is only known during the run, `while`
+    outside a deadline, loop bounds that depend on a read. Limits: 512 steps, 16 KB of source, at most 10000
+    loop passes in all, 4 nested loops.
+
+    Safety (needs `sequence_safety`, firmware features revision 36): the program can watch the DUT while it
+    runs and put the bench in a safe state without waiting for this tool.
+      * `with safe_state():` holds at most 16 straight-line calls (gpio, trigger_out, dac_output with a level,
+        dac_stop, power_off, current_out, set_reset, can.write, sensor fault calls; at most 100 ms of sleep, no
+        reads or checks). It does not run in place: it runs when the body trips, then `finally` runs. The result's
+        `safe_state` says why (reason: monitor, link, abort, timeout, max_duration, max_misses or fault with
+        safe_state_on='any_fault'), the trigger and first-effect times and the reaction. A safe_state step that
+        fails does not stop the others (a `safe_state` fault, owner bench). By default (safe_state_on='emergency')
+        a failed check, fail(), step error or wait timeout stops the body and runs `finally` only.
+      * `monitor(condition, every=, on_fail=, confirm=, name=)` checks `condition` (what must hold; at most two
+        reads, `bp.gpio(pin).read()` or `bp.adc_read(source)`, with comparisons and and/or/not) on its own schedule
+        while the body runs. on_fail: 'fault' (default: a `monitor` fault, the body goes on), 'abort' (the body stops,
+        finally runs) or 'safe_state' (needs a safe_state block). `confirm` violations in a row (1 to 16) trigger it.
+        Limits: GPIO every 50 us to 10 s (default 100 us), ADC every 500 us or more (default 1 ms; an ADC source must
+        be routed in setup() 20 ms before, and a run with an ADC monitor cannot also have `capture`), at most 4
+        monitors using at most 40 % of the pod (check_sequence shows each one's load). While monitors run, the pod
+        answers ping and status only between samples, and only when `every` is 400 us or more. Result `monitors`:
+        samples, violations, first_violation_us, first_value, min and max, max_gap_us, slipped samples (a timed step
+        was due: the sample runs right after it), tripped and reaction_us (about 210 us from the pin's edge for
+        every=100 us: at most `every` plus the slip).
+      * `max_duration=` on an output step: the output may stay away from its default (a pin's state before the run,
+        0 V, off, 0 A) at most that long; when it runs out the pod puts it back, records a `max_duration` fault
+        (owner DUT) and trips. Result `max_duration` has limit_us, reset_us, late_us, expired and at_run_end (an
+        output still timed when the run ended is put back too). At most 8 outputs. A GPIO reset is bounded (about
+        13 us); a rail, current_out or a pin whose mode changes in the body is best effort (0.1 to 1.3 ms late).
+      * Link loss: a connection that closes trips the run at once (`link`, reason link, a `connection` fault).
+        For a connection that is open but dead, `link_timeout` seconds without a command trips it; this tool's
+        status polls are those commands. The result still comes back (the SDK reconnects and reads it).
+    A tripped run has the verdict failed (a DUT fault: monitor, max_duration), error (a bench fault: a safe_state
+    step, the connection) or inconclusive (an abort or timeout with nothing failing). `summary` says it in a few
+    lines with the lines of `source`; `timing.health` lists misses, a broken hard guarantee, a high pod load and
+    late decisions; `timing.fpga` has the FPGA clock and `broken`; `timing.yield_info` how the pod answered
+    commands between monitor samples. Safety ends runs, it does not make a program safe by itself: put every
+    output the program drives in safe_state and in `finally`.
+
+    Start on an edge: `start_on` makes t0 an external edge on a pin (the pod arms the whole run, waits for it,
+    and the steps keep their times from it); not with trigger_out or capture.
+
+    Example source:
+        @on_pod
+        def bootloader(bp, hold=5 * ms):
+            try:
+                bp.power_off()
+                sleep(50 * ms)
+                bp.gpio("BOOT0").high()
+                bp.power_on()
+                sleep(hold)
+                bp.gpio("NRST").pulse(2 * ms)
+            finally:
+                bp.gpio("BOOT0").release()
+    """
+    def op() -> m.SequenceRunResult:
+        import warnings
+
+        from embeddedci.benchpod.sequences import SequenceCompileError, SequenceFaultError
+
+        pod = SESSION.require()
+        if checks and not capture:
+            raise ToolError("invalid argument: checks need capture (true or an object): they are evaluated on "
+                            "the capture the pod takes during the run")
+        run_options: Dict[str, Any] = {}
+        if safe_state_on is not None:
+            run_options["safe_state_on"] = safe_state_on
+        if link_timeout is not None:
+            run_options["link_timeout"] = link_timeout
+        if start_on is not None:
+            run_options["start_on"] = start_on
+        if start_timeout_s is not None:
+            if start_on is None:
+                raise ToolError("invalid argument: start_timeout_s needs start_on")
+            run_options["start_timeout"] = start_timeout_s
+        fn = _sequence_function(source, faults=faults, timeout=timeout_s, require=require,
+                                trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap or None,
+                                capture=capture or None, **run_options)
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                try:
+                    result = fn(pod, **(args or {}))
+                except SequenceFaultError as exc:  # fail or retry exhausted: the result is still the answer
+                    result = exc.result
+                for spec in checks or []:
+                    _evaluate_check(result, spec)
+        except SequenceCompileError as exc:
+            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
+        notes = [str(w.message) for w in caught if type(w.message).__name__ == "BenchPodFaultWarning"]
+        return seq_render.render_run(
+            result, notes, None if result.capture is None else _capture_row(result.capture),
+            [m.SequenceCheckOutcome(check=c.name, signal=c.signal, status=c.status, measured=c.measured,
+                                    expected=c.expected, message=c.message, at_us=_us(c.at))
+             for c in result.check_results])
+
+    return await _call_abortable(ctx, "running the sequence", op)
+
+
+def _capture_window(fn: Any, tl: Any, wiring: Any, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The planner's capture object for the function's capture option and these arguments."""
+    from embeddedci.benchpod.sequences import load_engine
+    from embeddedci.benchpod.sequences.core import _driven_channels, _plannable_options
+    from embeddedci.benchpod.sequences.wire import wiring_map
+
+    names = wiring_map(wiring) if wiring is not None else {}
+    options = _plannable_options(fn.options, names)
+    plan = [{"request": st.request} for st in tl.steps]
+    option = fn.capture.to_option(_driven_channels(plan, names, options) or list(range(1, 15)))
+    doc = load_engine().plan(fn._program.source, fn._program.bind((), args), names, {**options, "capture": option})
+    cap = doc.get("capture")
+    return dict(cap) if isinstance(cap, dict) else None
+
+
+@mcp.tool(annotations=_ann("Check a timed sequence without running it", read_only=True))
+async def check_sequence(
+    source: Annotated[str, Field(description=(
+        "The sequence source, as for run_sequence: one `def`, optionally with `@on_pod` above it. "
+        "Line 1 is the first line of this text."))],
+    args: Annotated[Optional[Dict[str, Any]], Field(description=(
+        "Values for the function's parameters after `bp`, by name (seconds, volts). With them the "
+        "result carries the planned timeline (sequence engine only). Pin and supply names resolve "
+        "against the connected pod's wiring profile; with no pod connected use numbers or LA names."))] = None,
+    require: TimingRequire = None,
+    trigger_out: TimingPin = None,
+    mark_steps: TimingPin = None,
+    allow_overlap: Annotated[bool, Field(description="As for run_sequence: schedule conflicts are marked, not refused.")] = False,
+    capture: CaptureArg = None,
+    start_on: StartOn = None,
+    start_timeout_s: StartTimeout = None,
+) -> m.SequenceCheckResult:
+    """Compile a timed sequence without running it, before run_sequence. Use it to check a program
+    whose order and spacing of pin changes, power, CAN frames or bytes matter (for example "hold
+    BOOT0 high, power on, release NRST 5 ms later"), and to see its planned timeline.
+
+    It moves nothing and needs no pod when the sequence engine is installed (the compiler as
+    WebAssembly, `pip install 'embeddedci[sequences]'`; embeddedci-mcp depends on it). With `args` it
+    returns the planned steps (line, section, command, timing level, resource, planned time, the
+    time the change reaches the pin, the JSON command the pod will send) and runs the pod's schedule
+    check: two steps that collide on one resource, or (with require='bounded') a step that would run
+    best effort, come back as a tool error at that step's line. The levels are the ones by command;
+    the pod can downgrade a bounded step when its pin's state is unknown before the run. Pass the
+    same require, trigger_out, mark_steps, allow_overlap, capture and start_on as for run_sequence (the run
+    options safe_state_on and link_timeout only matter on a pod). Without the engine it asks the connected pod to compile with a dry run (no timeline); with
+    neither it fails and says how to install the engine. A compile error comes back as a tool error
+    with the line, column, message and fix.
+
+    With `capture` (as for run_sequence) and `args`, the result also has `capture_window`: the planned
+    capture (LA rate, samples kept and needed, where t0 falls, start and stop, `truncated` when the sample
+    memory is shorter than the window), so you can see before running whether the run's capture fits.
+
+    With `args`, a program with control flow or safety also gets `flow` (loops with their range, decisions,
+    deadlines, polled waits; a looped step is listed once, at its first pass, with `loops`), waits (level
+    'wait', with their pin, edge and timeout, and the steps after them at their reaction time: `after_edge`),
+    `after_decision` steps, safe_state steps (section 'safe_state', with the level they would run at from the
+    trip), steps with a `max_duration_us`, and `monitors` with each monitor's cost per sample and its share of
+    the pod (`monitor_load_pct`; the pod refuses more than 40 % with BP0115, and an ADC monitor under 500 us). Use it
+    to see a program's levels, loads and refusals before running it on the pod.
+    """
+    def op() -> m.SequenceCheckResult:
+        from embeddedci.benchpod.sequences import EngineUnavailableError, SequenceCompileError, load_engine
+
+        plan_options: Dict[str, Any] = {}
+        if start_on is not None:
+            plan_options["start_on"] = start_on
+        if start_timeout_s is not None:
+            if start_on is None:
+                raise ToolError("invalid argument: start_timeout_s needs start_on")
+            plan_options["start_timeout"] = start_timeout_s
+        fn = _sequence_function(source, require=require, trigger_out=trigger_out, mark_steps=mark_steps,
+                                allow_overlap=allow_overlap or None, capture=capture or None, **plan_options)
+        engine_error: Optional[Exception] = None
+        try:
+            load_engine()
+        except EngineUnavailableError as exc:
+            engine_error = exc
+        try:
+            if engine_error is None:
+                info = fn.check()
+                if args is None:
+                    return m.SequenceCheckResult(ok=True, engine="offline", params=info.params,
+                                                 steps=info.steps, prog_bytes=info.prog_bytes)
+                pod = SESSION._pod  # the profile it holds, no pod I/O
+                wiring = getattr(pod, "_wiring", None)
+                tl = fn.timeline(wiring=wiring, **args)
+                window = _capture_window(fn, tl, wiring, args) if capture else None
+                return m.SequenceCheckResult(
+                    ok=True, engine="offline", params=info.params, steps=info.steps,
+                    prog_bytes=info.prog_bytes, duration_us=_us(tl.duration), refusals=tl.refusals,
+                    table=str(tl), capture_window=window,
+                    monitors=seq_render.plan_monitors(tl), monitor_load_pct=tl.monitor_load_pct,
+                    flow=seq_render.plan_flow(tl), timeline=[seq_render.plan_step(s) for s in tl.steps])
+            if not SESSION.connected:
+                raise ToolError(f"EngineUnavailableError: {engine_error} Or connect to a pod and call "
+                                "check_sequence again: the pod compiles it with a dry run.")
+            from embeddedci.benchpod.sequences.core import _require_sequences
+            from embeddedci.benchpod.sequences.wire import SequenceWire, WireCompileError
+
+            try:
+                with SESSION.lock:
+                    pod = SESSION.require()
+                    _require_sequences(pod)
+                    reply = SequenceWire(pod).compile(fn.source, dry_run=True)
+            except WireCompileError as exc:
+                raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+            note = "compiled on the connected pod (dry run); the sequence engine is not installed"
+            if args is not None:
+                note += ", so there is no planned timeline"
+            return m.SequenceCheckResult(ok=True, engine="pod", params=reply.params, steps=reply.steps,
+                                         prog_bytes=reply.prog_bytes, note=note)
+        except SequenceCompileError as exc:
+            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
+
+    return await _call(op, lock=False)
 
 
 # -- stepper + escape hatch ------------------------------------------------------------
