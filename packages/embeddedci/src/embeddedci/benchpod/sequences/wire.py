@@ -60,10 +60,12 @@ RUNNING = "seq_running"
 PROGRAM_ERRORS = frozenset({
     "seq_compile_error", "seq_unknown_builtin", "seq_not_supported_yet", "seq_bad_argument",
     "seq_step_not_timed", "seq_time_backwards", "seq_too_long", "seq_too_many_steps",
-    "seq_schedule_conflict", "seq_level_not_met"})
+    "seq_schedule_conflict", "seq_level_not_met", "seq_resource_shared"})
 #: The refusals of the schedule check and of ``require``, which the SDK raises as their own classes.
 SCHEDULE_CONFLICT = "seq_schedule_conflict"
 LEVEL_NOT_MET = "seq_level_not_met"
+#: ``BP0114``: two cursors (the body and a task, or two tasks) use one resource while both run.
+RESOURCE_SHARED = "seq_resource_shared"
 #: ``BP0113``: a ``wait_for`` step or ``start_on`` cannot use the FPGA's edge latch (step -1 is ``start_on``).
 WAIT_UNAVAILABLE = "seq_wait_unavailable"
 #: The levels ``require`` takes (``"hard"``: every body step must run hard, gateware 70 and later).

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple, NoReturn, Optional
 
-__all__ = ["sleep", "at", "check", "fail", "setup", "deadline", "safe_state", "monitor", "rising", "falling", "edge", "EdgeSpec",
+__all__ = ["sleep", "at", "check", "fail", "setup", "deadline", "safe_state", "monitor", "task", "rising", "falling", "edge", "EdgeSpec",
            "s", "ms", "us", "ns", "V", "mV", "A", "mA", "uA", "Hz", "kHz", "MHz", "UNITS"]
 
 #: Seconds.
@@ -138,6 +138,19 @@ def safe_state() -> Any:
     ``set_reset``, ``can.write``, the ``sensor`` fault and stop calls) and ``sleep()``s (100 ms in all),
     no reads, checks or flow. ``finally`` runs after it. Needs pod firmware with ``sequence_safety``."""
     _only_on_the_pod("safe_state")
+
+
+def task(name: Optional[str] = None, join: bool = False) -> Any:
+    """``with task(name="heartbeat", join=True):`` runs a block of the body on its own cursor, next to the
+    body, with its own times: the body goes on after the block at once, and ``at()`` inside counts from the
+    task's start. It goes at the top level of the body (not in a loop, a branch or another block; at most 3 a
+    sequence); ``name`` (1 to 23 characters) names it in the result and in errors. A task ends at its last
+    step, or when the body ends: ``join=True`` makes the body wait for it, otherwise it is cancelled. A fault
+    in the body or in a task (a failed check, a wait timeout, a step error) stops every cursor. Two cursors
+    may not use the same resource while both run (``BP0114``): one writer per LA pin, one cursor a bus, a
+    rail, the DAC path. ``monitor()`` inside a task and ``mark_steps`` with tasks are not supported yet. Needs
+    pod firmware with ``sequence_tasks``."""
+    _only_on_the_pod("task")
 
 
 def monitor(condition: Any, every: Optional[float] = None, on_fail: str = "fault", confirm: int = 1,

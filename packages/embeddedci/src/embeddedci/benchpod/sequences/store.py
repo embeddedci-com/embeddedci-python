@@ -20,7 +20,7 @@ from ..errors import BenchPodError
 from .checks import CheckResult
 from .measure import SequenceCapture
 from .result import (LinkReport, MaxDurationEntry, MonitorStats, SafeStateReport, SequenceCheck, SequenceFault,
-                     SequenceResult, SequenceStep, SequenceTiming, FpgaTiming, FpgaBroken, YieldInfo, StartOn, StepsTruncated, TriggerOut)
+                     SequenceResult, SequenceStep, SequenceTask, StepRef, SequenceTiming, FpgaTiming, FpgaBroken, YieldInfo, StartOn, StepsTruncated, TriggerOut)
 
 __all__ = ["save_result", "load_result", "dump_result", "FORMAT", "VERSION"]
 
@@ -47,6 +47,7 @@ def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]
         "steps_truncated": r.steps_truncated.to_saved() if r.steps_truncated is not None else None,
         "capture": r.capture.to_saved() if r.capture is not None else None,
         "monitors": [_plain(m) for m in r.monitors], "safe_state": _plain(r.safe_state) if r.safe_state else None,
+        "tasks": [_plain(t) for t in r.tasks],
         "link": _plain(r.link) if r.link else None, "max_duration": [_plain(m) for m in r.max_duration],
     }
     if with_attempts:
@@ -115,11 +116,18 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
         names = {f.name for f in dataclasses.fields(cls) if f.init}
         return cls(**{k: v for k, v in d.items() if k in names})
 
+    def build_step(d: Mapping[str, Any]) -> SequenceStep:
+        step = build(SequenceStep, d)
+        if isinstance(step.collided_with, Mapping):
+            step.collided_with = StepRef(task=int(step.collided_with.get("task") or 0),
+                                         i=int(step.collided_with.get("i") or 0))
+        return step
+
     r = SequenceResult(
         status=str(doc.get("status", "done")), value=doc.get("value"), verdict=str(doc.get("verdict", "passed")),
         verdict_reason=str(doc.get("verdict_reason") or ""), attempt=int(doc.get("attempt", 1) or 1),
         run_id=int(doc.get("run_id", 0) or 0), mark_steps=doc.get("mark_steps"),
-        steps=[build(SequenceStep, s) for s in doc.get("steps") or []],
+        steps=[build_step(s) for s in doc.get("steps") or []],
         faults=[build(SequenceFault, f) for f in doc.get("faults") or []],
         checks=[build(SequenceCheck, c) for c in doc.get("checks") or []],
         timing=_build_timing(doc["timing"]) if doc.get("timing") else None,
@@ -131,6 +139,7 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
                          if isinstance(doc.get("steps_truncated"), Mapping) else None),
         capture=SequenceCapture.from_saved(doc["capture"]) if doc.get("capture") else None,
         monitors=[build(MonitorStats, m) for m in doc.get("monitors") or []],
+        tasks=[build(SequenceTask, t) for t in doc.get("tasks") or []],
         safe_state=build(SafeStateReport, doc["safe_state"]) if doc.get("safe_state") else None,
         link=build(LinkReport, doc["link"]) if doc.get("link") else None,
         max_duration=[build(MaxDurationEntry, m) for m in doc.get("max_duration") or []],

@@ -4,6 +4,16 @@
 
 Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
 
+- Tasks (phase 5b; needs pod firmware with the `sequence_tasks` feature, features table revision 37, else
+  `UnsupportedFeatureError` before anything is sent): `with task(name="...", join=False):` runs a block of the body on
+  its own cursor next to the body, at most 3 a sequence. The name `task` is in `embeddedci.benchpod.pod` and
+  `embeddedci.benchpod`. The result has `r.tasks` (`SequenceTask`: `task`, `name`, `line`, `start`, `end`, `outcome`
+  `done`, `cancelled` or `failed`), `step.task` and `step.collided_with` (`StepRef`), `fault.task`,
+  `r.task_named()` and `r.task_steps()`; `r.timeline()` gets a task column. Two cursors sharing a resource is `BP0114`,
+  raised as the new `SequenceResourceError` at the user's line (also from `fn.check()`, `fn.timeline()` and
+  `fn.simulate()`). `fn.timeline()` shows `tasks` (`PlannedTask`) and `conflicts_possible` (`PossibleConflict`).
+  `fn.simulate()` runs tasks as cursors on the virtual clock (start, join, cancel, a failing task). The bundled
+  features table (revision 37) and sequence engine are synced from the firmware. See "Tasks" in `docs/sequences.md`.
 - `fn.simulate(*args, inputs=, replies=, wiring=)` runs an `@on_pod` function without a pod: the pod's compiler plans
   it (the sequence engine, `pip install 'embeddedci[sequences]'`), then a model of the pod's executor runs it on a
   virtual clock against scripted inputs (pin and ADC values over time, UART bytes, CAN frames) and returns a normal

@@ -161,7 +161,7 @@ from .errors import (
 from .detect import DetectFinding, DetectResult
 from . import pod
 from .pod import (A, Hz, MHz, V, at, check, deadline, fail, kHz, mA, monitor, mV, ms, ns, s, safe_state,  # noqa: F401
-                  setup, sleep, uA, us)
+                  setup, sleep, task, uA, us)
 from .sequences import (
     BenchPodFaultWarning,
     CaptureSpec,
@@ -201,6 +201,11 @@ from .sequences import (
     LinkReport,
     MaxDurationEntry,
     PlannedMonitor,
+    PlannedTask,
+    PossibleConflict,
+    SequenceTask,
+    StepRef,
+    SequenceResourceError,
     TriggerOut,
     on_pod,
     on_pod_source,
@@ -548,6 +553,11 @@ __all__ = [
     "LinkReport",
     "MaxDurationEntry",
     "PlannedMonitor",
+    "PlannedTask",
+    "PossibleConflict",
+    "SequenceTask",
+    "StepRef",
+    "SequenceResourceError",
     "SequenceCompileError",
     "SequenceScheduleError",
     "SequenceLevelError",
