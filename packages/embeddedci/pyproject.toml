@@ -42,9 +42,10 @@ cloud = ["websocket-client>=1.6"]
 # AI Vision boards, AIVision("discover")).
 # Kept optional so headless CI (cloud/explicit path, multicast often blocked) stays lean.
 discovery = ["zeroconf>=0.131"]
-# Offline checks of timed sequences (`fn.check()`, `fn.timeline()`): the pod's compiler built as
-# WebAssembly, run in this process. Calling a sequence on a pod never needs it.
-offline = ["wasmtime>=25"]
+# The sequence engine for timed sequences: the pod's compiler built as WebAssembly, run in this
+# process. `fn.check()`, `fn.timeline()`, `fn.simulate()` and matching a capture to the steps use it;
+# running a sequence on a pod works without it.
+sequences = ["wasmtime>=25"]
 # YAML sensor definitions read by PyYAML (with the YAML 1.2 rules); without it a built-in reader
 # covers what definitions use.
 yaml = ["pyyaml>=6.0"]

@@ -1,6 +1,6 @@
 """Measured runs (capture=): the option, reading the capture back, matching steps to edges and frames,
 the checks, verdicts, tolerances, retry and saved runs. A fake pod returns synthetic captures; the
-planned requests are put in place of the offline engine's plan, so these tests need no wasmtime."""
+planned requests are put in place of the sequence engine's plan, so these tests need no wasmtime."""
 
 from __future__ import annotations
 
@@ -302,7 +302,7 @@ def test_without_the_engine_the_capture_is_kept_but_steps_are_not_measured(monke
     pod, bp = make()
     monkeypatch.setattr(seq_core, "_plan_steps", lambda *a, **k: [])
     arm(pod, {3: [(0.0, 1)]})
-    with pytest.warns(BenchPodFaultWarning, match="offline engine"):
+    with pytest.warns(BenchPodFaultWarning, match="sequence engine"):
         r = pulse(bp)
     assert r.capture.has_la and r.steps[0].measured is None
 

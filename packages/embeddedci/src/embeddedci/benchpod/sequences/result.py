@@ -1240,7 +1240,7 @@ class PlannedStep:
 
 @dataclass
 class Timeline:
-    """The planned steps and times of a function for given arguments, from the offline engine."""
+    """The planned steps and times of a function for given arguments, from the sequence engine."""
 
     steps: List[PlannedStep] = field(default_factory=list)
     refusals: List[Dict[str, Any]] = field(default_factory=list)

@@ -1,7 +1,7 @@
-"""The offline engine: the pod's sequence compiler built as WebAssembly, run with ``wasmtime``.
+"""The sequence engine: the pod's sequence compiler built as WebAssembly, run with ``wasmtime``.
 
 ``fn.check()`` and ``fn.timeline()`` use it to compile a function and plan its times without a
-pod, with the same code the pod runs. It is optional: ``pip install 'embeddedci[offline]'``.
+pod, with the same code the pod runs. It is optional: ``pip install 'embeddedci[sequences]'``.
 Calling a function on a pod never needs it.
 
 The calling convention is the sensor engine's (benchpod-firmware ``stm32h563/wasm/``): the host
@@ -27,7 +27,7 @@ from typing import Any, Dict, Mapping, Optional, Union
 from ..errors import BenchPodError
 
 #: The install hint every missing-engine error carries.
-INSTALL_HINT = "pip install 'embeddedci[offline]'"
+INSTALL_HINT = "pip install 'embeddedci[sequences]'"
 #: Run options the offline plan does not take (phase 5b: the pod's executor acts on them while it runs).
 _EXECUTOR_OPTIONS = frozenset({"link_timeout_ms", "max_misses", "miss_ignore", "safe_state_on"})
 #: File names tried in the package, in order.
@@ -35,7 +35,7 @@ WASM_NAMES = ("sensor_def.wasm",)
 
 
 class EngineUnavailableError(BenchPodError):
-    """The offline engine cannot be used: wasmtime is not installed, or this SDK has no WASM file."""
+    """The sequence engine cannot be used: wasmtime is not installed, or this SDK has no WASM file."""
 
 
 def _wasmtime() -> Any:
@@ -43,7 +43,7 @@ def _wasmtime() -> Any:
         import wasmtime  # type: ignore[import-not-found]
     except ImportError as exc:
         raise EngineUnavailableError(
-            f"this needs the offline engine, which runs on wasmtime: {INSTALL_HINT}. "
+            f"this needs the sequence engine, which runs on wasmtime: {INSTALL_HINT}. "
             "Calling the function on a pod does not need it.") from exc
     return wasmtime
 

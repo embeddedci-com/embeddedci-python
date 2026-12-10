@@ -294,7 +294,7 @@ def test_trigger_out_outside_a_sequence_says_where_it_belongs():
 # -- the offline plan on the real compiler ---------------------------------------------------
 
 needs_engine = pytest.mark.skipif(importlib.util.find_spec("wasmtime") is None,
-                                  reason="the offline engine needs wasmtime")
+                                  reason="the sequence engine needs wasmtime")
 
 WIRING = Wiring.coerce({"version": 2, "signals": [
     {"name": "A", "la": 3, "direction": "output"}, {"name": "B", "la": 4, "direction": "output"},

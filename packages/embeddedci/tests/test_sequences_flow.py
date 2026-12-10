@@ -23,7 +23,7 @@ from seq_capture import RATE, T0, merge, report, words
 from seq_fake import SeqPod
 
 needs_engine = pytest.mark.skipif(importlib.util.find_spec("wasmtime") is None,
-                                  reason="the offline engine needs wasmtime")
+                                  reason="the sequence engine needs wasmtime")
 
 WIRING = {"version": 2, "la_mv": 3300, "uart_rx": 3, "uart_tx": 4, "uart_baud": 57600, "supply": "5v",
           "signals": [{"name": "WAKE", "la": 13, "direction": "output"},
@@ -430,7 +430,7 @@ def test_every_occurrence_of_a_looped_step_is_measured(monkeypatch):
         step(4, iter="x")
 
 
-# -- the offline engine (the pod's own compiler) -----------------------------------------------------------------
+# -- the sequence engine (the pod's own compiler) -----------------------------------------------------------------
 
 @needs_engine
 def test_check_compiles_the_whole_flow_language():

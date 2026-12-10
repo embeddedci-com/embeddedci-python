@@ -5,7 +5,7 @@
 Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
 
 - `fn.simulate(*args, inputs=, replies=, wiring=)` runs an `@on_pod` function without a pod: the pod's compiler plans
-  it (the offline engine, `pip install 'embeddedci[offline]'`), then a model of the pod's executor runs it on a
+  it (the sequence engine, `pip install 'embeddedci[sequences]'`), then a model of the pod's executor runs it on a
   virtual clock against scripted inputs (pin and ADC values over time, UART bytes, CAN frames) and returns a normal
   `SequenceResult` with `simulated` set. Control flow, waits, deadlines, polled waits, monitors, `safe_state`,
   `max_duration`, the run's timeout, checks and the fault policy behave as on the pod; steps take no time, so the
@@ -54,7 +54,7 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
 - Compile errors raise `SequenceCompileError` and point at your file and line, in the traceback and
   in the pytest report.
 - `fn.check()` and `fn.timeline()` compile and plan without a pod, through the pod's compiler built as
-  WebAssembly. They need the optional extra `pip install 'embeddedci[offline]'` (wasmtime).
+  WebAssembly. They need the optional extra `pip install 'embeddedci[sequences]'` (wasmtime).
 - `with benchpod.sequence() as seq:` records SDK calls and runs them as one sequence; `seq.source`
   shows the text.
 - A fault policy for what fails a test: categories, owners (bench or DUT), actions `fail`, `warn`,
@@ -97,7 +97,7 @@ revision 31). See "Timing levels" in `docs/sequences.md`.
 - Steps with no `sleep` or `at` between them chain (the pod moves the later one after the earlier one's write):
   `chained` on the step and on the planned step.
 - Synced from the firmware: builtins table (`trigger_out`), WebAssembly compiler, error catalog (`BP0110`,
-  `BP0111`, `gate_code`), features table revision 31. The offline engine's `plan()` takes the run options.
+  `BP0111`, `gate_code`), features table revision 31. The sequence engine's `plan()` takes the run options.
 
 Timed sequences, phase 4: hard timing (needs pod firmware with the `sequence_hard` feature, features
 revision 33, and gateware 70 or later). See "Hard timing" in `docs/sequences.md`.

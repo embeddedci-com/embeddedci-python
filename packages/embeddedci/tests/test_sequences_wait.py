@@ -22,7 +22,7 @@ from embeddedci.benchpod.sequences.wire import run_options, start_on_option
 from seq_fake import SeqPod
 
 needs_engine = pytest.mark.skipif(importlib.util.find_spec("wasmtime") is None,
-                                  reason="the offline engine needs wasmtime")
+                                  reason="the sequence engine needs wasmtime")
 
 
 @pytest.fixture(autouse=True)

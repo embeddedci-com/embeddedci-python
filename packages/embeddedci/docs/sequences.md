@@ -94,7 +94,7 @@ def f(bp): ...
 * `async_`: `True` starts the run and polls it, `False` waits for one reply, `None` (default)
   picks. A run planned to take more than 2 s (5 s over the cloud) is started and polled, so Ctrl-C
   aborts it on the pod at once (`finally` runs, and the SDK waits briefly for it). The plan comes
-  from the offline engine when it is installed; without it the `timeout` decides, and a run with
+  from the sequence engine when it is installed; without it the `timeout` decides, and a run with
   neither is one request. A short run is one request. An interrupt during a one-request run sends
   `abort`, but the pod handles it after that run ends. On the cloud a function without a `timeout`
   is polled.
@@ -753,7 +753,7 @@ print(tl)
 
 `check()` and `timeline()` run the pod's compiler as WebAssembly in your process (the SDK carries
 the file, `sequences/sensor_def.wasm`; `sensor_def.wasm.json` beside it records the firmware commit
-it was built from). They need the optional engine: `pip install 'embeddedci[offline]'`. Without it
+it was built from). They need the optional engine: `pip install 'embeddedci[sequences]'`. Without it
 they raise `EngineUnavailableError` with that hint. Calling a function on a pod never needs it.
 `timeline(*args, wiring=None, **kwargs)` takes the function's arguments and, optionally, a
 `Wiring` to resolve names against (without one, a name that is not a number is an error). It
@@ -974,8 +974,8 @@ supply settled in time, or that the device answered within a limit.
 
 Measured runs need pod firmware with the `sequence_capture` feature; `capture=` on a pod without it
 raises `UnsupportedFeatureError` before anything is sent (check with
-`benchpod.supports("sequence_capture")`). Matching steps to the capture needs the offline engine
-(`pip install 'embeddedci[offline]'`), which plans each step's pin and data; without it the capture
+`benchpod.supports("sequence_capture")`). Matching steps to the capture needs the sequence engine
+(`pip install 'embeddedci[sequences]'`), which plans each step's pin and data; without it the capture
 and the signal checks still work, `measured` stays `None`, and a `capture` fault says so.
 
 ```python

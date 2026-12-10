@@ -44,7 +44,7 @@ __all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "
 
 
 class SequenceCompileError(BenchPodError):
-    """The pod (or the offline engine) could not compile the function. ``filename``, ``line`` and
+    """The pod (or the sequence engine) could not compile the function. ``filename``, ``line`` and
     ``col`` point into your source (1-based); ``fix`` says what to do instead. The traceback ends at
     that line of your file, so pytest shows it."""
 
@@ -379,9 +379,9 @@ class OnPodFunction:
     # -- offline ------------------------------------------------------------------------
 
     def check(self) -> SequenceInfo:
-        """Compile with the offline engine, without a pod: raises :class:`SequenceCompileError` at
+        """Compile with the sequence engine, without a pod: raises :class:`SequenceCompileError` at
         the bad line, returns the parameters and step count. Needs ``pip install
-        'embeddedci[offline]'``."""
+        'embeddedci[sequences]'``."""
         __tracebackhide__ = True
         doc = load_engine().compile(self._program.source, self._program.line_offset)
         _raise_if_error(doc, self._program)
@@ -394,7 +394,7 @@ class OnPodFunction:
         names are resolved against. The function's timing options (``require``, ``trigger_out``,
         ``mark_steps``, ``allow_overlap``) apply: the plan shows each step's timing level, resource
         and effect time, and raises :class:`SequenceScheduleError` or :class:`SequenceLevelError` for
-        a program the pod would refuse at prepare. Needs ``pip install 'embeddedci[offline]'``.
+        a program the pod would refuse at prepare. Needs ``pip install 'embeddedci[sequences]'``.
         Print it for a table."""
         __tracebackhide__ = True
         arguments = self._program.bind(args, kwargs)
@@ -433,7 +433,7 @@ class OnPodFunction:
         no capture, and :meth:`SequenceResult.assert_timing` refuses it. The function's fault policy applies as in
         a real call (a failing fault raises, with ``err.result``); retries do not run. Raises
         :class:`SequenceSimulationError` for an input the program needs and ``inputs`` lacks. Needs ``pip
-        install 'embeddedci[offline]'``."""
+        install 'embeddedci[sequences]'``."""
         __tracebackhide__ = True
         from .simulate import Simulation
 
@@ -917,7 +917,7 @@ _plans: Dict[Tuple[str, str], Optional[float]] = {}
 
 def _planned_seconds(program: Program, args: Mapping[str, Any], names: Mapping[str, str],
                      options: Optional[Mapping[str, Any]] = None) -> Optional[float]:
-    """The planned length of the body, seconds, from the offline engine when this install has one
+    """The planned length of the body, seconds, from the sequence engine when this install has one
     (None when not: the run then goes by its ``timeout``). Cached per program, arguments and wiring."""
     import json
 
@@ -941,7 +941,7 @@ _PIN_KEYS = ("la", "dir_la", "sck", "mosi", "miso", "cs", "sda", "scl")
 
 def _plan_steps(program: Program, args: Mapping[str, Any], names: Mapping[str, str],
                 options: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """The planned steps of the program (each step's call and request) from the offline engine; empty
+    """The planned steps of the program (each step's call and request) from the sequence engine; empty
     when this install has none. Kept in the result so steps can be matched to the capture, also later."""
     import json
 
@@ -1269,8 +1269,8 @@ def _evaluate(bp: Any, result: SequenceResult, program: Program) -> None:
                                                                               f"failed: {exc}"))
             else:
                 result.faults.append(SequenceFault(
-                    cat="capture", message="step times were not measured: that needs the offline engine "
-                                           "(pip install 'embeddedci[offline]'); the capture is in r.capture"))
+                    cat="capture", message="step times were not measured: that needs the sequence engine "
+                                           "(pip install 'embeddedci[sequences]'); the capture is in r.capture"))
     _check_tolerances(result, program)
 
 
