@@ -227,7 +227,7 @@ def test_a_schedule_conflict_is_a_program_error_at_the_steps_line():
     assert isinstance(e, SequenceCompileError) and e.code == "BP0110"
     assert (e.step, e.other, e.resource) == (1, 0, "fpga")
     assert e.filename == __file__ and e.line == blip.line_offset + 5
-    assert "collides with step 0 on fpga" in str(e) and "allow_overlap=True" in str(e)
+    assert "too close" in str(e) and "allow_overlap=True" in str(e)
     assert traceback.extract_tb(e.__traceback__)[-1].filename == __file__
     assert traceback.extract_tb(e.__traceback__)[-1].lineno == blip.line_offset + 5
 
@@ -312,7 +312,7 @@ def test_the_timeline_reports_a_schedule_conflict_at_its_line():
         tight.plan(wiring=WIRING)
     e = ei.value
     assert (e.step, e.other, e.resource) == (2, 0, "fpga") and e.line == tight.line_offset + 5
-    assert e.filename == __file__ and "collides with step 0 on fpga" in str(e) and e.code == "BP0110"
+    assert e.filename == __file__ and "come 1 us apart" in str(e) and "need 17 us" in str(e) and e.code == "BP0110"
     assert traceback.extract_tb(e.__traceback__)[-1].lineno == tight.line_offset + 5
 
     @on_pod(allow_overlap=True)

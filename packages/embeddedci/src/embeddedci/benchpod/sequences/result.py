@@ -428,17 +428,18 @@ class SequenceFault:
                    code=str(d.get("code", "") or ""), guarantee_broken=d.get("guarantee_broken") is True,
                    raw=dict(d))
 
+    def describe(self, wiring_names: Optional[Mapping[str, str]] = None, path: str = "") -> str:
+        """The fault in one line, in the test's words: the line, the category and the message, with times in
+        natural units and the pin names of the wiring (``READY (LA4)``)."""
+        from .messages import polish
+
+        where = (f"{path}:{self.line}: " if path else f"line {self.line}: ") if self.line else ""
+        task = f" (task {self.task})" if self.task != "body" else ""
+        code = f"{self.code} " if self.code else ""
+        return f"{where}{self.category}{task}: {code}{polish(self.message, wiring_names)}".rstrip(": ")
+
     def __str__(self) -> str:
-        where = []
-        if self.step is not None:
-            where.append(f"step {self.step}")
-        if self.line:
-            where.append(f"line {self.line}")
-        if self.task != "body":
-            where.append(f"task {self.task}")
-        head = f"{self.category}" + (f" ({', '.join(where)})" if where else "")
-        code = f" {self.code}:" if self.code else ":"
-        return f"{head}{code} {self.message}".rstrip(":").rstrip()
+        return self.describe()
 
 
 @dataclass

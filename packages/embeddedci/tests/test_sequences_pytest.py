@@ -61,8 +61,8 @@ def test_dut(bp, pod):
 ''')
     res = run(pytester)
     res.assert_outcomes(failed=1)
-    res.stdout.fnmatch_lines(["*> *bp.can.write(1, b\"\")*", "*E *SequenceFaultError*", "*bus*NACK*",
-                              "test_seq.py:6: SequenceFaultError"])
+    res.stdout.fnmatch_lines(["*> *bp.can.write(1, b\"\")*", "*E *SequenceFaultError: test_seq.py:6: bus: NACK*", "*device fault*",
+                              "test_seq.py:6: *SequenceFaultError"])
 
 
 def test_bench_fault_is_an_error_not_a_failure(pytester):

@@ -35,7 +35,8 @@ from ..errors import BenchPodError, FirmwareError, PodBusyError, DeviceBusyError
 from . import faults as _faults
 from .engine import load_engine
 from .faults import Resolver
-from .names import SequenceWordError, pod_words, translate
+from .messages import level_fix, polish, schedule_message
+from .names import SequenceWordError, translate
 from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
 from .result import Plan, SequenceFault, SequenceResult
 from .wire import (AUTO, LEVEL_NOT_MET, NO_PROGRAM, RESOURCE_SHARED, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
@@ -483,7 +484,7 @@ class OnPodFunction:
         :class:`SequenceSimulationError` for an input the program needs and ``inputs`` lacks. Needs ``pip
         install 'embeddedci[sequences]'``."""
         __tracebackhide__ = True
-        from .simulate import Simulation
+        from .simulate import Simulation, SequenceSimulationError
 
         arguments = self._program.bind(args, kwargs)
         w: Dict[str, Any] = wiring_map(wiring) if wiring is not None else {}
@@ -497,7 +498,13 @@ class OnPodFunction:
         _raise_if_error(doc, self._program)
         sim = Simulation(self._program.source, doc, arguments, wiring=w, inputs=inputs, replies=replies,
                          options=self.options, timeout=self.timeout, line_offset=shift)
-        result = SequenceResult.from_json(sim.run(), source=self._program.source)
+        try:
+            run_doc = sim.run()
+        except SequenceSimulationError as exc:
+            # the simulator counts lines in the program text: say the user's file line
+            text = re.sub(r"\bline (\d+)\b", lambda m: f"line {int(m.group(1)) + shift}", str(exc), count=1)
+            raise SequenceSimulationError(text) from None
+        result = SequenceResult.from_json(run_doc, source=self._program.source)
         result.simulated = True
         result.name, result.args, result.wiring_names = self._program.name, dict(arguments), dict(w)
         result.options = dict(self.options)
@@ -572,22 +579,34 @@ def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
 
 def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileError:
     filename, line = program.where(exc.line)
-    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=pod_words(exc.fix),
+    message, fix = exc.message, exc.fix
+    if message.count("`") % 2 == 1 and fix.startswith("`"):
+        # the engine split one sentence at its closing backtick: put it back together
+        message, fix = message + fix, ""
+    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=polish(fix),
                               code=exc.code)
     v = exc.values
     if exc.name == SCHEDULE_CONFLICT:
-        return SequenceScheduleError(pod_words(exc.message), step=_int(v.get("step")), other=_int(v.get("other")),
+        message, kw["fix"] = schedule_message(v)
+        return SequenceScheduleError(message, step=_int(v.get("step")), other=_int(v.get("other")),
                                      resource=str(v.get("resource") or ""), **kw)
     if exc.name == RESOURCE_SHARED:
         other_line = v.get("other_line")
+        who = lambda t: "the body" if t in ("", "body") else f"task {t}"        # noqa: E731
+        other_line_no = v.get("other_line")
+        message = (f"{who(str(v.get('task') or ''))} and {who(str(v.get('other_task') or ''))} both use "
+                   f"{v.get('resource')}"
+                   + (f" (lines {line} and {other_line_no})" if other_line_no else "")
+                   + ": only one of them may while both run")
         return SequenceResourceError(
-            exc.message, step=_int(v.get("step")), other=_int(v.get("other")), resource=str(v.get("resource") or ""),
+            message, step=_int(v.get("step")), other=_int(v.get("other")), resource=str(v.get("resource") or ""),
             task=str(v.get("task") or ""), other_task=str(v.get("other_task") or ""),
             other_line=other_line if isinstance(other_line, int) and not isinstance(other_line, bool) else 0, **kw)
     if exc.name == LEVEL_NOT_MET:
-        return SequenceLevelError(exc.message, step=_int(v.get("step")), level=str(v.get("level") or ""),
+        kw["fix"] = level_fix(str(v.get("required") or ""))
+        return SequenceLevelError(polish(exc.message), step=_int(v.get("step")), level=str(v.get("level") or ""),
                                   required=str(v.get("required") or ""), **kw)
-    return SequenceCompileError(pod_words(exc.message), **kw)
+    return SequenceCompileError(polish(message), **kw)
 
 
 def _int(v: Any) -> int:

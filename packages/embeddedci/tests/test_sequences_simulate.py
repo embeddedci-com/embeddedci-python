@@ -90,7 +90,7 @@ def test_an_edge_before_the_wait_does_not_count():
 def test_a_failed_check_is_a_check_fault():
     r, err = _sim(pulse_and_ack, inputs={"READY": [(0, 0), (3 * ms, 1), (3.05 * ms, 0)]})
     assert err is not None
-    assert r.faults[0].category == "check" and r.faults[0].message == "check failed: READY high after the ack"
+    assert r.faults[0].category == "expect" and r.faults[0].message == "READY high after the ack" and len(r.faults) == 1
     assert r.checks[0].ok is False
 
 
