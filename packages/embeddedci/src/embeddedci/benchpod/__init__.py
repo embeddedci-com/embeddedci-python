@@ -160,7 +160,7 @@ from .errors import (
 )
 from .detect import DetectFinding, DetectResult
 from . import pod
-from .pod import A, Hz, MHz, V, at, check, fail, kHz, mA, mV, ms, ns, s, setup, sleep, uA, us  # noqa: F401
+from .pod import A, Hz, MHz, V, at, check, deadline, fail, kHz, mA, mV, ms, ns, s, setup, sleep, uA, us  # noqa: F401
 from .sequences import (
     BenchPodFaultWarning,
     CaptureSpec,
@@ -190,7 +190,10 @@ from .sequences import (
     FpgaTiming,
     SequenceTimingError,
     StartOn,
+    StepStats,
+    StepsTruncated,
     Timeline,
+    FlowStep,
     TriggerOut,
     on_pod,
     on_pod_source,
@@ -529,7 +532,10 @@ __all__ = [
     "FpgaTiming",
     "StartOn",
     "TriggerOut",
+    "StepStats",
+    "StepsTruncated",
     "Timeline",
+    "FlowStep",
     "SequenceCompileError",
     "SequenceScheduleError",
     "SequenceLevelError",

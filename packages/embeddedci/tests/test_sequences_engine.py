@@ -98,7 +98,7 @@ def test_a_syntax_error_in_a_function_points_at_the_users_file():
 def test_the_wiring_map_names_roles_signals_and_the_supply():
     w = Wiring.coerce({"version": 2, "uart_rx": 3, "supply": "5v", "signals": [
         {"name": "WAKE", "la": 5, "direction": "output"}]})
-    assert wiring_map(w) == {"uart_rx": "LA3", "WAKE": "LA5", "supply": "5v"}
+    assert wiring_map(w) == {"uart_rx": "LA3", "WAKE": "LA5", "supply": "5v", "uart_baud": "115200"}
     assert wiring_map(w.to_dict()) == wiring_map(w) and wiring_map(None) == {}
 
 
@@ -139,7 +139,7 @@ def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
     import re
 
     text = (Path(__file__).parent.parent / "docs" / "sequences.md").read_text()
-    wiring = Wiring.coerce({"version": 2, "supply": "3v3", "signals": [
+    wiring = Wiring.coerce({"version": 2, "supply": "3v3", "uart_rx": 5, "uart_tx": 6, "signals": [
         {"name": n, "la": i, "direction": "output"} for i, n in enumerate(("WAKE", "BOOT0", "NRST", "READY"), 1)]})
     seen = 0
     for block in re.findall(r"```python\n(.*?)```", text, re.S):

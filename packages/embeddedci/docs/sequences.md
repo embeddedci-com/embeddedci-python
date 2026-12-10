@@ -121,17 +121,19 @@ A sequence is a strict subset of Python: one function whose body has
   `replay`, `wait_for_level`, ...) are listed in its `not_available` with the reason.
 * `sleep(1 * ms)` and `at(5 * ms)` (an absolute time since the start of the body; it must not go
   backwards)
-* `x = expr` with numbers and strings, `check(cond, "message")`, `fail("message")`, one `return`
+* `x = expr` with numbers and strings, `check(cond, "message")`, `fail("message")`, `return`
 * `with setup():` and `try` / `finally`
+* control flow (pod firmware with `sequence_flow`): `if` / `elif` / `else`, `for i in range(...)`, `while` inside
+  `with deadline(T):`, `break`, `continue`, variables and bit operators: see [Control flow](#control-flow)
 * units: `s ms us ns V mV A mA uA Hz kHz MHz`, plain numbers in seconds, volts, amps and hertz
 
-The names `sleep`, `at`, `check`, `fail`, `setup` and the units live in `embeddedci.benchpod.pod`
+The names `sleep`, `at`, `check`, `fail`, `setup`, `deadline` and the units live in `embeddedci.benchpod.pod`
 and can be imported from `embeddedci.benchpod`. They exist so editors and linters are happy;
 calling one outside a sequence raises an error that points to `@on_pod`. (`import *` does not
 import them, so it does not shadow your own `s`, `V` or `check`.)
 
-`if`, `for`, `while`, `import`, `class`, `lambda`, `time.sleep` and a name that is not a parameter
-are compile errors. A few commands run at the `bounded` timing level (see
+`import`, `class`, `lambda`, `time.sleep`, a `while` outside `with deadline(...)` and a name that is not a
+parameter or assigned are compile errors. A few commands run at the `bounded` timing level (see
 [Timing levels](#timing-levels)); every other command runs whole at its deadline. Before anything
 moves the pod checks every step against the same gates a single command meets (tier, leases,
 analog board, DAC limits). A step the program gets wrong (a bad argument, a name the wiring does
@@ -404,6 +406,165 @@ default LA channels of a capture include each wait's pin (and `start_on`'s, wher
 pin, edge and timeout in the `note` column, and the steps after it at their reaction time (`after_edge`),
 without a pod. A `start_on` pin the wiring lacks stands in for a free channel.
 
+## Control flow
+
+A sequence can decide on the pod, on its own clock, without a round trip to the PC. Needs pod firmware with the
+`sequence_flow` feature (features revision 35; an older pod is refused before anything is sent, with the
+feature's name). The SDK sends the source as you wrote it: the pod's compiler does the work, so `fn.check()`
+and the pytest report show its errors at your line.
+
+```python
+from embeddedci.benchpod import on_pod, sleep, ms, us, fail
+from embeddedci.benchpod.pod import deadline
+
+@on_pod
+def ramp_check(bp, n=20):
+    try:
+        for i in range(n):                          # bounds known before the run
+            bp.gpio("LA13").pulse(5 * us, 1)
+            sleep(10 * ms)                          # the period: 10 ms, kept by the loop
+        if bp.adc_read("ext") > 1.5:                # the read runs as its own step first
+            bp.dac_output("3v3", 1.0)
+        elif bp.gpio("READY").read() == 0:
+            fail("not ready")
+        else:
+            return 0
+        with deadline(50 * ms, fault=True):         # while runs only inside a deadline
+            while bp.gpio("READY").read() == 0:
+                sleep(100 * us)
+        bp.wait_for(bp.adc_read("ext") > 1.2, timeout=20 * ms, every=200 * us)
+        return 1
+    finally:
+        bp.dac_output("3v3", 0)
+```
+
+* **`if` / `elif` / `else`** on any expression. A read of the pod in a condition (`bp.adc_read(...)`,
+  `bp.gpio(pin).read()`, any call that returns a value) runs as its own step just before the decision.
+* **`for`** over `range(stop)` or `range(start, stop[, step])` with whole numbers known before the run (constants
+  and parameters). A run makes at most 10000 loop iterations in all (nested loops multiply) and loops nest 4
+  deep. The loop variable is a number in expressions and checks.
+* **`while`** only inside `with deadline(T[, fault=True]):`, so every sequence ends in a known time. When the
+  deadline runs out the run goes on after the block; with `fault=True` it is a `deadline` fault (the body
+  stops, `finally` runs). `T` counts from the block's place on the timeline; deadlines nest 4 deep.
+  `deadline` is in `embeddedci.benchpod.pod` (and `embeddedci.benchpod`); it only exists for editors, like `sleep`.
+* **`break`** and **`continue`** work in both loops (not across a `with deadline` block); **`return`** may appear
+  anywhere in the body or `finally`.
+* **Variables.** A name assigned inside a block (or before it and again inside) is a variable of up to 16
+  numbers: `n = n + 1` in a loop counts. Bit operators `& | ^ ~ << >>` work on whole numbers.
+* **Arguments computed during the run.** A number argument may use the loop variable, a variable or a read
+  result (`bp.gpio(13).pulse(i * us)`): the pod writes the request just before the step, so that step runs
+  `best_effort` (`require="bounded"` refuses it). Pins, text, bytes and lists must be known before the run.
+* Not yet: `at()` after or inside a block (use `sleep()`), and a `sleep()` whose time is only known during the run.
+
+**Time.** Flow steps take no time on the plan. Every jump (the next iteration, the end of an `if` arm, a
+`break`) moves the timeline so the step it lands on keeps its planned time from the jump: the loop above pulses
+every 10 ms with no drift, and `hard` steps stay on the FPGA's clock. The pod decides once the steps before the
+decision are done; a step planned less than **20 us** after that moves later and says `after_decision`.
+`require="bounded"` and `require="hard"` refuse such a step (`SequenceLevelError`): put a `sleep(20 * us)`
+before it. When a decision itself comes late (a slow read before it) the pod moves the timeline instead of
+running the next step late: that step's `late` stays small, its `planned` moves, and `result.timing` counts it
+in `late_decisions` and `late_decision_max`.
+
+**Polled waits.** `bp.wait_for(condition, timeout=T, every=E)` reads until the condition is true: every `E`
+(default **100 us** when the condition reads the ADC, **10 us** otherwise). `timeout` is required and its
+expiry is a `wait_timeout` fault. The entry of a wait that was met has `edge_time`: the time of the read that met
+it. The edge form `bp.wait_for(rising(pin), timeout=...)` is unchanged ([Waiting for an edge](#waiting-for-an-edge)).
+
+**The result.** `r.steps` lists every occurrence of a step:
+
+```python
+r = ramp_check(benchpod, n=3)
+for s in r.steps:
+    print(s.static, s.iter, s.planned, s.late, s.after_decision, s.data)
+# 4 (0,) 0.0 3e-06 False None        step 4 of the program, the first pass of its loop
+# 4 (1,) 0.01 2e-06 False None
+```
+
+* `step.static` (the same as `step.i`) is the step's index in the program; `step.iter` is a tuple of the
+  iteration numbers of the loops around it, outermost first (a `while` counts its passes from 0 like a `for`).
+  `r.occurrences(4)` (or `r.occurrences("gpio.pulse")`) lists one step's occurrences, `r.deadlines` the
+  deadline entries and `r.waits` the wait entries.
+* `planned`, `issued`, `end` and `late` are on the run's own timeline, from the body's t0; the planned time is
+  the one of that occurrence, so `late` is measured against it. `step.anchor` (seconds, 0 when not) is how far
+  jumps and late decisions moved the timeline before that occurrence: its offset in the program is
+  `planned - anchor`. `step.after_decision` is set for a step moved by the 20 us rule.
+* `step.data` carries a read's value (`{"value": 1.6}`) or the reply of a call (`bp.power_status()`), each pass
+  its own (the pod keeps at most 2 KB of them a run).
+* A `with deadline` block and a polled `bp.wait_for(condition)` are entries of their own, `step.is_deadline` and
+  `step.is_wait` (`wait_kind` `"poll"`), with `waited` (seconds) and `expired`. A step in a branch that was not
+  taken is not listed.
+* The pod lists the first **128** occurrences, in the order they finished, then each step's last one. Past that,
+  `r.steps_truncated` (`StepsTruncated`) has `dropped` and, for every step that ran more than once, `per_step`
+  (`StepStats`: `count`, `faults`, `late_min`, `late_max`, `late_mean`; `r.steps_truncated.stats(4)`). When the
+  listed occurrences do not fit in the reply, `r.steps_cut` says how many at the end are left out. The faults and
+  checks of the run cover every occurrence.
+* `r.timeline()` has an `iter` column and a note for decisions, deadlines and waits; the counts of a truncated
+  run are printed under it.
+* Faults: `deadline` (a `fault=True` deadline ran out: owner DUT, **fails by default**, like `wait_timeout`;
+  without `fault=True` the pod reports no fault and the test passes, with `expired` true on the entry) and
+  `wait_timeout` (a polled wait ran out). Relax them like any category: `@on_pod(faults={"deadline": "warn"})`.
+
+**Measured runs.** Each occurrence is matched to its own edge in the capture (`measured`, `error`), and
+`after=step(4, iter=2)` (or `line(12, iter=(1, 0))`) in a check names one pass. With control flow the pod sizes the
+capture window for the longest path: every pass of a `for`, and a `with deadline(T)` block for its whole `T`. The
+rate then stays at 1 MS/s or faster, so a long window is cut short (`capture.error`) instead of slowed down.
+
+**The capture's clock.** The LA and ADC samples run on the FPGA's clock and the result's times on the sequence
+clock, tens of ppm apart: about 90 us after a 2.35 s wait. The SDK applies `timing.fpga.ppm` when it matches
+steps to the capture (and `SequenceCapture.la_time()`, `la_edges()` and the traces give times on the sequence
+clock), so a step's `measured` is comparable with its `planned` however long the run. `capture.ppm` is the rate
+used (`capture.clock_scale` is `1 + ppm / 1e6`); a run without hard steps has none and no correction. Your own code that reads `capture.la` directly is on
+the FPGA's clock: use `capture.la_time(index)` and `capture.la_index(seconds)`.
+
+**Offline.** `fn.check()` compiles any of this without a pod. `fn.timeline()` lists each program step once, at
+its first pass, with `loops` (how many loops are around it), `after_decision`, and `Timeline.flow` (`FlowStep`:
+loops with their `range` (a `while` has `while_loop` set), decisions, deadlines with `timeout` and `fault`, polled waits). Printing it shows them
+under the table. `require=` is checked on the plan.
+
+## Waiting for UART and CAN
+
+A sequence can wait for the DUT's serial traffic and time its next steps from the moment the pod saw it, like
+an edge wait. Needs `sequence_flow` (features revision 35).
+
+```python
+@on_pod
+def boot_and_react(bp):
+    with setup():
+        bp.can.start(500000)
+    try:
+        bp.power_on("5v")
+        bp.uart.wait_for(b"APP_OK", timeout=5 * s)         # rx, tx, baud: the wiring's uart_rx, uart_tx, uart_baud
+        bp.gpio("WAKE").pulse(100 * us)                    # 60 us after the pod saw APP_OK
+        bp.can.wait_for(0x123, timeout=50 * ms, data=b"\x01", ext=False)
+        bp.gpio("BOOT0").high()                            # 60 us after the CAN frame
+    finally:
+        bp.power_off("5v")
+```
+
+* `bp.uart.wait_for(pattern, timeout=, rx=, tx=, baud=)` arms the pod's UART when the step's time comes (its FIFO
+  emptied: only bytes received after that count) and waits until the last bytes received are `pattern` (1 to 32
+  bytes). `rx`, `tx` and `baud` default to the wiring's `uart_rx`, `uart_tx` and `uart_baud`; a run sends the SDK's
+  wiring (including `uart_baud`), so they are your profile's, not the pod's stored one. The wait claims the UART's
+  pins and holds RX high with its pull-up; it puts them back outside the timed path (about 1.5 ms) in the first gap
+  of 3 ms or more before a timed step, before a best-effort step or another UART wait, or at the end of its section.
+  A UART session (`uart_proxy_start`) holding the UART refuses the run (`BP0113`, reason `uart`).
+* `bp.can.wait_for(id, timeout=, data=, ext=False)` waits for a received frame with that id (29 bits with
+  `ext=True`) whose data starts with `data` (any data without it). CAN must be started (`bp.can.start(...)` in
+  `setup()`, or before the run), else the step faults. When the step's time comes the frames already received are
+  dropped, and the frames the wait reads are consumed (a later `can_read` sees the ones after the match).
+* **Reaction time: 60 us** after the pod saw the bytes or the frame, whatever the timeout (there is no 2.06 ms as
+  for an edge wait: the time is already when the pod saw them), and `hard` steps after it run hard. A step planned
+  closer moves to it and says `after_edge`.
+* **How soon the pod sees a UART or CAN match:** the pod reads the FIFO without a break while bytes or frames
+  arrive, so `edge_time` is about 0.1 ms after the last stop bit when the pattern comes in a stream of bytes. When the
+  pattern arrives after a quiet line, it is up to **1 ms** (measured 0.04 to 0.39 ms on the bench). A wait with a
+  `timeout` of 100 ms or less reads without a break, so its match is seen within about 0.1 ms. `edge_time` is the
+  time the pod saw the bytes, not the time on the wire.
+* The result entry is `step.cmd == "uart.wait_for"` or `"can.wait_for"`, `wait_kind` `"uart"` or `"can"`, with
+  `edge` set to the same word, `edge_time` (when the pod saw it), `waited`, `timeout` and, for a UART wait, `la`
+  (the rx pin); a CAN wait has no `la`. A timeout is a `wait_timeout` fault (owner DUT, fails by default).
+* A default capture around a UART wait records the wiring's UART pins.
+
 ## Checking without a pod
 
 ```python
@@ -434,7 +595,9 @@ r = pin_pulse(benchpod)
 r.value, r.status           # what the function returned; done, failed or aborted
 r.verdict                   # passed, failed, error or inconclusive (see Verdicts)
 r.steps                     # SequenceStep: planned, issued, end, late (seconds), line, cmd, section, data,
-                            # level, resource, effect, masked, late_ns, conflict_with, trigger
+                            # level, resource, effect, masked, late_ns, conflict_with, trigger; with control
+                            # flow one per occurrence: static, iter, anchor, after_decision, expired
+r.steps_truncated           # StepsTruncated: occurrences the pod did not list (None normally)
 r.timing, r.trigger_out     # SequenceTiming and TriggerOut: see Timing levels (None when not reported)
 r.faults, r.checks          # SequenceFault, SequenceCheck
 r.attempt, r.attempts       # which try this is, and the earlier results of a retried run
@@ -503,7 +666,8 @@ The pod reports every fault of a run; the SDK decides what each one means for th
 | `expect` | a `check` or `fail` in the sequence | DUT | fail |
 | `bus` | I2C NACK, CAN error frames, UART framing error | DUT | fail |
 | `power` | eFuse trip, overcurrent, rail out of range | DUT | fail |
-| `wait_timeout` | a wait ended without its event | DUT | fail |
+| `wait_timeout` | a wait ended without its event (an edge, UART bytes, a CAN frame, a polled condition) | DUT | fail |
+| `deadline` | a `with deadline(T, fault=True)` block ran out (the test's own limit on the DUT) | DUT | fail |
 
 Actions: `fail`, `warn`, `ignore`, and `retry(n)` (run the whole sequence again, up to `n` more
 times; bench faults only). Set one with a category, with `bench` or `dut` (every category with
@@ -724,6 +888,8 @@ them in the case's `sequence_runs`; the upload sends them with the run, for pass
   at its step's deadline, so its effect lands a few microseconds to a few hundred microseconds
   after its planned time, depending on the command. Read `late` and `level` in the result.
 * While a sequence runs, the pod answers other commands with `busy`; `status` still answers.
-* Straight-line bodies only: no `if` or loops yet. A wait stops the body at the edge ([Waiting for an edge](#waiting-for-an-edge)); the body has no way to branch on whether it came.
+* Control flow has the limits in [Control flow](#control-flow): loop bounds known before the run, at most 10000
+  iterations and 4 nested loops, `while` only inside a deadline, 16 variables, `at()` not after or inside a
+  block. The result lists the first 128 step occurrences.
 * A run's capture holds 65 536 LA samples at 12 MS/s (5.4 ms), 2 097 152 from 3 MS/s down; see
   [Measured runs](#measured-runs).

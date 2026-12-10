@@ -256,8 +256,9 @@ def timing_failure(name: str, values: Mapping[str, Any], *, line: int = 0, code:
 
 def wiring_map(wiring: Any) -> Dict[str, str]:
     """The names a sequence can use, as the pod's ``run`` takes them: ``{"WAKE": "LA5",
-    "uart_rx": "LA3", "supply": "3v3"}``. ``wiring`` is a :class:`~embeddedci.benchpod.Wiring`, its
-    dict, or None."""
+    "uart_rx": "LA3", "uart_baud": "115200", "supply": "3v3"}``. ``wiring`` is a
+    :class:`~embeddedci.benchpod.Wiring`, its dict, or None. ``uart_baud`` (the default of
+    ``bp.uart.wait_for``) is in it when the profile wires a UART pin or sets a baud."""
     if wiring is None:
         return {}
     from ..wiring import Wiring
@@ -266,7 +267,25 @@ def wiring_map(wiring: Any) -> Dict[str, str]:
     out = {name: f"LA{la}" for name, la in w.assignments()}
     if w.supply:
         out["supply"] = str(w.supply)
+    if w.uart_rx is not None or w.uart_tx is not None or w.uart_baud != 115200:
+        out["uart_baud"] = str(int(w.uart_baud))
     return out
+
+
+def default_wiring(pod: Any) -> Dict[str, str]:
+    """The wiring map of a pod connection's active profile (:func:`wiring_map`), empty when it has none.
+    A run sends it so that names (and ``uart_rx``, ``uart_baud`` ...) resolve like the SDK's profile and
+    not like the profile stored on the pod, which can differ."""
+    w = getattr(pod, "_wiring", None)
+    if w is None:
+        try:
+            w = pod.wiring
+        except Exception:                     # no profile to read: the pod falls back to its own default
+            return {}
+    try:
+        return wiring_map(w)
+    except (TypeError, ValueError):
+        return {}
 
 
 def _compile_failure(src: Any, code: str = "") -> Optional[WireCompileError]:
@@ -341,7 +360,10 @@ class SequenceWire:
               options: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """``run``: sync returns the first slice of the result, async ``{started, run_id}``.
         ``wiring`` is the :func:`wiring_map` the pod resolves names with, ``options`` the
-        :func:`run_options` (``require``, ``trigger_out``, ``mark_steps``, ``allow_overlap``)."""
+        :func:`run_options` (``require``, ``trigger_out``, ``mark_steps``, ``allow_overlap``). Without
+        ``wiring`` the run sends the connection's own profile (:func:`default_wiring`); pass ``{}`` to send none."""
+        if wiring is None:
+            wiring = default_wiring(self._pod)
         req: Dict[str, Any] = {"args": dict(args), "async": bool(async_)}
         if options:
             req.update(options)

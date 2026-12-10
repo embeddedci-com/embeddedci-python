@@ -99,6 +99,39 @@ features revision 34, and gateware 70 or later). See "Waiting for an edge" in `d
 - `fn.check()` and `fn.timeline()` handle waits offline (level `wait`, `after_edge`). Synced from firmware
   d9c1eebe: WebAssembly compiler, builtins table, error catalog (`BP0113`), features table revision 34.
 
+Timed sequences, phase 5a: control flow and waits (needs pod firmware with the `sequence_flow` feature,
+features revision 35; the pod's blobs must be the ones of this firmware). See "Control flow" and "Waiting for
+UART and CAN" in `docs/sequences.md`.
+
+- `@on_pod` and `with benchpod.sequence()` bodies take `if` / `elif` / `else`, `for i in range(...)`, `while`
+  inside `with deadline(T, fault=True):`, `break`, `continue`, `return` anywhere, variables and bit operators,
+  number arguments computed during the run, and the polled `bp.wait_for(condition, timeout=, every=)`. The
+  SDK sends the source as written; the pod's compiler (the synced WebAssembly) judges it. `deadline` is in
+  `embeddedci.benchpod.pod` and `embeddedci.benchpod`. A program that uses any of it on a pod without
+  `sequence_flow` is refused before anything is sent, naming the feature.
+- `bp.uart.wait_for(b"APP_OK", timeout=, rx=, tx=, baud=)` and `bp.can.wait_for(id, timeout=, data=, ext=)`: the
+  steps after them are timed from when the pod saw the bytes or the frame (reaction 60 us; a UART match is seen
+  within about 0.35 ms of the last byte). A default capture around a UART wait records the wiring's UART pins.
+- Result: with control flow `result.steps` lists every occurrence of a step: `step.static` (= `i`), `iter`,
+  `anchor`, `after_decision`, and `data` of reads and replies per pass; `result.occurrences(i)`.
+  `result.steps_truncated` (`StepsTruncated`, `StepStats`) and `result.steps_cut` for runs past 128
+  occurrences; deadline entries (`is_deadline`, `expired`, `waited`); wait entries without a pin
+  (`wait_kind` `"poll"`, `"uart"`, `"can"`); `timing.late_decisions` and `late_decision_max`.
+  `result.timeline()` has an `iter` column, notes and the truncation counts. Saved runs keep all of it.
+- New fault category `deadline` (a `fault=True` deadline ran out): owner DUT, fails by default like
+  `wait_timeout`, which also covers polled, UART and CAN waits.
+- `fn.timeline()` shows loops, decisions and deadlines (`Timeline.flow`, `FlowStep`; `PlannedStep.loops` and
+  `after_decision`) and what a UART or CAN wait waits for. `step(i, iter=n)` and `line(n, iter=...)` name one
+  pass of a loop in `after=`.
+- Capture matching applies the FPGA clock's rate: samples run on the FPGA's clock and the result's times on the
+  sequence clock (about 90 us apart after 2.35 s), so `SequenceCapture.la_time()`, `adc_time()`, the edges, the
+  traces and each step's `measured` are on the sequence clock (`capture.ppm`, `clock_scale`, `la_index()`).
+- A run sends the SDK's wiring map including `uart_baud` by default, also through a raw `SequenceWire.run`, so
+  names resolve as in the SDK's profile and not as in the profile stored on the pod (`wiring_map` now has
+  `uart_baud` when the profile wires a UART pin or sets a baud).
+- Synced from firmware 03190ba1: WebAssembly compiler, builtins table (`uart.wait_for`, `can.wait_for`), error
+  catalog (`BP0113` reason `uart`), features table revision 35.
+
 ## 4.0.12
 
 Update the SDK and the MCP server together. Needs firmware 4.0.12 for the new features (BenchPod v4 only;

@@ -2,7 +2,7 @@
 
 The pod reports every fault of a run; the SDK applies the policy. A fault has a **category**
 (``step_error``, ``expect``, ``bus``, ``power``, ``connection``, ``timing``, ``unsplit``,
-``wait_timeout``, ``start_timeout``, ``capture``), an owner (the **bench**:
+``wait_timeout``, ``deadline``, ``start_timeout``, ``capture``), an owner (the **bench**:
 the pod or SDK side, or the **dut**) and sometimes a BP code. A policy maps them to an action:
 
 * ``"fail"``: the test fails (verdict ``failed`` for a DUT fault, ``error`` for a bench fault,
@@ -25,6 +25,11 @@ code (``"BP0042"``, the finest level). Where it is set, most specific first:
 
 ``bench=`` and ``dut=`` do not reach ``unsplit`` (a note that a step ran its whole command at its
 deadline, true of every best-effort step): name it to change it.
+
+``deadline`` is a ``with deadline(T, fault=True)`` block that ran out. It is the test's own limit on the
+device under test, so it is DUT-owned like ``wait_timeout`` and fails by default (the pod reports it only
+when the test wrote ``fault=True``; a deadline without it just ends the loop). ``wait_timeout`` also covers
+a polled ``bp.wait_for(condition, ...)``, ``bp.uart.wait_for`` and ``bp.can.wait_for`` that ran out.
 
 ``timing`` is a bounded step that started more than 2 us after its planned time. It is a bench
 fault whose default action is ``warn`` (the step ran; the run's status does not change): set
@@ -78,7 +83,7 @@ class SequenceBenchError(SequenceFaultError):
 #: Categories reported in this release, with their default action.
 DEFAULTS: Dict[str, str] = {
     "step_error": "fail", "expect": "fail", "bus": "fail", "power": "fail", "connection": "fail",
-    "wait_timeout": "fail", "start_timeout": "fail", "timing": "warn", "unsplit": "ignore", "capture": "warn",
+    "wait_timeout": "fail", "deadline": "fail", "start_timeout": "fail", "timing": "warn", "unsplit": "ignore", "capture": "warn",
 }
 #: The categories you can set, in the order the docs list them.
 CATEGORIES: Tuple[str, ...] = tuple(DEFAULTS)

@@ -19,7 +19,8 @@ from typing import Any, Dict, List, Mapping
 from ..errors import BenchPodError
 from .checks import CheckResult
 from .measure import SequenceCapture
-from .result import (SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming, FpgaTiming, StartOn, TriggerOut)
+from .result import (SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming, FpgaTiming, StartOn,
+                     StepsTruncated, TriggerOut)
 
 __all__ = ["save_result", "load_result", "dump_result", "FORMAT", "VERSION"]
 
@@ -42,7 +43,8 @@ def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]
         "timing": _plain(r.timing) if r.timing else None,
         "trigger_out": _plain(r.trigger_out) if r.trigger_out else None,
         "t0_source": r.t0_source, "start_on": _plain(r.start_on) if r.start_on else None,
-        "t0_edge_fpga_ts": r.t0_edge_fpga_ts,
+        "t0_edge_fpga_ts": r.t0_edge_fpga_ts, "steps_cut": r.steps_cut,
+        "steps_truncated": r.steps_truncated.to_saved() if r.steps_truncated is not None else None,
         "capture": r.capture.to_saved() if r.capture is not None else None,
     }
     if with_attempts:
@@ -100,10 +102,12 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
         trigger_out=build(TriggerOut, doc["trigger_out"]) if doc.get("trigger_out") else None,
         t0_source=str(doc.get("t0_source") or "timer"),
         start_on=build(StartOn, doc["start_on"]) if doc.get("start_on") else None,
-        t0_edge_fpga_ts=doc.get("t0_edge_fpga_ts"),
+        t0_edge_fpga_ts=doc.get("t0_edge_fpga_ts"), steps_cut=int(doc.get("steps_cut", 0) or 0),
+        steps_truncated=(StepsTruncated.from_saved(doc["steps_truncated"])
+                         if isinstance(doc.get("steps_truncated"), Mapping) else None),
         capture=SequenceCapture.from_saved(doc["capture"]) if doc.get("capture") else None,
         check_results=[build(CheckResult, c) for c in doc.get("check_results") or []])
-    return r
+    return r._with_clock()           # a file saved before the capture kept its ppm
 
 
 def load_result(path: Any) -> SequenceResult:
