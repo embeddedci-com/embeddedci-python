@@ -37,12 +37,12 @@ from .engine import load_engine
 from .faults import Resolver
 from .names import SequenceWordError, pod_words, translate
 from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
-from .result import SequenceFault, SequenceResult, Timeline
+from .result import Plan, SequenceFault, SequenceResult
 from .wire import (AUTO, LEVEL_NOT_MET, NO_PROGRAM, RESOURCE_SHARED, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
                    wiring_used as wire_used, error_name, gate_refusal, program_failure, run_options, timing_failure, wiring_map)
 
 __all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceScheduleError",
-           "SequenceLevelError", "SequenceResourceError", "SequenceSourceError", "SequenceInfo"]
+           "SequenceLevelError", "SequenceResourceError", "SequenceSourceError", "CompiledSequence"]
 
 
 class SequenceCompileError(BenchPodError):
@@ -115,7 +115,7 @@ class SequenceSourceError(BenchPodError, ValueError):
 
 
 @dataclass
-class SequenceInfo:
+class CompiledSequence:
     """What :meth:`OnPodFunction.check` found: the function's parameters and its step count."""
 
     params: List[Dict[str, Any]] = field(default_factory=list)
@@ -399,7 +399,7 @@ class OnPodFunction:
 
     # -- offline ------------------------------------------------------------------------
 
-    def check(self) -> SequenceInfo:
+    def compile(self) -> CompiledSequence:
         """Compile with the sequence engine, without a pod: raises :class:`SequenceCompileError` at
         the bad line, returns the parameters and step count. A program with tasks is also planned with its default
         arguments, so two cursors sharing a pin raise :class:`SequenceResourceError` (BP0114) as on the pod (pins named in the wiring profile need ``timeline(wiring=...)``). Needs ``pip install
@@ -409,7 +409,7 @@ class OnPodFunction:
         _raise_if_error(doc, self._program)
         if re.search(r"\bwith\s+task\(", self._program.source):
             self._check_resources()
-        return SequenceInfo(params=[p for p in doc.get("params") or [] if isinstance(p, dict)],
+        return CompiledSequence(params=[p for p in doc.get("params") or [] if isinstance(p, dict)],
                             steps=int(doc.get("steps") or 0), prog_bytes=int(doc.get("prog_bytes") or 0))
 
     def _check_resources(self) -> None:
@@ -428,7 +428,7 @@ class OnPodFunction:
                 doc["other_line"] = int(doc["other_line"]) + shift
             _raise_if_error(doc, self._program)
 
-    def timeline(self, *args: Any, wiring: Any = None, **kwargs: Any) -> Timeline:
+    def plan(self, *args: Any, wiring: Any = None, **kwargs: Any) -> Plan:
         """The planned steps and times for these arguments, without a pod (the arguments are those
         after ``benchpod``). ``wiring`` is a :class:`~embeddedci.benchpod.Wiring` (or dict) that
         names are resolved against. The function's timing options (``require``, ``trigger_out``,
@@ -454,15 +454,19 @@ class OnPodFunction:
                "flow": [{**fl, "line": int(fl.get("line") or 0) + shift} if fl.get("line") else fl
                         for fl in doc.get("flow") or [] if isinstance(fl, dict)],
                "tasks": [{**tk, "line": int(tk.get("line") or 0) + shift} if tk.get("line") else tk
-                         for tk in doc.get("tasks") or [] if isinstance(tk, dict)]}
-        return Timeline.from_json(doc)
+                         for tk in doc.get("tasks") or [] if isinstance(tk, dict)],
+               "monitors": [{**mo, "line": int(mo.get("line") or 0) + shift} if mo.get("line") else mo
+                            for mo in doc.get("monitors") or [] if isinstance(mo, dict)],
+               "refusals": [{**rf, "line": int(rf.get("line") or 0) + shift} if rf.get("line") else rf
+                            for rf in doc.get("refusals") or [] if isinstance(rf, dict)]}
+        return Plan.from_json(doc)
 
     def simulate(self, *args: Any, inputs: Optional[Mapping[Any, Any]] = None,
                  replies: Optional[Mapping[str, Any]] = None, wiring: Any = None,
                  **kwargs: Any) -> SequenceResult:
         """Run the function without a pod, on a virtual clock, and return its
         :class:`~embeddedci.benchpod.SequenceResult` (``result.simulated`` is True). The arguments are those
-        after ``benchpod``; ``wiring`` resolves names as in :meth:`timeline`.
+        after ``benchpod``; ``wiring`` resolves names as in :meth:`plan`.
 
         ``inputs`` scripts what the program reads and waits on: ``{"READY": [(0, 0), (2 * ms, 1)], "ext": 1.2,
         "uart": [(1 * ms, b"OK\\r\\n")], "can": [(5 * ms, 0x18FF50E5, b"\\x01")]}``. A pin or ADC source is a
@@ -472,7 +476,7 @@ class OnPodFunction:
         ``replies`` gives the data of calls that return a reply (``{"i2c.read": {"data": [1, 2]}}``, or a list
         used in order); without one the data is ``{}``.
 
-        The program is compiled and planned as on the pod (the same errors as :meth:`timeline`), then run by a
+        The program is compiled and planned as on the pod (the same errors as :meth:`plan`), then run by a
         model of the pod's executor: every step takes no time, so the result has no lateness, no ``timing`` and
         no capture, and :meth:`SequenceResult.assert_timing` refuses it. The function's fault policy applies as in
         a real call (a failing fault raises, with ``err.result``); retries do not run. Raises
@@ -1127,12 +1131,12 @@ def _read_capture(bp: Any, result: SequenceResult) -> None:
                               la_samples=cap.la_samples, adc_rate_hz=cap.adc_rate_hz, la_rate_hz=cap.la_rate_hz)
     except (BenchPodError, OSError, ValueError, KeyError) as exc:
         cap.read_error = f"reading the capture back failed: {exc}"
-        result.faults.append(SequenceFault(cat="capture", message=cap.read_error))
+        result.faults.append(SequenceFault(category="capture", message=cap.read_error))
         return
     cap.set_traces(cc.la if cap.la_samples else None, cc.adc if cap.adc_samples else None)
     if (cap.la_samples and not cap.has_la) or (cap.adc_samples and not cap.has_adc):
         cap.read_error = "the pod sent fewer samples than its result counts"
-        result.faults.append(SequenceFault(cat="capture", message=cap.read_error))
+        result.faults.append(SequenceFault(category="capture", message=cap.read_error))
 
 
 def _check_tolerances(result: SequenceResult, program: Program) -> None:
@@ -1156,18 +1160,18 @@ def _check_tolerances(result: SequenceResult, program: Program) -> None:
     missing = []
     unsure = None
     for s in tolerant:
-        if s.measured is None or s.error is None:
+        if s.measured is None or s.measured_offset is None:
             if s.ok:
                 missing.append(s)
             continue
         u = clock_uncertainty(result.capture, s.planned)
-        if abs(s.error) - u > (s.tol or 0.0):
+        if abs(s.measured_offset) - u > (s.tol or 0.0):
             result.faults.append(SequenceFault(
-                cat="timing", step=s.i, line=s.line, tol=s.tol,
-                message=f"{s.cmd} took effect {s.error * 1e6:+.1f} us from its plan, more than the "
+                category="timing", step=s.i, line=s.line, tol=s.tol,
+                message=f"{s.cmd} took effect {s.measured_offset * 1e6:+.1f} us from its plan, more than the "
                         f"{(s.tol or 0.0) * 1e6:.1f} us tolerance (planned {_fmt_us(s.planned)}, "
                         f"measured {_fmt_us(s.measured)})"))
-        elif abs(s.error) + u > (s.tol or 0.0) and unsure is None:
+        elif abs(s.measured_offset) + u > (s.tol or 0.0) and unsure is None:
             unsure = s
     if missing and result.status == "done":
         why = result.capture.read_error or (
@@ -1291,7 +1295,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
         raise_at(compile_error(exc, program), *program.where(exc.line))
         raise
     except PodLeaseLostError as exc:
-        return _failed(program, "failed", SequenceFault(cat="connection", message=str(exc), code=exc.code))
+        return _failed(program, "failed", SequenceFault(category="connection", message=str(exc), code=exc.code))
     except (PodBusyError, DeviceBusyError):
         raise
     except TransportError as exc:
@@ -1299,7 +1303,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
         more = ("; the SDK reconnected for up to 10 s and could not read the run's result back (the pod keeps it: "
                 "read it with `sequence result` once it is reachable)" if tried else "")
         return _failed(program, "failed", SequenceFault(
-            cat="connection", message=f"lost the pod during the run ({exc}); the pod runs `finally` itself{more}"))
+            category="connection", message=f"lost the pod during the run ({exc}); the pod runs `finally` itself{more}"))
     except FirmwareError as exc:
         # The pod checks every step before anything moves. A step the program gets wrong (a bad
         # argument, an unknown name) is a compile error at its line; a step a gate would refuse (a
@@ -1308,7 +1312,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
         gate = gate_refusal(exc)
         if gate is not None:
             return _failed(program, "failed", SequenceFault(
-                cat="step_error", code=gate.code, message=gate.message, step=gate.step,
+                category="step_error", code=gate.code, message=gate.message, step=gate.step,
                 line=gate.line))
         failure = program_failure(exc)
         if failure is not None:
@@ -1319,12 +1323,12 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
             # start_on is not a step: say so, with the pod's detail and fix
             fix = str(v.get("fix") or "")
             return _failed(program, "failed", SequenceFault(
-                cat="step_error", code=exc.code, message=(
+                category="step_error", code=exc.code, message=(
                     f"start_on cannot wait for its edge ({v.get('reason')}): {v.get('detail')}"
                     + (f"; {fix}" if fix else ""))))
         if "line" in v or "step" in v:
             return _failed(program, "failed", SequenceFault(
-                cat="step_error", code=exc.code, message=str(exc), step=v.get("step"), line=v.get("line")))
+                category="step_error", code=exc.code, message=str(exc), step=v.get("step"), line=v.get("line")))
         raise
     result = SequenceResult.from_json(doc, source=program.source)
     result.name, result.args, result.wiring_names = program.name, dict(args), dict(names)
@@ -1337,7 +1341,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     except Exception:
         pass
     if capture is not None and result.capture is None and result.status != "refused":
-        result.faults.append(SequenceFault(cat="capture", message="the pod's result has no capture object"))
+        result.faults.append(SequenceFault(category="capture", message="the pod's result has no capture object"))
     return result
 
 
@@ -1362,11 +1366,11 @@ def _evaluate(bp: Any, result: SequenceResult, program: Program) -> None:
                     wiring = getattr(bp, "_wiring", None)
                     measure_steps(result, wiring)
                 except Exception as exc:                 # a matcher bug must not lose the run
-                    result.faults.append(SequenceFault(cat="capture", message=f"matching steps to the capture "
+                    result.faults.append(SequenceFault(category="capture", message=f"matching steps to the capture "
                                                                               f"failed: {exc}"))
             else:
                 result.faults.append(SequenceFault(
-                    cat="capture", message="step times were not measured: that needs the sequence engine "
+                    category="capture", message="step times were not measured: that needs the sequence engine "
                                            "(pip install 'embeddedci[sequences]'); the capture is in r.capture"))
     _check_tolerances(result, program)
 

@@ -62,22 +62,22 @@ WIRING = Wiring.coerce({"version": 2, "supply": "3v3", "signals": [
 
 
 def test_check_and_timeline_use_the_real_engine():
-    info = boot.check()
+    info = boot.compile()
     assert info.params == [{"name": "hold", "required": False}] and info.steps >= 5
-    tl = boot.timeline(wiring=WIRING)
+    tl = boot.plan(wiring=WIRING)
     assert [s.cmd for s in tl.steps] == ["power_on", "gpio.high", "adc_read", "power_off"]
     assert [s.section for s in tl.steps] == ["prepare", "body", "body", "finally"]
     assert [s.planned for s in tl.steps][1:3] == [0.0, 0.005] and tl.duration == pytest.approx(0.005)
     assert tl.steps[1].line == boot.line_offset + 6 and tl.steps[0].line == boot.line_offset + 4
     assert tl.steps[1].request == {"cmd": "gpio", "la": 7, "mode": "output", "level": 1}
     assert tl.steps[0].request["supply"] == "3v3"
-    assert "adc_read" in str(tl) and "5.000 ms" in str(tl)
-    assert boot.timeline(hold=2 * ms, wiring=WIRING).duration == pytest.approx(0.002)
+    assert "adc_read" in str(tl) and "5 ms" in str(tl)
+    assert boot.plan(hold=2 * ms, wiring=WIRING).duration == pytest.approx(0.002)
 
 
 def test_an_unknown_name_is_a_compile_error_at_its_line():
     with pytest.raises(SequenceCompileError) as ei:
-        boot.timeline()                                 # no wiring: BOOT0 is not a pin
+        boot.plan()                                 # no wiring: BOOT0 is not a pin
     assert "BOOT0" in str(ei.value)
     assert ei.value.line == boot.line_offset + 6      # the gpio("BOOT0") line, in the user's file
     last = traceback.extract_tb(ei.value.__traceback__)[-1]
@@ -88,10 +88,10 @@ def test_a_syntax_error_in_a_function_points_at_the_users_file():
     src = "def f(bp):\n    bp.gpio(1).high()\n    import os\n"
     f = on_pod_source(src, filename="mytest.py", line_offset=10)
     with pytest.raises(SequenceCompileError) as ei:
-        f.check()
+        f.compile()
     assert ei.value.filename == "mytest.py" and ei.value.line == 13 and ei.value.code
     with pytest.raises(SequenceCompileError) as again:
-        f.timeline()                                    # the planner counts from the source: shifted the same
+        f.plan()                                     # the planner counts from the source: shifted the same
     assert again.value.line == 13
 
 
@@ -148,10 +148,10 @@ def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
             if isinstance(node, ast.FunctionDef) and any("on_pod" in ast.unparse(d) for d in node.decorator_list) \
                     and not (isinstance(node.body[0], ast.Expr) and ast.unparse(node.body[0]) == "..."):
                 src = "\n".join(block.splitlines()[node.lineno - 1:node.end_lineno])
-                if f"guard={node.name}" in block:
+                if f"alongside={node.name}" in block:
                     continue        # a timeline guard: its body is the timeline, so it is not a program alone
                 fn = on_pod_source(src, filename="guide.md")
-                fn.check()
-                assert fn.timeline(wiring=wiring).steps
+                fn.compile()
+                assert fn.plan(wiring=wiring).steps
                 seen += 1
     assert seen >= 3

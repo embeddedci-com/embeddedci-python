@@ -1,6 +1,6 @@
 """The sequence engine: the pod's sequence compiler built as WebAssembly, run with ``wasmtime``.
 
-``fn.check()`` and ``fn.timeline()`` use it to compile a function and plan its times without a
+``fn.compile()`` and ``fn.plan()`` use it to compile a function and plan its times without a
 pod, with the same code the pod runs. It is optional: ``pip install 'embeddedci[sequences]'``.
 Calling a function on a pod never needs it.
 
@@ -146,7 +146,7 @@ def load_engine(wasm: Union[str, bytes, Path, None] = None) -> SequenceEngine:
         path = bundled_wasm()
         if path is None:
             raise EngineUnavailableError(
-                "this install has no sequence engine file (sensor_def.wasm), so check() and "
-                "timeline() are not available offline; run the function on a pod instead")
+                "this install has no sequence engine file (sensor_def.wasm), so compile() and "
+                "plan() are not available offline; run the function on a pod instead")
         _cached = SequenceEngine(path)
     return _cached

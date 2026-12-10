@@ -173,7 +173,7 @@ def test_run_sequence_sends_the_timing_options_and_renders_the_level_fields(seq_
     assert run["allow_overlap"] is True
     a, b, c = r["steps"]
     assert (a["level"], a["resource"], a["effect_us"], a["masked_us"], a["late_ns"]) == ("bounded", "fpga", 0.2, 12.1, 120)
-    assert b["chained"] is True and b["trigger"] is True and b["conflict_with"] == 0
+    assert b["chained"] is True and b["trigger"] is True and b["overlapped_with"] == 0
     assert c["level"] == "best_effort" and c["effect_us"] is None
     assert {k: r["timing"][k] for k in ("bounded_steps", "max_late_us", "max_late_step", "max_masked_us")} == {
         "bounded_steps": 2, "max_late_us": 0.4, "max_late_step": 1, "max_masked_us": 12.1}
@@ -244,7 +244,7 @@ def test_check_sequence_shows_levels_and_runs_the_schedule_check():
         call("check_sequence", source=tight, args={})
     assert "SequenceScheduleError: line 4" in str(err.value) and "fpga" in str(err.value)
     ok = call("check_sequence", source=tight, args={}, allow_overlap=True)
-    assert [s["conflict_with"] for s in ok["timeline"]] == [None, 0]
+    assert [s["overlapped_with"] for s in ok["timeline"]] == [None, 0]
     chained = call("check_sequence", source="def c(bp):\n    bp.gpio(3).high()\n    bp.gpio(3).low()\n", args={})
     assert [s["chained"] for s in chained["timeline"]] == [False, True]
 

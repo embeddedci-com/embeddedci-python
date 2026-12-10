@@ -168,7 +168,7 @@ Every step of the timed body runs at one of three levels, and the result says wh
 A step is `bounded` when its command is split into a prepared write (below) and the pod knows the
 state of the pin before the run. `prepare()` and `finally` steps are always best effort. A pin that an
 earlier best-effort step may change (a `pull`, `la_dir`, a bus start or stop, the I/O voltage)
-makes the steps after it on that pin best effort. `fn.timeline()` shows the level each step has by
+makes the steps after it on that pin best effort. `fn.plan()` shows the level each step has by
 its command; the pod can still downgrade a step when the state of its pin is not known before the
 run, and the result's `level` is what happened.
 
@@ -200,7 +200,7 @@ write plus a guard (about 7 us per pin on the FPGA link, 13 us for a step train)
 that starts while another still runs. It is refused with `SequenceScheduleError` (`BP0110`) at the
 later step's line, and nothing ran, as is a write that would hold interrupts off for more than 60
 us. The error names both steps and the shared `resource`; steps on different resources may
-overlap. `fn.timeline()` runs the same check offline.
+overlap. `fn.plan()` runs the same check offline.
 
 ```python
 from embeddedci.benchpod import on_pod, sleep, ms, us
@@ -226,7 +226,7 @@ def test_wake_edge(benchpod):
 | `require` | `"bounded"` | refuse the run with `SequenceLevelError` (`BP0111`) at the first body step that would run best effort; nothing ran. `"hard"` refuses it at the first body step that would run below hard (bounded or best effort; `required` is `"hard"`, `level` is what the step would run at). Hard needs gateware 70 and later and enough room between steps, see [Hard timing](#hard-timing). |
 | `trigger_out` | a pin | a 1 us high pulse on the pin at t0 (the first step of the body), for a scope or logic analyzer. When the first bounded step is within about 23 us of t0 the pulse rides in that step's write (the result's `trigger_out.with_step`) and lands a few us before t0 |
 | `mark_steps` | a pin | driven low before t0, then toggled with every body step: in the same write as a bounded step, as the step starts for a best-effort one, and driven low again when the body ends (done, failed or aborted). The mark edge of a bounded step comes about 7 us after the step's own edge |
-| `allow_overlap` | `True` | steps that collide on one resource run anyway and the later one is marked (`conflict_with`) instead of the run being refused. A write that would hold interrupts off over 60 us is always refused |
+| `allow_overlap` | `True` | steps that collide on one resource run anyway and the later one is marked (`overlapped_with`) instead of the run being refused. A write that would hold interrupts off over 60 us is always refused |
 
 A pin option is an LA channel number, `"LA9"` or a wiring name. The options go on `@on_pod(...)`,
 `on_pod_source(...)` and `benchpod.sequence(...)`. A pod whose firmware has no timing levels
@@ -247,7 +247,7 @@ step = r.steps[0]
 step.level, step.resource               # "hard" or "bounded", "fpga"
 step.effect                             # seconds from t0 until the change reached the pin
 step.masked, step.late_ns               # how long interrupts were off; how late the write started
-step.conflict_with, step.trigger        # an allow_overlap pair; a trigger_out step
+step.overlapped_with, step.trigger        # an allow_overlap pair; a trigger_out step
 step.chained                            # moved after the previous step (no sleep or at before it)
 step.fpga_ts, step.ran_bounded         # hard steps: the effect on the FPGA counter; arm failed, ran bounded
 step.guarantee_broken                   # a hard step off its plan by more than one FPGA clock
@@ -256,7 +256,7 @@ t.fpga                                  # clk_hz, t0_ts, ppm, arm_ns, status_ns,
 p = r.trigger_out                       # the trigger_out option's pulse: la, issued, effect, late_ns, with_step
 ```
 
-`print(r.timeline())` has a `level` column. A bounded step that starts more than 2 us after its
+`print(r.table())` has a `level` column. A bounded step that starts more than 2 us after its
 planned time adds a fault of category `timing`. Its default action is `warn`: the step ran, and
 `status` and the verdict do not change. Set `faults={"timing": "fail"}` to fail the test on it.
 
@@ -279,7 +279,7 @@ need the FPGA link free. `gpio` steps about 41 us or more apart all run hard; cl
 hard and bounded or stay bounded. Inside a loop keep hard steps **45 us or more** apart: at 41 us an
 iteration's second step now and then misses its edge. Steps on I2C (power) or CAN, `prepare()` and `finally` steps never
 run hard. On older gateware every step stays bounded. `require="hard"` refuses a run with a step
-that would not run hard, and names the step; `fn.timeline()` and `fn.check()` show the levels offline.
+that would not run hard, and names the step; `fn.plan()` and `fn.compile()` show the levels offline.
 
 ```python
 @on_pod(require="hard")
@@ -358,19 +358,19 @@ never missed; that step runs bounded or best effort, not hard.
 
 **Result.** The wait is a step with `cmd == "wait_for"` (`r.waits` lists them; `step.is_wait`). It has
 `la`, `edge`, `timeout`, `planned`, `issued` (when the latch was set), `end` (when the pod saw the edge),
-`edge_time` (when the edge happened, seconds since t0), `waited` (from the latch to the edge) and `fpga_ts`
+`event_time` (when the edge happened, seconds since t0), `waited` (from the latch to the edge) and `fpga_ts`
 (the edge on the FPGA counter, the scale of `timing.fpga.t0_ts`; `edge_from_poll` is True instead when the sync
 edges failed and the time is when the pod saw it). `seen_late` is set when the pod saw the edge later than its
 detection time (a step before the wait that raised the pin early in its write): the steps after the wait move
 by that much, so the first one keeps its reaction time. Times of the steps after a wait stay seconds from t0, so
-a step's `planned` is the edge plus its offset. `r.timeline()` shows each wait's edge and `waited` in a `note`
+a step's `planned` is the edge plus its offset. `r.table()` shows each wait's edge and `waited` in a `note`
 column.
 
 ```python
 r = handshake(bp)
 w = r.waits[0]
-w.edge_time, w.waited, w.fpga_ts      # 0.001204, 0.0012, 28884
-r.steps[2].planned                    # edge_time + 60 us, if BOOT0 was planned right after the wait
+w.event_time, w.waited, w.fpga_ts      # 0.001204, 0.0012, 28884
+r.steps[2].planned                    # event_time + 60 us, if BOOT0 was planned right after the wait
 ```
 
 **Timeout.** No edge within the timeout is a `wait_timeout` fault (owner: the DUT, fails by default): the wait
@@ -412,7 +412,7 @@ picks the fastest LA rate that holds that window, but not below 1 MS/s when the 
 window is truncated (`capture.error` says where), since the edge usually comes long before the timeout. The
 default LA channels of a capture include each wait's pin (and `start_on`'s, where the pod allows it).
 
-**Offline.** `fn.check()` compiles waits; `fn.timeline(wiring=...)` shows each wait's level `wait`, its
+**Offline.** `fn.compile()` compiles waits; `fn.plan(wiring=...)` shows each wait's level `wait`, its
 pin, edge and timeout in the `note` column, and the steps after it at their reaction time (`after_edge`),
 without a pod. A `start_on` pin the wiring lacks stands in for a free channel.
 
@@ -420,7 +420,7 @@ without a pod. A `start_on` pin the wiring lacks stands in for a free channel.
 
 A sequence can decide on the pod, on its own clock, without a round trip to the PC. Needs pod firmware with the
 `sequence_flow` feature (features revision 35; an older pod is refused before anything is sent, with the
-feature's name). The SDK sends the source as you wrote it: the pod's compiler does the work, so `fn.check()`
+feature's name). The SDK sends the source as you wrote it: the pod's compiler does the work, so `fn.compile()`
 and the pytest report show its errors at your line.
 
 ```python
@@ -477,7 +477,7 @@ in `late_decisions` and `late_decision_max`.
 
 **Polled waits.** `bp.wait_for(condition, timeout=T, every=E)` reads until the condition is true: every `E`
 (default **100 us** when the condition reads the ADC, **10 us** otherwise). `timeout` is required and its
-expiry is a `wait_timeout` fault. The entry of a wait that was met has `edge_time`: the time of the read that met
+expiry is a `wait_timeout` fault. The entry of a wait that was met has `event_time`: the time of the read that met
 it. The edge form `bp.wait_for(rising(pin), timeout=...)` is unchanged ([Waiting for an edge](#waiting-for-an-edge)).
 
 **The result.** `r.steps` lists every occurrence of a step:
@@ -485,7 +485,7 @@ it. The edge form `bp.wait_for(rising(pin), timeout=...)` is unchanged ([Waiting
 ```python
 r = ramp_check(benchpod, n=3)
 for s in r.steps:
-    print(s.static, s.iter, s.planned, s.late, s.after_decision, s.data)
+    print(s.static, s.iter, s.planned, s.late, s.after_decision, s.value)
 # 4 (0,) 0.0 3e-06 False None        step 4 of the program, the first pass of its loop
 # 4 (1,) 0.01 2e-06 False None
 ```
@@ -498,7 +498,7 @@ for s in r.steps:
   the one of that occurrence, so `late` is measured against it. `step.anchor` (seconds, 0 when not) is how far
   jumps and late decisions moved the timeline before that occurrence: its offset in the program is
   `planned - anchor`. `step.after_decision` is set for a step moved by the 20 us rule.
-* `step.data` carries a read's value (`{"value": 1.6}`) or the reply of a call (`bp.power_status()`), each pass
+* `step.value` carries a read's value (`{"value": 1.6}`) or the reply of a call (`bp.power_status()`), each pass
   its own (the pod keeps at most 2 KB of them a run).
 * A `with deadline` block and a polled `bp.wait_for(condition)` are entries of their own, `step.is_deadline` and
   `step.is_wait` (`wait_kind` `"poll"`), with `waited` (seconds) and `expired`. A step in a branch that was not
@@ -508,7 +508,7 @@ for s in r.steps:
   (`StepStats`: `count`, `faults`, `late_min`, `late_max`, `late_mean`; `r.steps_truncated.stats(4)`). When the
   listed occurrences do not fit in the reply, `r.steps_cut` says how many at the end are left out. The faults and
   checks of the run cover every occurrence.
-* `r.timeline()` has an `iter` column and a note for decisions, deadlines and waits; the counts of a truncated
+* `r.table()` has an `iter` column and a note for decisions, deadlines and waits; the counts of a truncated
   run are printed under it.
 * Faults: `deadline` (a `fault=True` deadline ran out: owner DUT, **fails by default**, like `wait_timeout`;
   without `fault=True` the pod reports no fault and the test passes, with `expired` true on the entry) and
@@ -526,7 +526,7 @@ clock), so a step's `measured` is comparable with its `planned` however long the
 used (`capture.clock_scale` is `1 + ppm / 1e6`); a run without hard steps has none and no correction. Without it the SDK widens the match window by 100 ppm of the step's time, and `assert_timing` and `sleep(..., tol=)` are `inconclusive` when that much clock error could hide or fake a miss (a run with hard steps, a wait or `start_on` has the correction). Your own code that reads `capture.la` directly is on
 the FPGA's clock: use `capture.la_time(index)` and `capture.la_index(seconds)`.
 
-**Offline.** `fn.check()` compiles any of this without a pod. `fn.timeline()` lists each program step once, at
+**Offline.** `fn.compile()` compiles any of this without a pod. `fn.plan()` lists each program step once, at
 its first pass, with `loops` (how many loops are around it), `after_decision`, and `Timeline.flow` (`FlowStep`:
 loops with their `range` (a `while` has `while_loop` set), decisions, deadlines with `timeout` and `fault`, polled waits). Printing it shows them
 under the table. `require=` is checked on the plan.
@@ -566,12 +566,12 @@ def boot_and_react(bp):
   for an edge wait: the time is already when the pod saw them), and `hard` steps after it run hard. A step planned
   closer moves to it and says `after_edge`.
 * **How soon the pod sees a UART or CAN match:** the pod reads the FIFO without a break while bytes or frames
-  arrive, so `edge_time` is about 0.1 ms after the last stop bit when the pattern comes in a stream of bytes. When the
+  arrive, so `event_time` is about 0.1 ms after the last stop bit when the pattern comes in a stream of bytes. When the
   pattern arrives after a quiet line, it is up to **1 ms** (measured 0.04 to 0.39 ms on the bench). A wait with a
-  `timeout` of 100 ms or less reads without a break, so its match is seen within about 0.1 ms. `edge_time` is the
+  `timeout` of 100 ms or less reads without a break, so its match is seen within about 0.1 ms. `event_time` is the
   time the pod saw the bytes, not the time on the wire.
 * The result entry is `step.cmd == "uart.wait_for"` or `"can.wait_for"`, `wait_kind` `"uart"` or `"can"`, with
-  `edge` set to the same word, `edge_time` (when the pod saw it), `waited`, `timeout` and, for a UART wait, `la`
+  `edge` set to the same word, `event_time` (when the pod saw it), `waited`, `timeout` and, for a UART wait, `la`
   (the rx pin); a CAN wait has no `la`. A timeout is a `wait_timeout` fault (owner DUT, fails by default).
 * A default capture around a UART wait records the wiring's UART pins.
 
@@ -658,7 +658,7 @@ a `monitor` fault, the body goes on and the test fails), `"abort"` (the body sto
 in `prepare()` (20 ms before the monitor starts), and a run with an ADC monitor cannot also have `capture=`.
 
 The pod refuses a monitor it cannot run with `BP0115` (`reason`: `kind`, `period`, `load`, `adc_route`, `adc_source`
-or `count`; the error's fix says what to change). `fn.timeline()` lists each monitor with its cost and share of the
+or `count`; the error's fix says what to change). `fn.plan()` lists each monitor with its cost and share of the
 pod (`Timeline.monitors`, a list of `PlannedMonitor` with `read`, `every`, `cost`, `load_pct`; and `monitor_load_pct`) before you run it.
 
 ### `max_duration=`
@@ -789,7 +789,7 @@ def heartbeat_and_boot(bp):
 
 Two cursors may not use one resource while both run. The pod checks it before anything runs and refuses with `BP0114`
 (`seq_resource_shared`); the SDK raises `SequenceResourceError` at the later step's line, with `task` and `other_task`
-(the task names, or `"body"`), `step`, `other`, `other_line` and `resource`. `fn.check()`, `fn.timeline()` and
+(the task names, or `"body"`), `step`, `other`, `other_line` and `resource`. `fn.compile()`, `fn.plan()` and
 `fn.simulate()` raise it too, without a pod.
 
 | Resource | Rule |
@@ -803,8 +803,8 @@ Two cursors may not use one resource while both run. The pod checks it before an
 
 Steps with fixed times in two cursors are checked as one schedule: two bounded writes too close are `BP0110`
 (`SequenceScheduleError`), and `allow_overlap=True` runs them. A step the planner cannot place (after a wait or a
-decision, in a later pass of a loop) may meet another cursor's step at run time: `fn.timeline()` lists those pairs in
-`conflicts_possible`, and `require="hard"` refuses them (`BP0111`, `SequenceLevelError`). At run time the later step
+decision, in a later pass of a loop) may meet another cursor's step at run time: `fn.plan()` lists those pairs in
+`possible_conflicts`, and `require="hard"` refuses them (`BP0111`, `SequenceLevelError`). At run time the later step
 waits for the earlier one.
 
 ### What the result says
@@ -815,23 +815,23 @@ r.tasks                     # SequenceTask per task, in source order: task (1 to
 r.task_named("heartbeat")   # one task by its name
 r.task_steps("heartbeat")   # its steps; r.task_steps("body") are the body's
 step.task                   # 0 for a step of the body, else its task's number; a task's steps have section "body"
-step.collided_with          # StepRef(task, i) when the step waited for another cursor's step, else None
+step.waited_for          # StepRef(task, i) when the step waited for another cursor's step, else None
 fault.task                  # the task whose step faulted, 0 for the body
 ```
 
-Step times are seconds from the body's first `t0` for every cursor. `r.timeline()` adds a `task` column and a line per
-task, and says which step waited for which. `fn.timeline()` has a `task` per planned step, `tasks` (`PlannedTask`:
-`name`, `join`, `start`, `end`, `anchored`) and `conflicts_possible` (`PossibleConflict`).
+Step times are seconds from the body's first `t0` for every cursor. `r.table()` adds a `task` column and a line per
+task, and says which step waited for which. `fn.plan()` has a `task` per planned step, `tasks` (`PlannedTask`:
+`name`, `join`, `start`, `end`, `anchored`) and `possible_conflicts` (`PossibleConflict`).
 
 `fn.simulate()` runs the tasks as cursors on the virtual clock: starts, joins, cancels, a task's waits and faults. As
-every step takes no time there, two cursors never wait for each other and `collided_with` stays `None`.
+every step takes no time there, two cursors never wait for each other and `waited_for` stays `None`.
 
 ## Checking without a pod
 
 ```python
-info = pin_pulse.check()                    # compile only: raises SequenceCompileError at the bad line
-info.params, info.steps, info.prog_bytes    # a SequenceInfo
-tl = pin_pulse.timeline(width=2 * ms)       # planned steps and times
+info = pin_pulse.compile()                    # compile only: raises SequenceCompileError at the bad line
+info.params, info.steps, info.prog_bytes    # a CompiledSequence
+tl = pin_pulse.plan(width=2 * ms)       # planned steps and times
 print(tl)
 ```
 
@@ -874,7 +874,7 @@ wiring = Wiring.coerce({"version": 2, "signals": [{"name": "WAKE", "la": 3}, {"n
 r = pulse_and_ack.simulate(wiring=wiring, inputs={"READY": [(0, 0), (3 * ms, 1)]})
 r.simulated                 # True
 r.value                     # 1
-print(r.timeline())         # the wait saw the edge at 3 ms; the read ran at 3.1 ms
+print(r.table())         # the wait saw the edge at 3 ms; the read ran at 3.1 ms
 ```
 
 `simulate(*args, inputs=None, replies=None, wiring=None, **kwargs)` takes the function's arguments
@@ -928,14 +928,14 @@ r = pin_pulse(benchpod)
 r.value, r.status           # what the function returned; done, failed or aborted
 r.verdict                   # passed, failed, error or inconclusive (see Verdicts)
 r.steps                     # SequenceStep: planned, issued, end, late (seconds), line, cmd, section, data,
-                            # level, resource, effect, masked, late_ns, conflict_with, trigger; with control
+                            # level, resource, effect, masked, late_ns, overlapped_with, trigger; with control
                             # flow one per occurrence: static, iter, anchor, after_decision, expired
 r.steps_truncated           # StepsTruncated: occurrences the pod did not list (None normally)
 r.timing, r.trigger_out     # SequenceTiming and TriggerOut: see Timing levels (None when not reported)
 r.faults, r.checks          # SequenceFault, SequenceCheck
 r.attempt, r.attempts       # which try this is, and the earlier results of a retried run
 r.source, r.run_id
-print(r.timeline())         # a text table of the steps
+print(r.table())         # a text table of the steps
 r.assert_timing(tol=100 * us)
 ```
 
@@ -965,7 +965,7 @@ seq.result.assert_timing(tol=100 * us)
 Inside the block, `BenchPod` methods that send one pod command are recorded, and each is turned
 back into the sequence call that makes it. On leaving the block the sequence is compiled and run
 like an `@on_pod` function. `seq.sleep(t)` and `seq.at(t)` add timing; `with seq.setup():` and
-`with seq.finally_():` pick the section; `with seq.step_faults(bus="ignore"):` sets the fault
+`with seq.cleanup():` pick the section; `with seq.step_faults(bus="ignore"):` sets the fault
 policy for the calls inside. `benchpod.sequence(...)` takes the same options as `@on_pod` (`faults`,
 `timeout`, `async_`, the timing options `require`, `trigger_out`, `mark_steps`, `allow_overlap` and the safety options
 `safe_state_on`, `link_timeout`) and returns a `SequenceRecorder`; its `recording()` says whether the current thread is inside the
@@ -1073,7 +1073,7 @@ def wake(bp):
 
 def test_wake(benchpod):
     r = wake(benchpod)                      # raises when a tolerance is missed
-    assert abs(r.steps[1].error) < 5 * us   # measured minus planned, seconds
+    assert abs(r.steps[1].measured_offset) < 5 * us   # measured minus planned, seconds
     r.assert_timing(tol=5 * us)             # every measured step within 5 us of plan
     r.responds_within("READY", rising, within=500 * us, after=step(0))
     r.stays_in("ext", 3.2, 3.4, during=(0.2 * ms, 1 * ms), strictness=0.99)
@@ -1208,7 +1208,7 @@ with its own capture and faults) and goes into the saved run.
 r.save("wake.seq.json.gz")                  # one file: JSON with the capture's samples, gzip
 old = SequenceResult.load("wake.seq.json.gz")
 old.stays_in("ext", 3.2, 3.4)               # every check works offline; the result is marked
-assert old.check_results[-1].reevaluated    # reevaluated=True
+assert old.capture_checks[-1].reevaluated    # reevaluated=True
 ```
 
 The file holds the program source, its arguments, the wiring, the firmware version, the run options,
@@ -1274,7 +1274,7 @@ Commands for when the timeline ends, or trips, are declared at the start of the 
 with benchpod.timeline() as tl:
     with tl.safe_state():                   # on a lost link, the timeout or an abort, before finally
         benchpod.gpio("EN").low()
-    with tl.finally_():                     # always, at the end
+    with tl.cleanup():                     # always, at the end
         benchpod.target_power("5v", on=False)
     benchpod.gpio("EN").high()
     ...
@@ -1285,7 +1285,7 @@ with benchpod.timeline() as tl:
 Needs pod firmware with the `sequence_timeline_guard` feature (and `sequence_tasks` for a task); on any other pod,
 entering the block raises `UnsupportedFeatureError` before anything is sent.
 
-`guard=` takes an `@on_pod` function that the pod runs next to the timeline. It holds only what runs beside the timed
+`alongside=` takes an `@on_pod` function that the pod runs next to the timeline. It holds only what runs beside the timed
 commands: `with prepare():`, `with safe_state():`, `monitor(...)` statements, `with task(...):` blocks, and optionally a
 `try:` around the monitors and tasks with a `finally:`. The timed commands stay in the `with benchpod.timeline()`
 block.
@@ -1307,7 +1307,7 @@ def charger_guard(bp):
             sleep(9 * ms)
 
 def test_charge(benchpod):
-    with benchpod.timeline(guard=charger_guard) as tl:
+    with benchpod.timeline(alongside=charger_guard) as tl:
         benchpod.gpio("CHG_EN").high()
         benchpod.sleep(500 * ms)
         assert benchpod.adc_read("ext").voltage < 4.2
@@ -1326,7 +1326,7 @@ def test_charge(benchpod):
   dropped, the tasks are cancelled, then `safe_state` and `finally` run. The test gets the `monitor` fault at its next
   sync point, with the monitor's file and line, as the fault policy says. With `on_fail="fault"` the timeline stops
   only when the policy fails `monitor` faults (the default).
-* `tl.safe_state()` and `tl.finally_()` still work with a guard that has none of its own.
+* `tl.safe_state()` and `tl.cleanup()` still work with a guard that has none of its own.
 * The guard's own `faults=`, `timeout` and run options are not used: the timeline's options apply.
 * `tl.result.monitors`, `tl.result.safe_state` and `tl.result.tasks` (`SequenceTask`, see [Tasks](#tasks)) come
   from the pod, with lines in the guard's file; the tasks' steps are in `tl.result.steps`.

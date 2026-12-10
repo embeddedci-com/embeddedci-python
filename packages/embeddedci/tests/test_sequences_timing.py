@@ -120,8 +120,8 @@ def test_level_fields_timing_and_trigger_out_in_the_result():
     assert a.level == "bounded" and a.bounded and a.resource == "fpga"
     assert a.effect == pytest.approx(1006.5e-6) and a.masked == pytest.approx(12.1e-6)
     assert a.late_ns == 120 and a.late == pytest.approx(0.12e-6)
-    assert a.conflict_with is None and a.trigger is False
-    assert b.conflict_with == 0 and b.trigger is True and b.late_ns == 400
+    assert a.overlapped_with is None and a.trigger is False
+    assert b.overlapped_with == 0 and b.trigger is True and b.late_ns == 400
     t = r.timing
     assert t.bounded_steps == 2 and t.max_late == pytest.approx(0.4e-6) and t.max_late_step == 1
     assert t.max_masked == pytest.approx(12.1e-6)
@@ -142,7 +142,7 @@ def test_the_result_timeline_has_a_level_column():
     pod, bp = make()
     pod.step_extra = {"gpio.high": {"level": "bounded"}, "gpio.low": {"level": "best_effort"}}
     r = blip(bp)
-    lines = r.timeline().splitlines()
+    lines = r.table().splitlines()
     head = lines[0].split()
     assert "level" in head and head.index("level") == head.index("command") + 1
     assert "bounded" in lines[2] and "best_effort" in lines[3]
@@ -150,8 +150,8 @@ def test_the_result_timeline_has_a_level_column():
     old = SequenceResult.from_json({"steps": [
         {"i": 0, "line": 1, "cmd": "gpio", "sec": "body", "unsplit": True, "planned_us": 0},
         {"i": 1, "line": 2, "cmd": "target_power", "sec": "setup"}]})
-    rows = old.timeline().splitlines()
-    assert "best_effort" in rows[2] and rows[3].split()[3:5] == ["target_power", "-"]
+    rows = old.table().splitlines()
+    assert "best_effort" in rows[2] and rows[3].split()[2:4] == ["target_power", "-"]
 
 
 # -- the timing fault ------------------------------------------------------------------------
@@ -166,7 +166,7 @@ def test_a_late_bounded_step_is_a_warning_by_default():
     pod.status_override = "done"
     with pytest.warns(BenchPodFaultWarning, match="timing"):
         r = blip(bp)
-    assert r.verdict == "passed" and r.faults[0].cat == "timing" and r.faults[0].action == "warn"
+    assert r.verdict == "passed" and r.faults[0].category == "timing" and r.faults[0].action == "warn"
     assert r.faults[0].owner == "bench" and r.faults[0].level == "default"
 
 
@@ -178,7 +178,7 @@ def test_the_timing_policy_can_fail_or_ignore_it():
     strict = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", faults={"timing": "fail"})
     with pytest.raises(SequenceFaultError) as ei:
         strict(bp)
-    assert ei.value.faults[0].cat == "timing"
+    assert ei.value.faults[0].category == "timing"
     quiet = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", faults={"timing": "ignore"})
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -212,7 +212,7 @@ def test_a_gate_refusal_is_a_step_fault_with_the_gates_code():
     with pytest.raises(SequenceFaultError) as ei:
         blip(bp)
     f = ei.value.faults[0]
-    assert f.cat == "step_error" and f.code == "BP0031" and f.step == 0 and f.line == 3
+    assert f.category == "step_error" and f.code == "BP0031" and f.step == 0 and f.line == 3
 
 
 # -- BP0110 and BP0111 -----------------------------------------------------------------------
@@ -288,7 +288,7 @@ def spaced(bp):
 
 @needs_engine
 def test_the_timeline_shows_level_resource_and_effect():
-    tl = spaced.timeline(wiring=WIRING)
+    tl = spaced.plan(wiring=WIRING)
     assert [(s.cmd, s.level, s.resource) for s in tl.steps] == [
         ("gpio.high", "hard", "fpga"), ("gpio.low", "hard", "fpga"),
         ("trigger_out", "hard", "stepper"), ("power_status", "best_effort", "")]
@@ -296,8 +296,8 @@ def test_the_timeline_shows_level_resource_and_effect():
     assert tl.steps[1].effect == pytest.approx(1e-3, abs=2e-6)       # the change reaches the pin at the planned time
     text = str(tl)
     head = text.splitlines()[0].split()
-    assert head == ["step", "line", "section", "command", "level", "resource", "planned", "effect"]
-    assert "hard" in text and "best_effort" in text and "1.00" in text
+    assert head == ["line", "command", "level", "resource", "planned", "effect"]
+    assert "hard" in text and "best_effort" in text and "1 ms" in text
 
 
 @needs_engine
@@ -309,7 +309,7 @@ def test_the_timeline_reports_a_schedule_conflict_at_its_line():
         bp.gpio("B").low()
 
     with pytest.raises(SequenceScheduleError) as ei:
-        tight.timeline(wiring=WIRING)
+        tight.plan(wiring=WIRING)
     e = ei.value
     assert (e.step, e.other, e.resource) == (2, 0, "fpga") and e.line == tight.line_offset + 5
     assert e.filename == __file__ and "collides with step 0 on fpga" in str(e) and e.code == "BP0110"
@@ -321,8 +321,8 @@ def test_the_timeline_reports_a_schedule_conflict_at_its_line():
         sleep(1 * us)
         bp.gpio("B").low()
 
-    tl = tight_ok.timeline(wiring=WIRING)
-    assert [s.conflict_with for s in tl.steps] == [None, 0]
+    tl = tight_ok.plan(wiring=WIRING)
+    assert [s.overlapped_with for s in tl.steps] == [None, 0]
 
 
 @needs_engine
@@ -332,7 +332,7 @@ def test_steps_with_nothing_between_them_chain_instead_of_conflicting():
         bp.gpio("A").high()
         bp.gpio("A").low()
 
-    tl = strobe.timeline(wiring=WIRING)
+    tl = strobe.plan(wiring=WIRING)
     a, b = tl.steps
     assert a.chained is False and b.chained is True and a.planned == 0.0
     assert 5e-6 < b.planned < 25e-6                         # moved after the first write plus the guard
@@ -344,7 +344,7 @@ def test_require_bounded_names_the_first_best_effort_step():
     strict = on_pod_source(spaced.source.replace("@on_pod\n", ""), filename=__file__,
                            line_offset=spaced.line_offset + 1, require="bounded")
     with pytest.raises(SequenceLevelError) as ei:
-        strict.timeline(wiring=WIRING)
+        strict.plan(wiring=WIRING)
     e = ei.value
     assert e.code == "BP0111" and e.level == "best_effort" and e.required == "bounded"
     assert e.step == 6                                      # sleeps count as steps
@@ -357,7 +357,7 @@ def test_require_bounded_names_the_first_best_effort_step():
         sleep(1 * ms)
         bp.gpio("A").low()
 
-    assert [s.level for s in all_bounded.timeline(wiring=WIRING).steps] == ["hard", "hard"]
+    assert [s.level for s in all_bounded.plan(wiring=WIRING).steps] == ["hard", "hard"]
 
 
 @needs_engine
@@ -368,17 +368,17 @@ def test_options_reach_the_plan_and_require_hard_checks_the_spacing():
         sleep(1 * ms)
         bp.gpio("A").low()
 
-    tl = marked.timeline(wiring=WIRING)
+    tl = marked.plan(wiring=WIRING)
     assert len(tl.steps) == 2 and all(s.level == "hard" for s in tl.steps)
 
     # gpio steps 41 us or more apart plan hard; closer ones stay bounded and are refused by require="hard"
     ok = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n    sleep(100 * us)\n    bp.gpio(1).low()\n",
                        require="hard")
-    assert [s.level for s in ok.timeline(wiring=WIRING).steps] == ["hard", "hard"]
+    assert [s.level for s in ok.plan(wiring=WIRING).steps] == ["hard", "hard"]
     close = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n    sleep(20 * us)\n    bp.gpio(1).low()\n",
                           require="hard")
     with pytest.raises(SequenceLevelError) as ei:
-        close.timeline(wiring=WIRING)
+        close.plan(wiring=WIRING)
     assert ei.value.required == "hard" and ei.value.level == "bounded" and ei.value.step == 0
 
 
@@ -390,7 +390,7 @@ def test_trigger_out_in_an_on_pod_body_plans_as_a_timed_trigger():
         sleep(1 * ms)
         bp.trigger_out("SCOPE", 5 * us)
 
-    tl = trig.timeline(wiring=WIRING)
+    tl = trig.plan(wiring=WIRING)
     assert [s.cmd for s in tl.steps] == ["trigger_out", "trigger_out"]
     assert all(s.level == "hard" for s in tl.steps)          # a step 1 ms from the last arms in between
     assert tl.raw["steps"][0]["trigger"] is True
@@ -407,13 +407,13 @@ def test_run_option_names_the_wiring_lacks_do_not_block_the_offline_plan():
     for w in (None, WIRING):
         if w is None:
             with pytest.raises(SequenceCompileError) as ei:
-                strobe.timeline()                           # the body's own name is still checked
+                strobe.plan()                           # the body's own name is still checked
             assert "mark_steps" not in str(ei.value) and "trigger_out" not in str(ei.value)
         else:
-            assert [s.level for s in strobe.timeline(wiring=w).steps] == ["hard", "hard"]
+            assert [s.level for s in strobe.plan(wiring=w).steps] == ["hard", "hard"]
     named = Wiring.coerce({"version": 2, "supply": "3v3", "signals": [
         {"name": "A", "la": 3, "direction": "output"}, {"name": "SENSOR_SPI_MISO", "la": 9, "direction": "input"}]})
-    assert len(strobe.timeline(wiring=named).steps) == 2
+    assert len(strobe.plan(wiring=named).steps) == 2
 
 
 # -- hard timing (phase 4) -------------------------------------------------------------------
@@ -438,7 +438,7 @@ def test_hard_step_fields_and_the_fpga_timing_in_the_result():
     assert t.hard_steps == 2 and t.bounded_steps == 0 and t.fpga.clk_hz == 24000000 and t.fpga.t0_ts == 720
     assert t.fpga.ppm == pytest.approx(39.2) and t.fpga.arm_ns == 9000 and t.fpga.slack_ns == 3000
     assert t.fpga.gap_ns == 8000 and t.fpga.check_ns == 500 and t.fpga.prep_ns == 2000 and t.fpga.status_ns == 15000
-    assert "hard" in r.timeline().splitlines()[2]
+    assert "hard" in r.table().splitlines()[2]
 
 
 def test_a_run_whose_fpga_sync_failed_has_no_fpga_timing():
@@ -462,7 +462,7 @@ def test_a_broken_hard_guarantee_fails_by_default():
     with pytest.raises(SequenceFaultError) as ei:
         blip(bp)
     f = ei.value.faults[0]
-    assert f.cat == "timing" and f.guarantee_broken and f.owner == "bench" and f.action == "fail"
+    assert f.category == "timing" and f.guarantee_broken and f.owner == "bench" and f.action == "fail"
     assert f.level == "guarantee"
 
 

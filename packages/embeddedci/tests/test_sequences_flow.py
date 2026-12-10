@@ -140,10 +140,10 @@ def test_a_loop_lists_every_occurrence_with_its_iteration_and_static_step():
 def test_the_table_has_an_iter_column_and_notes_the_decision():
     pod, bp = make()
     pod.canned_steps = [occ(4, 0, 0), occ(4, 1, 10000, after_decision=True, level="bounded")]
-    text = ramp(bp).timeline()
+    text = ramp(bp).table()
     head, rule, first, second = text.splitlines()[:4]
     assert "iter" in head and "note" in head
-    assert first.split()[4] == "0" and second.split()[4] == "1"
+    assert first.split()[2] == "0" and second.split()[2] == "1"
     assert "after the decision" in second and "after the decision" not in first
 
 
@@ -153,7 +153,7 @@ def test_a_run_without_loops_keeps_its_old_table():
     @on_pod
     def plain(bp):
         bp.gpio("WAKE").high()
-    head = plain(bp).timeline().splitlines()[0]
+    head = plain(bp).table().splitlines()[0]
     assert "iter" not in head and "note" not in head
 
 
@@ -167,7 +167,7 @@ def test_reads_carry_their_data_per_occurrence():
          "end_us": 1380, "late_us": 4, "ok": True, "data": {"internal": {"ok": True, "bus_mv": 4870}},
          "iter": [1], "level": "best_effort", "unsplit": True}]
     r = ramp(bp)
-    assert [s.data["internal"]["bus_mv"] for s in r.steps] == [4867, 4870]
+    assert [s.value["internal"]["bus_mv"] for s in r.steps] == [4867, 4870]
 
 
 # -- the wait and deadline entries -----------------------------------------------------------------------------
@@ -186,47 +186,47 @@ def test_a_deadline_entry_says_whether_it_ran_out():
     s = SequenceResult.from_json({"steps": [DEADLINE, {**DEADLINE, "expired": False, "waited_us": 29}]}).steps
     assert s[0].is_deadline and s[0].expired is True and s[0].waited == pytest.approx(5.014e-3)
     assert s[1].expired is False and not s[0].is_wait
-    text = SequenceResult.from_json({"steps": [DEADLINE, {**DEADLINE, "expired": False, "waited_us": 29}]}).timeline()
-    assert "deadline ran out after 5.014 ms" in text and "left after 29 us, before the deadline" in text
+    text = SequenceResult.from_json({"steps": [DEADLINE, {**DEADLINE, "expired": False, "waited_us": 29}]}).table()
+    assert "deadline ran out after 5.01 ms" in text and "left after 29 us, before the deadline" in text
 
 
 def test_a_polled_wait_has_no_pin_and_its_measured_time():
     r = SequenceResult.from_json({"steps": [POLLED]})
     s = r.steps[0]
     assert s.is_wait and s.wait_kind == "poll" and s.la is None and s.edge == ""
-    assert s.edge_time == pytest.approx(23.607e-3) and s.waited == pytest.approx(974e-6)
+    assert s.event_time == pytest.approx(23.607e-3) and s.waited == pytest.approx(974e-6)
     assert s.anchor == pytest.approx(3341e-6) and s.expired is False
-    assert r.waits == [s] and "condition met at 23.607 ms, waited 974 us" in r.timeline()
+    assert r.waits == [s] and "condition met at 23.6 ms, waited 974 us" in r.table()
 
 
 def test_a_uart_wait_entry():
     r = SequenceResult.from_json({"steps": [UART]})
     s = r.steps[0]
     assert s.is_wait and s.wait_kind == "uart" and s.la == 3 and s.edge == "uart"
-    assert s.edge_time == pytest.approx(2.351719, abs=1e-6) and s.timeout == 5.0
-    assert "UART bytes matched at 2351.719 ms, waited 2346.980 ms" in r.timeline()
-    assert "pod's poll time" not in r.timeline()          # the UART time is when the pod saw the bytes
+    assert s.event_time == pytest.approx(2.351719, abs=1e-6) and s.timeout == 5.0
+    assert "UART bytes matched at 2.35 s, waited 2.35 s" in r.table()
+    assert "pod's poll time" not in r.table()          # the UART time is when the pod saw the bytes
 
 
 def test_a_can_wait_entry_has_no_pin():
     r = SequenceResult.from_json({"steps": [CAN]})
     s = r.steps[0]
     assert s.wait_kind == "can" and s.la is None and s.edge == "can"
-    assert "CAN frame matched at 3.180 ms, waited 3.080 ms" in r.timeline()
+    assert "CAN frame matched at 3.18 ms, waited 3.08 ms" in r.table()
 
 
 def test_a_timed_out_uart_wait_names_the_pattern_kind_and_the_limit():
     d = {**UART, "ok": False, "measured_us": None}
     d.pop("measured_us")
-    text = SequenceResult.from_json({"steps": [d]}).timeline()
-    assert "no UART bytes within 5000.000 ms" in text
+    text = SequenceResult.from_json({"steps": [d]}).table()
+    assert "no UART bytes within 5 s" in text
 
 
 def test_an_edge_wait_keeps_its_phase_4_note():
     d = {"i": 2, "line": 5, "cmd": "wait_for", "sec": "body", "planned_us": 0, "la": 2, "edge": "rising",
          "timeout_us": 10000, "ok": True, "measured_us": 1500, "waited_us": 1500}
     s = SequenceResult.from_json({"steps": [d]}).steps[0]
-    assert s.wait_kind == "edge" and "rising edge on LA2 at 1.500 ms" in SequenceResult.from_json({"steps": [d]}).timeline()
+    assert s.wait_kind == "edge" and "rising edge on LA2 at 1.5 ms" in SequenceResult.from_json({"steps": [d]}).table()
 
 
 # -- results of loops ---------------------------------------------------------------------------------------------
@@ -244,7 +244,7 @@ def test_steps_truncated_has_the_counts_per_step():
     assert st.count == 190 and st.faults == 1 and st.late_max == pytest.approx(3.2e-6)
     assert st.late_min == pytest.approx(120e-9) and st.late_mean == pytest.approx(410e-9) and tr.stats(5) is None
     assert r.timing.late_decisions == 5 and r.timing.late_decision_max == pytest.approx(795.948e-6)
-    text = r.timeline()
+    text = r.table()
     assert "62 step occurrences are not listed" in text and "step 4 line 7 gpio: ran 190 times, 1 with a fault" in text
     assert "2 more occurrences did not fit" in text and "5 decisions came late" in text
 
@@ -252,7 +252,7 @@ def test_steps_truncated_has_the_counts_per_step():
 def test_a_run_without_truncation_says_nothing_about_it():
     r = SequenceResult.from_json({"steps": [occ(4, 0, 0)], "timing": {"bounded_steps": 1}})
     assert r.steps_truncated is None and r.steps_cut == 0 and r.timing.late_decisions == 0
-    assert "not listed" not in r.timeline() and "came late" not in r.timeline()
+    assert "not listed" not in r.table() and "came late" not in r.table()
 
 
 def test_a_saved_run_keeps_occurrences_truncation_and_the_clock(tmp_path):
@@ -296,7 +296,7 @@ def test_a_polled_wait_that_timed_out_is_a_wait_timeout_fault():
     pod.inject = [{"cat": "wait_timeout", "step": 10, "line": 11, "message": "the wait timed out"}]
     with pytest.raises(SequenceFaultError) as exc:
         ramp(bp)
-    assert exc.value.faults[0].cat == "wait_timeout" and exc.value.faults[0].owner == "dut"
+    assert exc.value.faults[0].category == "wait_timeout" and exc.value.faults[0].owner == "dut"
 
 
 def test_the_policy_can_relax_a_deadline_fault():
@@ -396,7 +396,7 @@ def test_a_step_far_into_a_run_is_matched_with_the_ppm_correction(monkeypatch):
             bp.gpio("WAKE").high()
     r = f(bp)
     s = r.steps[0]
-    assert s.measured == pytest.approx(0.05, abs=2e-6) and abs(s.error) < 2e-6
+    assert s.measured == pytest.approx(0.05, abs=2e-6) and abs(s.measured_offset) < 2e-6
     # without the correction the same edge is 50 us late and out of the window
     r.capture.ppm = None
     assert r.capture.la_edges(13, "rising")[0][0] == pytest.approx(0.05005, abs=2e-6)
@@ -419,7 +419,7 @@ def test_every_occurrence_of_a_looped_step_is_measured(monkeypatch):
             sleep(10 * ms)
     r = f(bp)
     assert [s.measured for s in r.steps] == pytest.approx([0.0, 0.01, 0.02], abs=2e-6)
-    assert all(abs(s.error) < 2e-6 for s in r.steps)
+    assert all(abs(s.measured_offset) < 2e-6 for s in r.steps)
     # `after=` can name one pass of the loop
     chk = r.responds_within("WAKE", rising, within=1 * ms, after=step(4, iter=2))
     assert chk.passed and chk.measured == pytest.approx(0.0, abs=2e-6)
@@ -434,7 +434,7 @@ def test_every_occurrence_of_a_looped_step_is_measured(monkeypatch):
 
 @needs_engine
 def test_check_compiles_the_whole_flow_language():
-    info = ramp.check()
+    info = ramp.compile()
     assert info.steps > 10 and [p["name"] for p in info.params] == ["n"]
 
 
@@ -445,21 +445,21 @@ def test_while_outside_a_deadline_is_a_compile_error_at_its_line():
         while bp.gpio("READY").read() == 0:
             sleep(1 * ms)
     with pytest.raises(SequenceCompileError, match="deadline") as exc:
-        bad.check()
+        bad.compile()
     assert exc.value.line > 0 and "test_sequences_flow.py" in exc.value.filename
 
 
 @needs_engine
 def test_the_timeline_lists_flow_loops_and_the_decision_notes():
-    t = ramp.timeline(wiring=WIRING)
+    t = ramp.plan(wiring=WIRING)
     text = str(t)
     assert [f.kind for f in t.flow if f.kind == "loop"] == ["loop", "loop"]
     assert t.flow[0].range == (0, 3, 1) and any(f.while_loop for f in t.flow)
     dl = [f for f in t.flow if f.kind == "deadline"]
     assert dl[0].timeout == pytest.approx(0.05) and dl[0].fault and not dl[0].wait_for
     assert dl[1].wait_for and dl[1].timeout == pytest.approx(0.02)
-    assert "for loop over range(0, 3, 1) (3 passes)" in text and "deadline, 50.000 ms, expiry is a fault" in text
-    assert "polled wait_for, 20.000 ms" in text and "in 1 loop" in text and "after the decision" in text
+    assert "for loop over range(0, 3, 1) (3 passes)" in text and "deadline, 50 ms, expiry is a fault" in text
+    assert "polled wait_for, 20 ms" in text and "in 1 loop" in text and "after the decision" in text
     assert any(s.after_decision for s in t.steps) and any(s.loops == 1 for s in t.steps)
     # lines are the file's, like every step's
     assert t.flow[0].line > ramp.line_offset
@@ -477,10 +477,10 @@ def test_the_timeline_of_a_uart_and_can_wait_says_what_it_waits_for():
             bp.can.wait_for(0x123, timeout=50 * ms, data=b"\x01")
         finally:
             bp.gpio("WAKE").input()
-    text = str(waits.timeline(wiring=WIRING))
-    assert "waits for the UART bytes b'APP_OK', up to 2000.000 ms" in text
-    assert "waits for a CAN frame id 0x123 starting b'\\x01', up to 50.000 ms" in text
-    t = waits.timeline(wiring=WIRING)
+    text = str(waits.plan(wiring=WIRING))
+    assert "waits for the UART bytes b'APP_OK', up to 2 s" in text
+    assert "waits for a CAN frame id 0x123 starting b'\\x01', up to 50 ms" in text
+    t = waits.plan(wiring=WIRING)
     wait = [x for x in t.steps if x.cmd == "can.wait_for"][0]
     assert wait.wait["la"] is None
     high = [x for x in t.steps if x.cmd == "gpio.high"][0]
@@ -497,13 +497,13 @@ def test_require_bounded_refuses_a_step_right_after_a_decision():
         if bp.adc_read("ext") > 1.0:
             bp.gpio("WAKE").high()
     with pytest.raises(SequenceLevelError):
-        tight.timeline(wiring=WIRING)
+        tight.plan(wiring=WIRING)
 
 
 @needs_engine
 def test_on_pod_source_takes_the_flow_language_too():
     fn = on_pod_source("def f(bp, n=2):\n    for i in range(n):\n        bp.gpio(13).pulse(5 * us)\n        sleep(1 * ms)\n")
-    assert fn.check().steps > 2 and fn.timeline().flow[0].range == (0, 2, 1)
+    assert fn.compile().steps > 2 and fn.plan().flow[0].range == (0, 2, 1)
 
 
 def test_a_default_capture_around_a_uart_wait_records_the_consoles_pins():

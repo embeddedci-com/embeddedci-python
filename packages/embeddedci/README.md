@@ -54,7 +54,7 @@ Requires **Python 3.10+**.
 ```bash
 pip install embeddedci
 pip install "embeddedci[cloud,analysis]"     # with extras
-pip install "embeddedci[sequences]"          # timed sequences: fn.check(), fn.timeline(), fn.simulate() without a pod
+pip install "embeddedci[sequences]"          # timed sequences: fn.compile(), fn.plan(), fn.simulate() without a pod
 ```
 
 On Python 3.10 or newer this gives you the current 2.x release. On **Python 3.9 it cannot** — pip

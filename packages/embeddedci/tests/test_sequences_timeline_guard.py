@@ -1,4 +1,4 @@
-"""Timeline mode with a guard (``benchpod.timeline(guard=fn)``): monitors, tasks and a safe state next to the
+"""Timeline mode with a guard (``benchpod.timeline(alongside=fn)``): monitors, tasks and a safe state next to the
 timeline, against the fake pod in ``tl_fake``."""
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ def _wl(tl, text):
 
 def test_the_guard_is_the_program_the_timeline_runs_in(monkeypatch):
     t, pod, bp = make(monkeypatch)
-    with bp.timeline(guard=charger_guard) as tl:
+    with bp.timeline(alongside=charger_guard) as tl:
         bp.set_gpio(3, 1)
         bp.sleep(5 * ms)
         bp.set_gpio(3, 0)
@@ -97,8 +97,8 @@ def test_the_guard_is_the_program_the_timeline_runs_in(monkeypatch):
 
 def test_finally_from_the_timeline_wraps_the_guards_monitors_and_tasks(monkeypatch):
     t, pod, bp = make(monkeypatch)
-    with bp.timeline(guard=charger_guard) as tl:
-        with tl.finally_():
+    with bp.timeline(alongside=charger_guard) as tl:
+        with tl.cleanup():
             bp.target_power("5v", on=False)                                       # marker: tl finally
         bp.set_gpio(3, 1)
     src = pod.source
@@ -115,7 +115,7 @@ def test_finally_from_the_timeline_wraps_the_guards_monitors_and_tasks(monkeypat
 
 def test_safe_state_from_the_timeline_goes_before_the_monitors(monkeypatch):
     t, pod, bp = make(monkeypatch)
-    with bp.timeline(guard=monitor_only) as tl:
+    with bp.timeline(alongside=monitor_only) as tl:
         with tl.safe_state():
             bp.set_gpio(3, 0)                                                     # marker: tl safe
         bp.set_gpio(3, 1)
@@ -127,13 +127,13 @@ def test_safe_state_from_the_timeline_goes_before_the_monitors(monkeypatch):
 
 def test_a_guard_with_its_own_finally_is_kept(monkeypatch):
     t, pod, bp = make(monkeypatch)
-    with bp.timeline(guard=guard_with_finally) as tl:
+    with bp.timeline(alongside=guard_with_finally) as tl:
         bp.set_gpio(3, 1)
     compile(pod.source, "<wrapper>", "exec")
     assert tl._wrapper_sites[_wrapper_line(pod, "bp.gpio(3).low()")] == (__file__, _line_of("# marker: guard finally"))
     with pytest.raises(TimelineError, match="finally"):
-        with bp.timeline(guard=guard_with_finally) as tl:
-            with tl.finally_():
+        with bp.timeline(alongside=guard_with_finally) as tl:
+            with tl.cleanup():
                 bp.set_gpio(3, 0)
             bp.set_gpio(3, 1)
 
@@ -141,7 +141,7 @@ def test_a_guard_with_its_own_finally_is_kept(monkeypatch):
 def test_two_safe_states_are_refused(monkeypatch):
     t, pod, bp = make(monkeypatch)
     with pytest.raises(TimelineError, match="safe_state"):
-        with bp.timeline(guard=charger_guard) as tl:
+        with bp.timeline(alongside=charger_guard) as tl:
             with tl.safe_state():
                 bp.set_gpio(3, 0)
             bp.set_gpio(3, 1)
@@ -153,7 +153,7 @@ def _guard_error(src):
 
     fn = on_pod_source(src, filename="guards.py")
     with pytest.raises(TimelineError) as ei:
-        BenchPod(transport=TlPod(FakeTime()), lease=False, api_key="", api_base="").timeline(guard=fn)
+        BenchPod(transport=TlPod(FakeTime()), lease=False, api_key="", api_base="").timeline(alongside=fn)
     return str(ei.value)
 
 
@@ -164,19 +164,19 @@ def test_what_a_guard_may_hold():
     assert "guards.py:3" in msg and "with benchpod.timeline()" in msg
     assert "watches the whole timeline" in _guard_error(
         "def g(bp):\n    with monitor(bp.gpio(5).read() == 0):\n        sleep(1 * ms)\n")
-    assert "leave guard= out" in _guard_error("def g(bp):\n    with prepare():\n        bp.power_on('5v')\n")
+    assert "leave alongside= out" in _guard_error("def g(bp):\n    with prepare():\n        bp.power_on('5v')\n")
     assert "takes only the pod" in _guard_error("def g(bp, level):\n    monitor(bp.gpio(5).read() == level)\n")
     assert "second `with safe_state()" in _guard_error(
         "def g(bp):\n    with safe_state():\n        bp.gpio(3).low()\n    with safe_state():\n        bp.gpio(3).low()\n")
     with pytest.raises(TimelineError, match="@on_pod"):
-        BenchPod(transport=TlPod(FakeTime()), lease=False, api_key="", api_base="").timeline(guard=lambda bp: None)
+        BenchPod(transport=TlPod(FakeTime()), lease=False, api_key="", api_base="").timeline(alongside=lambda bp: None)
 
 
 def test_a_pod_without_the_guard_feature_is_refused_before_anything_is_sent(monkeypatch):
     t, pod, bp = make(monkeypatch)
     monkeypatch.setattr(tl_mod, "pod_has_timeline", lambda bp, feature=tl_mod.FEATURE: feature == tl_mod.FEATURE)
     with pytest.raises(UnsupportedFeatureError, match=GUARD_FEATURE):
-        with bp.timeline(guard=monitor_only):
+        with bp.timeline(alongside=monitor_only):
             bp.set_gpio(3, 1)
     assert not [q for q in pod.requests if q["cmd"] == "sequence"]
     assert bp._recorder is None and tl_mod.current() is None
@@ -189,9 +189,9 @@ def test_a_task_needs_the_tasks_feature(monkeypatch):
     t, pod, bp = make(monkeypatch)
     monkeypatch.setattr(tl_mod, "pod_has_timeline", lambda bp, feature=tl_mod.FEATURE: feature != TASKS_FEATURE)
     with pytest.raises(UnsupportedFeatureError, match=TASKS_FEATURE):
-        with bp.timeline(guard=charger_guard):
+        with bp.timeline(alongside=charger_guard):
             bp.set_gpio(3, 1)
-    with bp.timeline(guard=monitor_only):             # no task: fine
+    with bp.timeline(alongside=monitor_only):             # no task: fine
         bp.set_gpio(3, 1)
 
 
@@ -201,7 +201,7 @@ def test_a_monitor_trip_runs_safe_state_and_fails_at_the_monitors_line(monkeypat
 
     def run():
         nonlocal pl
-        with bp.timeline(guard=charger_guard) as tl:
+        with bp.timeline(alongside=charger_guard) as tl:
             pl = _wl(tl, 'name="estop"')
             pod.trips[2] = {"cat": "monitor", "m": 0, "line": pl, "message": "estop: the condition failed",
                             "stop": "monitor"}
@@ -228,7 +228,7 @@ def test_a_monitor_trip_runs_safe_state_and_fails_at_the_monitors_line(monkeypat
     assert r.verdict == "failed"
     assert r.safe_state is not None and r.safe_state.reason == "monitor"
     assert r.monitors and r.monitors[0].line == _line_of("# marker: estop")
-    assert [(t.task, t.name, t.line, t.end, t.outcome) for t in r.tasks] == [
+    assert [(t.number, t.name, t.line, t.end, t.outcome) for t in r.tasks] == [
         (1, "watchdog", _line_of("# marker: watchdog"), 4000e-6, "cancelled")]
     assert [x["n"] for x in pod.ran] == [1, 2]                     # the queue was dropped at the trip
     assert pod.finally_ran
@@ -239,7 +239,7 @@ def test_a_monitor_fault_the_policy_warns_on_lets_the_timeline_go_on(monkeypatch
     t, pod, bp = make(monkeypatch)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        with bp.timeline(guard=monitor_only, faults={"monitor": "warn"}) as tl:
+        with bp.timeline(alongside=monitor_only, faults={"monitor": "warn"}) as tl:
             pod.trips[1] = {"cat": "monitor", "m": 0, "line": _wl(tl, "monitor(")}
             bp.set_gpio(3, 1)
             bp.sleep(1 * ms)
@@ -248,7 +248,7 @@ def test_a_monitor_fault_the_policy_warns_on_lets_the_timeline_go_on(monkeypatch
     assert [x["n"] for x in pod.ran] == [1, 2]
     hits = [x for x in w if issubclass(x.category, BenchPodFaultWarning)]
     assert hits and hits[0].filename == __file__ and hits[0].lineno == _line_of("# marker: monitor only")
-    assert tl.result.verdict == "passed" and tl.result.faults[0].cat == "monitor"
+    assert tl.result.verdict == "passed" and tl.result.faults[0].category == "monitor"
 
 
 def test_a_monitor_trip_with_a_warn_policy_still_stops_the_timeline(monkeypatch):
@@ -256,7 +256,7 @@ def test_a_monitor_trip_with_a_warn_policy_still_stops_the_timeline(monkeypatch)
     with pytest.raises(TimelineError, match="stopped the timeline"):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            with bp.timeline(guard=charger_guard, faults={"monitor": "warn"}) as tl:
+            with bp.timeline(alongside=charger_guard, faults={"monitor": "warn"}) as tl:
                 pod.trips[1] = {"cat": "monitor", "m": 0, "line": _wl(tl, "monitor("), "stop": "monitor"}
                 bp.set_gpio(3, 1)
                 bp.sleep(1 * ms)
@@ -268,7 +268,7 @@ def test_a_command_on_a_tasks_pin_is_refused_at_its_line(monkeypatch):
     t, pod, bp = make(monkeypatch)
     pod.refuse[2] = ("BP0114", "seq_resource_shared")
     with pytest.raises(SequenceFaultError) as ei:
-        with bp.timeline(guard=charger_guard):
+        with bp.timeline(alongside=charger_guard):
             bp.set_gpio(3, 1)
             bp.sleep(1 * ms)
             bp.set_gpio(13, 1)                                                    # marker: on the task's pin
@@ -280,7 +280,7 @@ def test_a_command_on_a_tasks_pin_is_refused_at_its_line(monkeypatch):
 
 def test_task_steps_and_finally_steps_come_back_at_the_guards_lines(monkeypatch):
     t, pod, bp = make(monkeypatch)
-    with bp.timeline(guard=charger_guard) as tl:
+    with bp.timeline(alongside=charger_guard) as tl:
         pl = _wl(tl, "bp.gpio(13).high()")
         pod.result_extra = {"steps": [{"i": 7, "line": pl, "cmd": "gpio", "sec": "body", "ok": True}],
                             "tasks": [{"task": 1, "name": "watchdog", "line": _wl(tl, "with task("),

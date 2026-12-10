@@ -3864,7 +3864,7 @@ def _need(spec: "m.SequenceCheckSpec", *names: str) -> None:
 
 def _evaluate_check(result: Any, spec: "m.SequenceCheckSpec") -> None:
     """Run one check on the result. A failing check adds its fault and, under the default policy, raises: the
-    outcome is read from result.check_results, so the error is not needed."""
+    outcome is read from result.capture_checks, so the error is not needed."""
     from embeddedci.benchpod.sequences import SequenceFaultError, falling, rising
 
     during = None
@@ -4055,7 +4055,7 @@ async def run_sequence(
         "A pin that is driven low before t0 and toggles with every body step (in the same write as a "
         "bounded step), and goes low again when the body ends; for a scope or logic analyzer."))] = None,
     allow_overlap: Annotated[bool, Field(description=(
-        "True runs steps that collide on one resource anyway and marks the later one (conflict_with), "
+        "True runs steps that collide on one resource anyway and marks the later one (overlapped_with), "
         "instead of refusing the run with a schedule conflict. A write that would hold interrupts off "
         "for over 60 us is always refused."))] = False,
     capture: CaptureArg = None,
@@ -4173,8 +4173,8 @@ async def run_sequence(
     while both run: one writer per LA pin, one cursor a bus, rail or the DAC path (SequenceResourceError, BP0114,
     at the later step's line, before anything runs). Result `tasks`: one entry per task with start_us, end_us and
     outcome (done, cancelled or failed); every step has `task` (0 for the body) and, when it had to wait for
-    another cursor's step, `collided_with`; a fault has `task`; `summary` names a failed or cancelled task.
-    check_sequence with `args` lists `tasks` (planned start and end) and `conflicts_possible` (pairs of steps of two
+    another cursor's step, `waited_for`; a fault has `task`; `summary` names a failed or cancelled task.
+    check_sequence with `args` lists `tasks` (planned start and end) and `possible_conflicts` (pairs of steps of two
     cursors that may meet at run time; require='hard' refuses them with BP0111) and a `task` on every planned step.
 
     Start on an edge: `start_on` makes t0 an external edge on a pin (the pod arms the whole run, waits for it,
@@ -4232,7 +4232,7 @@ async def run_sequence(
             result, notes, None if result.capture is None else _capture_row(result.capture),
             [m.SequenceCheckOutcome(check=c.name, signal=c.signal, status=c.status, measured=c.measured,
                                     expected=c.expected, message=c.message, at_us=_us(c.at))
-             for c in result.check_results])
+             for c in result.capture_checks])
 
     return await _call_abortable(ctx, "running the sequence", op)
 
@@ -4298,7 +4298,7 @@ async def check_sequence(
     to see a program's levels, loads and refusals before running it on the pod.
 
     A program with `with task(...)` blocks (see run_sequence) also gets `tasks` (each task's planned start and end)
-    and `conflicts_possible` (steps of two cursors that may need the pod at the same time at run time), and a
+    and `possible_conflicts` (steps of two cursors that may need the pod at the same time at run time), and a
     `task` on every planned step. Two cursors using one pin, bus or rail while both run is refused as a tool error
     (SequenceResourceError, BP0114) at the later step's line.
     """
@@ -4321,13 +4321,13 @@ async def check_sequence(
             engine_error = exc
         try:
             if engine_error is None:
-                info = fn.check()
+                info = fn.compile()
                 if args is None:
                     return m.SequenceCheckResult(ok=True, engine="offline", params=info.params,
                                                  steps=info.steps, prog_bytes=info.prog_bytes)
                 pod = SESSION._pod  # the profile it holds, no pod I/O
                 wiring = getattr(pod, "_wiring", None)
-                tl = fn.timeline(wiring=wiring, **args)
+                tl = fn.plan(wiring=wiring, **args)
                 window = _capture_window(fn, tl, wiring, args) if capture else None
                 return m.SequenceCheckResult(
                     ok=True, engine="offline", params=info.params, steps=info.steps,
@@ -4335,7 +4335,7 @@ async def check_sequence(
                     table=str(tl), capture_window=window,
                     monitors=seq_render.plan_monitors(tl), monitor_load_pct=tl.monitor_load_pct,
                     flow=seq_render.plan_flow(tl), tasks=seq_render.plan_tasks(tl),
-                    conflicts_possible=seq_render.plan_conflicts(tl),
+                    possible_conflicts=seq_render.plan_conflicts(tl),
                     timeline=[seq_render.plan_step(s) for s in tl.steps])
             if not SESSION.connected:
                 raise ToolError(f"EngineUnavailableError: {engine_error} Or connect to a pod and call "

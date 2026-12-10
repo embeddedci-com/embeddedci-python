@@ -5890,7 +5890,7 @@ class BenchPod:
 
     def timeline(self, *, lead: Any = "auto", faults: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None,
                  link_timeout: Any = "auto", safe_state_on: Optional[str] = None,
-                 report: str = "faults", guard: Any = None) -> "TimelineSession":
+                 report: str = "faults", alongside: Any = None) -> "TimelineSession":
         """Timeline mode: run ordinary SDK calls at times on the pod's clock::
 
             with benchpod.timeline(lead=50 * ms) as tl:
@@ -5912,7 +5912,7 @@ class BenchPod:
         10 s over the cloud), ``safe_state_on`` (as in :func:`~embeddedci.benchpod.on_pod`) and ``report``
         (``"all"``: the pod reports every command's times, not only reads and failures).
 
-        ``guard`` is an ``@on_pod`` function that runs next to the timeline on the pod: its ``monitor(...)``
+        ``alongside`` is an ``@on_pod`` function that runs next to the timeline on the pod: its ``monitor(...)``
         statements watch the whole timeline, its ``with task(...):`` blocks run beside it, and its ``with
         safe_state():`` runs when a monitor or a lost link trips the timeline. It holds nothing else (the
         timed commands are the block's code) and needs pod firmware with ``sequence_timeline_guard`` (and
@@ -5925,7 +5925,7 @@ class BenchPod:
         from .sequences import TimelineSession
 
         return TimelineSession(self, lead=lead, faults=faults, timeout=timeout, link_timeout=link_timeout,
-                               safe_state_on=safe_state_on, report=report, guard=guard)
+                               safe_state_on=safe_state_on, report=report, alongside=alongside)
 
     def sleep(self, seconds: float, tol: Optional[float] = None) -> None:
         """Wait ``seconds``: inside ``with benchpod.timeline()`` this moves the timeline (nothing sleeps on
