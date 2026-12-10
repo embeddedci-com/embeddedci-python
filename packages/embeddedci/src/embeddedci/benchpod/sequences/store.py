@@ -52,12 +52,24 @@ def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]
     return doc
 
 
+def _portable_path(filename: str) -> str:
+    """The source file as saved: relative to the working directory when it is under it, else its name. A
+    saved run (also one uploaded with a test report) must not carry the user's home directory."""
+    if not filename or not os.path.isabs(filename):
+        return filename
+    try:
+        rel = os.path.relpath(filename)
+    except ValueError:                      # another drive on Windows
+        return os.path.basename(filename)
+    return os.path.basename(filename) if rel.startswith("..") else rel
+
+
 def dump_result(r: SequenceResult) -> Dict[str, Any]:
     """The saved document of a result (what :func:`save_result` compresses)."""
     from ... import __version__ as sdk_version  # type: ignore[attr-defined]
 
     doc = {"format": FORMAT, "version": VERSION, "sdk": str(sdk_version),
-           "program": {"name": r.name, "source": r.source, "filename": r.filename, "line_offset": r.line_offset},
+           "program": {"name": r.name, "source": r.source, "filename": _portable_path(r.filename), "line_offset": r.line_offset},
            "arguments": r.args, "wiring_names": r.wiring_names, "wiring_profile": r.wiring_profile,
            "options": r.options, "firmware": r.firmware, "plan": r.plan}
     doc.update(_result_doc(r))

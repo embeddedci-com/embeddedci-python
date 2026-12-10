@@ -793,6 +793,13 @@ class TcpTransport(Transport):
         with self._cmd_io_lock:
             _close_quietly(sock)
 
+    def drop_connection(self) -> None:
+        """Close the kept command connection now: every request waiting on it fails, the pod sees the
+        link close, and the next command dials a new one. Used to stop a sync sequence run (the pod
+        stops it when the link closes, firmware permitting) while an abort on this connection would wait
+        behind it."""
+        self._break_cmd_sock(self._cmd_gen)
+
     def _capture_on_kept(self, req: dict, timeout: float) -> bool:
         """Whether the capture ``req`` runs on the kept command connection.
 

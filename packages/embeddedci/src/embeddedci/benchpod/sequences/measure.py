@@ -26,10 +26,22 @@ ADC_SOURCES = ("ext", "cal1", "cal2", "current_in")
 NOTHING_KEPT = frozenset({"overflow", "not_written", "arm", "start", "skipped"})
 #: How far from a step's effect an edge is searched, seconds.
 BOUNDED_WINDOW = 25e-6
+#: How far the capture's clock may differ from the sequence clock when the pod sent no ``ppm`` (the pod
+#: measures it only when the run took sync edges: hard steps, a wait or ``start_on``), in parts per million.
+#: Crystals of this class are good to tens of ppm; the bound is generous.
+UNKNOWN_PPM = 100.0
 BEST_EFFORT_BEFORE = 50e-6
 BEST_EFFORT_AFTER = 2e-3
 #: A level change smaller than this (volts) is not a step the ADC can time.
 MIN_ADC_STEP_V = 0.02
+
+
+def clock_uncertainty(cap: Any, t: Optional[float]) -> float:
+    """How far (seconds) a time ``t`` since t0 can be off in the capture because the clock ratio is unknown:
+    0 when the pod reported ``ppm``, else :data:`UNKNOWN_PPM` of ``t``."""
+    if cap is None or cap.ppm is not None:
+        return 0.0
+    return UNKNOWN_PPM * 1e-6 * abs(float(t or 0.0))
 
 
 # -- the option ---------------------------------------------------------------------------------
@@ -424,7 +436,8 @@ def measure_steps(result: Any, wiring: Any = None) -> int:
         e = s.effect if s.effect is not None else (s.issued if s.issued is not None else s.planned)
         before, after = (max(BOUNDED_WINDOW, 8 / (cap.la_rate_hz or 1e6), 2 * cap.tolerance),) * 2 if (s.bounded or s.hard) \
             else (BEST_EFFORT_BEFORE, BEST_EFFORT_AFTER)
-        lo, hi = e - before, e + after
+        drift = clock_uncertainty(cap, e)          # without the pod's ppm the capture's times drift from the plan
+        lo, hi = e - before - drift, e + after + drift
         s.measured = s.measured_width = s.measured_end = s.error = None
         s.measured_ok = None
         try:
@@ -434,7 +447,19 @@ def measure_steps(result: Any, wiring: Any = None) -> int:
         if ok and s.measured is not None:
             s.error = s.measured - s.planned
             n += 1
+        s.capture_missed = _visible(cap, req) and s.measured is None
     return n
+
+
+def _visible(cap: SequenceCapture, req: Mapping[str, Any]) -> bool:
+    """Whether the capture should show the step's request (the cases :func:`_match` looks for in the LA)."""
+    verb = str(req.get("cmd") or "")
+    if not cap.has_la:
+        return False
+    if verb == "gpio":
+        return bool((req.get("trigger") and (req.get("pulse_us") is not None or "level" in req))
+                    or (req.get("mode") in ("output", "open_drain") and "level" in req))
+    return verb in ("la_step", "spi_xfer", "uart_write") or (verb == "i2c_xfer" and "write" in req)
 
 
 def _match(ctx: _Ctx, s: Any, req: Mapping[str, Any], e: float, lo: float, hi: float) -> bool:

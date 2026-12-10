@@ -1486,6 +1486,7 @@
       "measured_end",
       "measured_ok",
       "error",
+      "capture_missed",
       "tol",
       "la",
       "edge",

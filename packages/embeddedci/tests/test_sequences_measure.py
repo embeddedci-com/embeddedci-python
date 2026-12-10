@@ -326,6 +326,83 @@ def test_assert_timing_uses_the_measured_error(with_plan):
     assert r.check_results[-1].status == "failed"
 
 
+@on_pod(capture=True)
+def slow_1s(bp):
+    bp.gpio("WAKE").high()
+    sleep(1000 * ms)
+    bp.gpio("WAKE").low()
+
+
+@on_pod(capture=True)
+def slow_half(bp):
+    bp.gpio("WAKE").high()
+    sleep(500 * ms)
+    bp.gpio("WAKE").low()
+
+
+def slow_run(pod, bp, with_plan, seconds, drift_ppm, **kw):
+    """A run with a `seconds` sleep whose capture clock runs `drift_ppm` fast: the second edge is seen late."""
+    with_plan(gpio(3, 1), gpio(3, 0))
+    bounded(pod, [0, int(seconds * 1e6)])
+    n = int(seconds * RATE * (1 + drift_ppm * 1e-6)) + 2000
+    arm(pod, {3: [(0.0, 1), (seconds * (1 + drift_ppm * 1e-6), 0)]}, n=n, **kw)
+    return (slow_1s if seconds == 1.0 else slow_half)(bp)
+
+
+def test_a_captured_run_without_the_clock_correction_cannot_pass_assert_timing(with_plan):
+    """No hard step, so the pod took no sync edges and sent no ppm: at 39 ppm a 1 s step is 39 us off in the
+    capture, outside the match window. It must not pass on the pod's own lateness."""
+    pod, bp = make()
+    r = slow_run(pod, bp, with_plan, 1.0, 39)
+    assert r.capture.ppm is None
+    cr = r.assert_timing(5 * us)
+    assert cr.status == "inconclusive" and "clock" in cr.message
+    assert r.verdict == "inconclusive"
+
+
+def test_the_capture_window_follows_the_unknown_clock_drift(with_plan):
+    pod, bp = make()
+    r = slow_run(pod, bp, with_plan, 0.5, 39)
+    assert r.steps[1].measured is not None                         # matched although 19 us off
+    assert r.assert_timing(5 * us).status == "inconclusive"        # 100 ppm of 0.5 s is more than 5 us
+    assert r.assert_timing(100 * us).status == "passed"            # a tolerance above the unknown drift
+
+
+def test_with_the_pods_ppm_the_same_run_is_judged(with_plan):
+    pod, bp = make()
+    r = slow_run(pod, bp, with_plan, 1.0, 39, ppm=39.0)
+    assert r.steps[1].measured is not None and abs(r.steps[1].error) < 1e-6
+    assert r.assert_timing(5 * us).status == "passed"
+
+
+def test_a_step_the_capture_should_show_but_did_not_match_is_inconclusive(with_plan):
+    pod, bp = make()
+    with_plan(gpio(3, 1), gpio(3, 0))
+    bounded(pod, [0, 1000])
+    arm(pod, {3: [(0.0, 1)]})                                      # the falling edge never came
+    r = pulse(bp)
+    assert r.steps[1].measured is None and r.steps[1].capture_missed
+    assert r.assert_timing(5 * us).status == "inconclusive"
+
+
+@on_pod(capture=True)
+def slow_tol(bp):
+    bp.gpio("WAKE").high()
+    sleep(1000 * ms, tol=5 * us)
+    bp.gpio("WAKE").low()
+
+
+def test_sleep_tol_without_the_clock_correction_is_inconclusive_not_passed(with_plan):
+    pod, bp = make()
+    with_plan(gpio(3, 1), gpio(3, 0))
+    bounded(pod, [0, 1_000_000])
+    arm(pod, {3: [(0.0, 1), (1.000039, 0)]}, n=1_002_100)
+    r = slow_tol(bp)
+    assert r.verdict == "inconclusive" and "clock correction" in r.verdict_reason
+    arm(pod, {3: [(0.0, 1), (1.000039, 0)]}, n=1_002_100, ppm=39.0)
+    assert slow_tol(bp).verdict == "passed"
+
+
 def test_assert_timing_warns_when_the_policy_says_so(with_plan):
     pod, bp = make()
     bp.faults.set(timing="warn")
@@ -577,6 +654,21 @@ def test_save_load_and_reevaluate(with_plan, tmp_path):
     assert back.stays_in("ext", -1, 5).passed
     assert not any(c.reevaluated for c in back.check_results[:1])
     assert r.check_results[0].reevaluated is False
+
+
+def test_a_saved_run_keeps_no_absolute_source_path(tmp_path, monkeypatch):
+    import os
+
+    from embeddedci.benchpod.sequences.store import dump_result
+
+    pod, bp = make()
+    r = pulse(bp)
+    assert os.path.isabs(r.filename)
+    monkeypatch.chdir(os.path.dirname(r.filename))
+    assert dump_result(r)["program"]["filename"] == os.path.basename(r.filename)
+    monkeypatch.chdir(tmp_path)
+    assert dump_result(r)["program"]["filename"] == os.path.basename(r.filename)      # outside: the name only
+    assert r.filename.startswith("/") or ":" in r.filename                              # the result itself keeps it
 
 
 def test_load_refuses_other_files(tmp_path):

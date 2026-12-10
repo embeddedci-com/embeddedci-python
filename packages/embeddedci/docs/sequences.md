@@ -74,15 +74,15 @@ def test_ready(benchpod):
 ```
 
 A read can be assigned (`v = bp.adc_read("ext")`), used in a `check(...)` condition and returned.
-Waiting for an edge on a pin is [`bp.wait_for`](#waiting-for-an-edge); branching on a read comes in a later release.
+Waiting for an edge on a pin is [`bp.wait_for`](#waiting-for-an-edge). Branching on a read needs a pod with `sequence_flow`, see [Control flow](#control-flow).
 
 ## Calling a function
 
-`fn(benchpod, *args, **kwargs)` compiles the function on the pod (once per connection; it is sent
-again if the pod lost it), runs it, applies the fault policy and returns a `SequenceResult`.
+`fn(benchpod, *args, **kwargs)` compiles the function on the pod (before every run: the pod keeps one program for all
+clients, so a program this connection sent earlier may have been replaced since), runs it, applies the fault policy and returns a `SequenceResult`.
 Arguments after `benchpod` are numbers, strings, bytes or lists of those. Pin and supply names
 (`"WAKE"`, `"uart_rx"`, `"supply"`) are resolved on the pod from the connection's wiring profile,
-which the SDK sends with every run; a pin can also be a number (`bp.gpio(5)`) or `"LA5"`.
+of which the SDK sends the roles (`uart_rx`, `supply`, ...) and the signals the sequence, its arguments and its options name (the pod refuses more than 511 bytes); a pin can also be a number (`bp.gpio(5)`) or `"LA5"`.
 
 ```python
 @on_pod(faults={"bus": "warn"}, timeout=10, async_=None, require=None, trigger_out=None,
@@ -513,7 +513,7 @@ rate then stays at 1 MS/s or faster, so a long window is cut short (`capture.err
 clock, tens of ppm apart: about 90 us after a 2.35 s wait. The SDK applies `timing.fpga.ppm` when it matches
 steps to the capture (and `SequenceCapture.la_time()`, `la_edges()` and the traces give times on the sequence
 clock), so a step's `measured` is comparable with its `planned` however long the run. `capture.ppm` is the rate
-used (`capture.clock_scale` is `1 + ppm / 1e6`); a run without hard steps has none and no correction. Your own code that reads `capture.la` directly is on
+used (`capture.clock_scale` is `1 + ppm / 1e6`); a run without hard steps has none and no correction. Without it the SDK widens the match window by 100 ppm of the step's time, and `assert_timing` and `sleep(..., tol=)` are `inconclusive` when that much clock error could hide or fake a miss (a run with hard steps, a wait or `start_on` has the correction). Your own code that reads `capture.la` directly is on
 the FPGA's clock: use `capture.la_time(index)` and `capture.la_index(seconds)`.
 
 **Offline.** `fn.check()` compiles any of this without a pod. `fn.timeline()` lists each program step once, at
@@ -729,7 +729,7 @@ and the signal checks still work, `measured` stays `None`, and a `capture` fault
 ```python
 from embeddedci.benchpod import on_pod, sleep, ms, us, rising, step
 
-@on_pod(capture=True)
+@on_pod(capture={"la": ["WAKE", "READY"], "adc": "ext"})    # what the checks below look at
 def wake(bp):
     bp.gpio("WAKE").high()
     sleep(1 * ms, tol=5 * us)               # the next step must land within 5 us of plan
@@ -740,7 +740,7 @@ def test_wake(benchpod):
     assert abs(r.steps[1].error) < 5 * us   # measured minus planned, seconds
     r.assert_timing(tol=5 * us)             # every measured step within 5 us of plan
     r.responds_within("READY", rising, within=500 * us, after=step(0))
-    r.stays_in("ext", 3.2, 3.4, during=(5 * ms, 20 * ms), strictness=0.99)
+    r.stays_in("ext", 3.2, 3.4, during=(0.2 * ms, 1 * ms), strictness=0.99)
 ```
 
 ### The option
@@ -774,6 +774,7 @@ holds the part from `pre` on and says `truncated`. The pod refuses a capture it 
 | `measured_end` | a pulse's trailing edge, or the end of a decoded frame |
 | `measured_ok` | a frame step: the decoded bytes equal the bytes sent |
 | `error` | `measured` minus `planned`, seconds |
+| `capture_missed` | the capture should show this step (a pin write, a frame) and nothing in it matched: `assert_timing` is then `inconclusive` instead of falling back to the pod's own lateness |
 | `tol` | the step's tolerance, when `sleep(..., tol=)` gave one |
 
 What each step is matched to:

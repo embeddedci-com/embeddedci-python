@@ -46,3 +46,13 @@ def test_raise_for_status_on_error():
 def test_raise_for_status_passes_ok():
     r = protocol.parse_reply(b'{"status":"ok","data":null}')
     assert protocol.raise_for_status(r) is r
+
+
+def test_a_reply_cut_inside_a_character_keeps_its_bytes():
+    """A sequence result slice can end in the middle of a character; the bytes must survive."""
+    from embeddedci.benchpod.protocol import parse_reply
+
+    line = b'{"status":"ok","data":{"data":"a\xc2"}}\n'
+    got = parse_reply(line).data["data"]
+    assert "\ufffd" not in got and got.encode("utf-8", "surrogateescape") == b"a\xc2"
+    assert parse_reply('{"status":"ok","data":"\u00b1"}\n'.encode()).data == "\u00b1"       # valid text is untouched

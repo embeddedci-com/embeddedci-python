@@ -114,6 +114,9 @@ class SequenceStep:
     measured_ok: Optional[bool] = None
     #: ``measured`` minus ``planned``, seconds.
     error: Optional[float] = None
+    #: Measured runs: the capture should show this step (a pin write, a frame) and nothing in it matched.
+    #: ``assert_timing`` cannot then fall back to the pod's own lateness for it.
+    capture_missed: bool = False
     #: The step's tolerance from ``sleep(..., tol=)``, seconds.
     tol: Optional[float] = None
     #: A ``bp.wait_for`` step (``cmd == "wait_for"``): the LA channel it watched, the edge it waited for

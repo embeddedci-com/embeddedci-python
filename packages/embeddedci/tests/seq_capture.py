@@ -78,8 +78,9 @@ def merge(*parts: Dict[int, List[Tuple[float, int]]]) -> Dict[int, List[Tuple[fl
     return out
 
 
-def report(n: int, *, adc_n: int = 0, error: Any = None, truncated: bool = False) -> Dict[str, Any]:
-    return {"la": [3], "la_rate_hz": RATE, "la_samples": n, "la_t0_sample": T0,
+def report(n: int, *, adc_n: int = 0, error: Any = None, truncated: bool = False,
+           ppm: Any = None) -> Dict[str, Any]:
+    return {"ppm": ppm, "la": [3], "la_rate_hz": RATE, "la_samples": n, "la_t0_sample": T0,
             "adc_rate_hz": ADC_RATE if adc_n else None, "adc_samples": adc_n,
             "adc_t0_sample": ADC_T0 if adc_n else None, "adc_source": "ext" if adc_n else "",
             "adc_range": "normal", "pre_us": 100, "post_us": 1000, "start_us": -100.0, "stop_us": n - 100.0,

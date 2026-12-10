@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from .measure import clock_uncertainty
 from ..pod import falling, rising  # the strings "rising" and "falling", callable with a pin inside a sequence
 
 __all__ = ["CheckResult", "StepRef", "step", "line", "rising", "falling"]
@@ -346,32 +347,44 @@ def timing(result: Any, tol: float, steps: Optional[Sequence[Any]] = None) -> Ch
     if isinstance(tol, bool) or not isinstance(tol, (int, float)) or tol < 0:
         raise ValueError(f"tol is a time in seconds (2 * us), got {tol!r}")
     out = CheckResult("assert_timing", cat="timing", tol=float(tol), expected=f"every step within {_fmt(tol)} of plan")
-    rows: List[Tuple[float, Any, str]] = []
+    cap = getattr(result, "capture", None)
+    rows: List[Tuple[float, float, Any, str]] = []      # (deviation, lowest it can be, step, basis)
+    unsure: List[str] = []
     n_meas = 0
     for s in (steps if steps is not None else result.steps):
         if s.section != "body":
             continue
         if s.measured is not None and s.error is not None:
-            rows.append((abs(s.error), s, "measured"))
+            u = clock_uncertainty(cap, s.planned)
+            rows.append((abs(s.error), max(0.0, abs(s.error) - u), s, "measured"))
             n_meas += 1
+            if abs(s.error) + u > tol >= abs(s.error) - u:
+                unsure.append(f"step {s.i} (line {s.line}) is {_fmt(abs(s.error))} from its plan in the capture, "
+                              f"but the pod sent no clock correction and the capture's clock may be off by up to "
+                              f"{_fmt(u)} at that time")
+        elif getattr(s, "capture_missed", False):
+            unsure.append(f"step {s.i} (line {s.line}) {s.cmd} is not in the capture, so only the pod's own "
+                          f"lateness is known")
         elif s.late is not None:
-            rows.append((abs(s.late), s, "late"))
-    bad = sorted((r for r in rows if r[0] > tol), key=lambda r: r[0], reverse=True)
+            rows.append((abs(s.late), abs(s.late), s, "late"))
+    bad = sorted((r for r in rows if r[1] > tol), key=lambda r: r[0], reverse=True)
     if rows:
         out.measured = max(r[0] for r in rows)
     if not bad:
+        if unsure:
+            return _inc(out, _Inconclusive(unsure[0] + (f" (and {len(unsure) - 1} more)" if len(unsure) > 1 else "")))
         return out
     out.status = "failed"
     what = "late" if n_meas == 0 else "from plan"
     lines = [f"{len(bad)} of {len(rows)} steps started more than {_fmt(tol)} {what} (worst first):"]
-    for dev, s, basis in bad[:5]:
+    for dev, _, s, basis in bad[:5]:
         extra = (f"measured {_fmt(s.measured)}, error {_fmt(s.error)}" if basis == "measured"
                  else f"issued {_fmt(s.issued)}, late {_fmt(s.late)}")
         lines.append(f"  step {s.i} line {s.line} {s.cmd}: planned {_fmt(s.planned)}, {extra}")
     if len(bad) > 5:
         lines.append(f"  ... and {len(bad) - 5} more")
     out.message = "\n".join(lines)
-    out.at = bad[0][1].planned
+    out.at = bad[0][2].planned
     return out
 
 

@@ -340,7 +340,6 @@ class BenchPod:
     #: The open ``with bp.sequence()`` recorder, and what the pod holds from ``@on_pod`` (see
     #: :mod:`embeddedci.benchpod.sequences`); class defaults so they need no setup in ``__init__``.
     _recorder: Any = None
-    _sequence_loaded: Optional[str] = None
     _fault_policy: Any = None
 
     def __init__(
@@ -592,6 +591,13 @@ class BenchPod:
         if self._pod_lease is not None and self._pod_lease.active:
             return True
         return self._lease is not None and self._lease.held
+
+    def _drop_link(self) -> None:
+        """Close the command connection without releasing the lease: the pod sees the link go, the next
+        command dials a new one. A transport without a kept connection (cloud, serial) does nothing."""
+        drop = getattr(self._transport, "drop_connection", None)
+        if callable(drop):
+            drop()
 
     def close(self) -> None:
         """Close the connection and release the lease, if any (not a lease joined through
