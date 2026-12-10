@@ -16,7 +16,7 @@ Keys of a policy: a category, ``"bench"`` or ``"dut"`` (every category with that
 code (``"BP0042"``, the finest level). Where it is set, most specific first:
 
 1. the step: ``bp.can.write(0x1, b"", faults={"bus": "ignore"})`` (inside an ``@on_pod`` function)
-2. the function: ``@on_pod(faults={"bus": "warn"})`` or ``bp.sequence(faults=...)``
+2. the function: ``@on_pod(faults={"bus": "warn"})`` or ``benchpod.timeline(faults=...)``
 3. the test: ``@pytest.mark.benchpod_faults(bus="warn")``
 4. the session: ``bp.faults.set(bus="warn")``
 5. the project: ``--benchpod-faults bench=retry(2),dut=fail`` or ``[tool.benchpod.faults]`` in

@@ -47,7 +47,7 @@ from .clocksync import ClockSync
 from .guard import GUARD_FEATURE, TASKS_FEATURE, Guard, GuardError, parse_guard
 from .faults import (CATEGORIES, BenchPodFaultWarning, Resolver, SequenceBenchError, SequenceFaultError,
                      parse_faults)
-from .recorder import PinClaims, _call_site
+from .pinclaims import PinClaims, TimelineError, _call_site
 from .result import SequenceFault, SequenceResult, SequenceStep
 from .wire import (AUTO, LINK_TIMEOUT_CLOUD_MS, LINK_TIMEOUT_LOCAL_MS, TIMELINE_OPTION, TL_PUSH_BYTES, TL_STOPPED,
                    SequenceWire, TimelineWire, TimedReply, error_name, push_items_bytes, run_options)
@@ -87,10 +87,6 @@ _HEARTBEAT = True
 _clock: Callable[[], float] = time.monotonic
 _sleep: Callable[[float], None] = time.sleep
 _local = threading.local()
-
-
-class TimelineError(BenchPodError, ValueError):
-    """A call that cannot be part of a timeline, or a timeline the pod stopped."""
 
 
 def pod_has_timeline(bp: Any, feature: str = FEATURE) -> bool:
@@ -242,8 +238,8 @@ class TimelineSession(PinClaims):
             fw = getattr(getattr(self._pod, "capabilities", None), "firmware_version", "") or "unknown"
             raise UnsupportedFeatureError(
                 f"benchpod.timeline() needs pod firmware with the `{FEATURE}` feature (this pod runs {fw}): "
-                f"update it with `benchpod flash-self`, or write the timed part as an @on_pod function or a "
-                f"`with benchpod.sequence()` block, which this pod runs", cmd="sequence", feature=FEATURE,
+                f"update it with `benchpod flash-self`, "
+                f"or write the timed part as an @on_pod function, which this pod runs", cmd="sequence", feature=FEATURE,
                 firmware_version=fw)
         if self._guard is not None:
             need = [GUARD_FEATURE] + ([TASKS_FEATURE] if self._guard.tasks else [])
@@ -255,7 +251,7 @@ class TimelineSession(PinClaims):
                     f"(this pod runs {fw}): update it with `benchpod flash-self`, or run the guarded part as an "
                     f"@on_pod function", cmd="sequence", feature=missing[0], firmware_version=fw)
         if getattr(self._pod, "_recorder", None) is not None:
-            raise TimelineError("a with benchpod.sequence() or benchpod.timeline() block is already open on this pod")
+            raise TimelineError("a benchpod.timeline() block is already open on this pod")
         if current() is not None:
             raise TimelineError("a timeline is already open on this thread")
         self._owner = threading.get_ident()
@@ -294,7 +290,7 @@ class TimelineSession(PinClaims):
         if cmd in ("status", "ping"):
             return None                                  # the pod answers these during a run
         if cmd == "la_pins" and self._state == "new":
-            return None                                  # the recorder's pin mode question, before the run
+            return None                                  # the pin mode question, before the run
         reqs = self._gpio_requests(req) if cmd == "gpio" else [dict(req)]
         site = _call_site()
         reply: Any = {}

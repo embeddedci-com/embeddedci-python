@@ -1,5 +1,5 @@
 """The sequence engine on the real compiler: the WASM file the SDK bundles (built from the pod's own
-compiler), the table it is built with, and the recorder's text going through both."""
+compiler), the table it is built with, and the timeline's text going through both."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from embeddedci.benchpod import SequenceCompileError, Wiring, ms, on_pod, on_pod
 from embeddedci.benchpod.sequences import builtins as B  # noqa: E402
 from embeddedci.benchpod.sequences import engine as E  # noqa: E402
 from embeddedci.benchpod.sequences.wire import wiring_map  # noqa: E402
-from test_sequences_recorder import REQUESTS  # noqa: E402
+from test_sequences_builtins import REQUESTS  # noqa: E402
 
 FOLDER = Path(E.__file__).parent
 
@@ -114,7 +114,7 @@ def test_every_table_entry_the_engine_plans_is_in_the_bundled_table(engine):
 
 
 @pytest.mark.parametrize("req,text", REQUESTS)
-def test_the_recorders_text_round_trips_through_the_real_compiler(engine, req, text):
+def test_the_timelines_text_round_trips_through_the_real_compiler(engine, req, text):
     """request -> table -> language text -> the pod's compiler -> the request it would send."""
     want = B.match(req)
     body = f"    with setup():\n        {text}\n" if want.builtin.cls == "S" else f"    {text}\n"

@@ -182,7 +182,6 @@
     "save_capture_as_recording": "(self, capture: 'Capture', name: 'str', *, full_scale_v: 'Optional[float]' = None) -> \"'Waveform'\"",
     "save_wiring": "(self, wiring: 'Union[Wiring, Mapping[str, Any], str, None]' = None, *, name: 'Optional[str]' = None) -> 'Wiring'",
     "sensors": "property",
-    "sequence": "(self, *, faults: 'Optional[Dict[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Union[Pin, int, str, None]' = None, mark_steps: 'Union[Pin, int, str, None]' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None, safe_state_on: 'Optional[str]' = None, link_timeout: 'Any' = 'auto') -> \"'SequenceRecorder'\"",
     "server_api": "property",
     "set_default_wiring": "(self, name: 'str') -> 'str'",
     "set_gpio": "(self, la: 'Union[Pin, int, str, Sequence[Union[Pin, int, str]]]', level: 'Union[int, Sequence[int]]') -> 'None'",
@@ -1502,18 +1501,6 @@
   "SequenceLevelError": {
     "__init__": "(self, message: 'str', *, step: 'int' = -1, level: 'str' = '', required: 'str' = '', **kw: 'Any') -> 'None'"
   },
-  "SequenceRecordError": {},
-  "SequenceRecorder": {
-    "__init__": "(self, pod: 'Any', *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None, safe_state_on: 'Optional[str]' = None, link_timeout: 'Any' = 'auto') -> 'None'",
-    "at": "(self, seconds: 'float') -> 'None'",
-    "finally_": "(self) -> 'Iterator[None]'",
-    "record": "(self, req: 'Mapping[str, Any]') -> 'Any'",
-    "recording": "(self) -> 'bool'",
-    "setup": "(self) -> 'Iterator[None]'",
-    "sleep": "(self, seconds: 'float', tol: 'Optional[float]' = None) -> 'None'",
-    "source": "property",
-    "step_faults": "(self, **faults: 'Any') -> 'Iterator[None]'"
-  },
   "SequenceResourceError": {
     "__init__": "(self, message: 'str', *, step: 'int' = -1, other: 'int' = -1, resource: 'str' = '', task: 'str' = '', other_task: 'str' = '', other_line: 'int' = 0, **kw: 'Any') -> 'None'"
   },
@@ -2494,8 +2481,6 @@
     "SequenceFaultError",
     "SequenceInfo",
     "SequenceLevelError",
-    "SequenceRecordError",
-    "SequenceRecorder",
     "SequenceResourceError",
     "SequenceResult",
     "SequenceScheduleError",

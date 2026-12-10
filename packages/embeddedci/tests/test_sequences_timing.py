@@ -11,7 +11,7 @@ import warnings
 import pytest
 
 from embeddedci.benchpod import (BenchPod, BenchPodFaultWarning, SequenceCompileError, SequenceFaultError,
-                                 SequenceLevelError, SequenceRecordError, SequenceScheduleError, Wiring, ms,
+                                 SequenceLevelError, TimelineError, SequenceScheduleError, Wiring, ms,
                                  on_pod, on_pod_source, sleep, us)
 from embeddedci.benchpod.errors import UnsupportedFeatureError, firmware_error
 from embeddedci.benchpod.sequences import faults as F
@@ -78,23 +78,13 @@ def test_bad_options_fail_where_they_are_written():
             run_options(**bad)
     with pytest.raises(ValueError, match="require"):
         on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", require="nope")
-    pod, bp = make()
-    with pytest.raises(ValueError, match="allow_overlap"):
-        bp.sequence(allow_overlap="x")
 
 
-def test_on_pod_source_and_the_recorder_take_the_same_options():
+def test_on_pod_source_takes_the_same_options_as_on_pod():
     pod, bp = make()
     f = on_pod_source("def f(bp):\n    bp.gpio(1).high()\n", require="bounded", mark_steps=3)
     f(bp)
     assert run_req(pod)["require"] == "bounded" and run_req(pod)["mark_steps"] == "LA3"
-    with bp.sequence(require="bounded", trigger_out="LA7", allow_overlap=True) as seq:
-        bp.gpio(1).high()
-        seq.sleep(1 * ms)
-        bp.gpio(1).low()
-    req = run_req(pod)
-    assert req["require"] == "bounded" and req["trigger_out"] == "LA7" and req["allow_overlap"] is True
-    assert seq.options == {"require": "bounded", "trigger_out": "LA7", "allow_overlap": True}
 
 
 def test_options_on_a_pod_without_timing_levels_are_refused_before_sending():
@@ -264,25 +254,9 @@ def test_the_refusals_are_in_the_catalog_with_their_values():
     assert "gate_code" in codes["BP0100"]["args"]
 
 
-# -- trigger_out in a recorded block ---------------------------------------------------------
-
-def test_trigger_out_is_recorded_as_the_builtin():
-    pod, bp = make()
-    with bp.sequence() as seq:
-        bp.trigger_out(9, 10 * us)
-        bp.gpio(3).high()
-        seq.sleep(1 * ms)
-        bp.trigger_out(9, polarity="low")
-        bp.trigger_out(9, level=1)
-    body = [ln.strip() for ln in seq.source.splitlines()[2:]]
-    assert body[0] == "bp.trigger_out(9, 10 * us)"
-    assert body[4] == 'bp.trigger_out(9, polarity="low")'
-    assert body[5] == "bp.trigger_out(9, level=1)"
-
-
 def test_trigger_out_outside_a_sequence_says_where_it_belongs():
     pod, bp = make()
-    with pytest.raises(SequenceRecordError, match="step of a timed sequence"):
+    with pytest.raises(match="step of a timed sequence"):
         bp.trigger_out(9, 5 * us)
     assert not pod.requests or all(q["cmd"] != "gpio" for q in pod.requests)
     with pytest.raises(ValueError):

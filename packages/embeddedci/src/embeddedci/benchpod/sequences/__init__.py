@@ -1,4 +1,4 @@
-"""Timed command sequences: ``@on_pod``, the ``with bp.sequence()`` recorder, results and the
+"""Timed command sequences: ``@on_pod``, timeline mode, results and the
 fault policy. See the user guide, "Timed sequences"."""
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from .faults import (Action, BenchPodFaultWarning, FaultPolicy, SequenceBenchErr
                      SequenceTimingFault, retry, timing)
 from .measure import CaptureSpec, SequenceCapture
 from .simulate import SequenceSimulationError
-from .recorder import RecordedReply, SequenceRecorder, SequenceRecordError
 from .timeline import TimelineError, TimelineItem, TimelineResult, TimelineSession
 from .result import (LinkReport, MaxDurationEntry, MonitorStats, PlannedMonitor, SafeStateReport, PlannedStep, PlannedTask, PossibleConflict, SequenceTask, StepRef, SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
                      FpgaTiming, FlowStep, SequenceTimingError, StartOn, StepStats, StepsTruncated, Timeline, TriggerOut)
@@ -24,7 +23,7 @@ __all__ = [
     "MaxDurationEntry", "PlannedMonitor", "PlannedTask", "PossibleConflict", "SequenceTask", "StepRef",
     "SequenceResourceError",
     "SequenceFaultError", "SequenceBenchError", "BenchPodFaultWarning", "FaultPolicy", "Action", "retry",
-    "SequenceRecorder", "SequenceRecordError", "TimelineSession", "TimelineResult", "TimelineError", "TimelineItem", "SequenceSimulationError", "RecordedReply", "Timeline", "PlannedStep",
+    "TimelineSession", "TimelineResult", "TimelineError", "TimelineItem", "SequenceSimulationError", "Timeline", "PlannedStep",
     "EngineUnavailableError", "SequenceEngine", "load_engine",
     "CheckResult", "SequenceCapture", "CaptureSpec", "SequenceTimingFault", "timing", "step", "line", "rising",
     "falling",

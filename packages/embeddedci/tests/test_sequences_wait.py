@@ -112,14 +112,10 @@ def test_start_on_reaches_the_pod_with_the_timeout_in_milliseconds():
     after_trigger(bp)
     req = run_req(pod)
     assert req["start_on"] == {"la": "TRIG", "edge": "rising"} and req["start_timeout_ms"] == 2000
-    # on_pod_source and the recorder take the same options
+    # on_pod_source takes the same options
     src = on_pod_source("def f(bp):\n    bp.gpio('REQ').high()\n", start_on=falling(7))
     src(bp)
     assert run_req(pod)["start_on"] == {"la": "LA7", "edge": "falling"} and "start_timeout_ms" not in run_req(pod)
-    with bp.sequence(start_on=edge(8), start_timeout=0.5) as seq:
-        bp.gpio(5).high()
-    assert run_req(pod)["start_on"] == {"la": "LA8", "edge": "edge"} and run_req(pod)["start_timeout_ms"] == 500
-    assert seq.result.ok
 
 
 def test_start_on_and_wait_for_are_refused_before_sending_on_a_pod_without_the_feature():

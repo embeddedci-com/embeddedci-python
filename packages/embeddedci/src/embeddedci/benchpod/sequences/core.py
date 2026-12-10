@@ -286,7 +286,7 @@ class Program:
     line_offset: int
     step_faults: Dict[int, Dict[str, Any]]
     signature: inspect.Signature
-    #: Recorder only: generated line -> (file, line) of the recorded call.
+    #: Timeline mode only: generated line -> (file, line) of the recorded call.
     linemap: Optional[Dict[int, Tuple[str, int]]] = None
     #: ``sleep(..., tol=)``: ``{line of the sleep: seconds}``; the tolerance of the next step.
     step_tols: Dict[int, float] = field(default_factory=dict)
@@ -1150,8 +1150,7 @@ def _check_tolerances(result: SequenceResult, program: Program) -> None:
         return
     if result.capture is None:
         warnings.warn(_faults.BenchPodFaultWarning(
-            "sleep(..., tol=) is only checked in a measured run: add capture=True to the function (or to "
-            "bp.sequence(...))"), stacklevel=6)
+            "sleep(..., tol=) is only checked in a measured run: add capture=True to the function"), stacklevel=6)
         return
     missing = []
     unsure = None
