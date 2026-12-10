@@ -348,10 +348,10 @@ def test_the_heartbeat_keeps_a_busy_test_alive(monkeypatch):
 
 def _busy(bp):
     pod = bp._transport
-    with bp.timeline(lead=20 * ms, link_timeout=0.2) as tl:
+    with bp.timeline(lead=20 * ms, link_timeout=0.4) as tl:
         bp.set_gpio(3, 1)
         before = len(pod.requests)
-        time.sleep(0.4)                                       # the test is busy for twice the link timeout
+        time.sleep(0.8)                                       # the test is busy for twice the link timeout
         polls = [q for q in pod.requests[before:] if q.get("op") == "tl_poll"]
         tl.sync()                                             # go on from the pod's clock, not from before the wait
         bp.set_gpio(3, 0)
