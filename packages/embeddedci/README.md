@@ -3150,6 +3150,24 @@ Match a pod refusal on its code or class, not its text: see [Error codes](#error
 | `TriggerTimeout` | a triggered capture's condition never happened (a `FirmwareError`) | `la`, `edge` |
 | `CanTimeout` | `CanBus.expect` timed out | `frames` |
 
+### Connection drops
+
+When a connection to the pod drops before a command's reply came (a TCP reset, a USB network hiccup, the cloud
+relay), the SDK reconnects and carries on. What it does depends on the pod's firmware:
+
+- **Firmware with request ids** (feature `request_ids`, features revision 38): every command that changes something
+  carries a fresh `req_id`, and a lost command is sent again with the same id. The pod runs it once and answers the
+  second copy from its record, so the command never runs twice. A sequence run is read back by its `run_id`, as if
+  the connection had not dropped; a run the pod still has going is polled until it ends. An error stays the same
+  error (`FirmwareError` with its code). The SDK resends up to three times, then raises `ConnectionClosedError`.
+  A command whose reply data the pod does not keep (it only remembers that the command ran) returns `None`; read the
+  state back with the command's read form if you need it. Turn on debug logging (`logging.getLogger("embeddedci")`)
+  to see one line per resend.
+- **Older firmware**: only read-only commands (`status`, `sequence` `status`/`result`, ...) are sent again. Any other
+  command raises `ConnectionClosedError` saying it may have run: check the pod's state before repeating it.
+
+There is no option for this; it follows what the pod announces.
+
 ## Escape hatches
 
 These sit below the stable API and are **not** covered by the stability promise:

@@ -10,8 +10,13 @@ operations on. :class:`RawLink` is the bidirectional byte stream that
 
 from __future__ import annotations
 
+import logging
+import time
+import uuid
 from abc import ABC, abstractmethod
 from typing import Any, Mapping, Optional, Protocol, runtime_checkable
+
+_log = logging.getLogger(__name__)
 
 
 #: Commands that only read (or whose repeat changes nothing), so a transport may send one again
@@ -33,6 +38,128 @@ def resend_safe(req: Mapping[str, Any]) -> bool:
     if cmd == "sequence":
         return req.get("op") in RESEND_SAFE_SEQUENCE_OPS
     return cmd in RESEND_SAFE_CMDS
+
+
+#: How often a command with a request id is sent again after a lost connection (the first send not counted).
+MAX_RESENDS = 3
+#: Pause before resend n (seconds): the pod or the network needs a moment to take the connection again.
+RESEND_PAUSE_S = (0.2, 0.5, 1.0)
+#: How long a ``running`` repeat is polled for the run to end, besides the request's own timeout.
+REPEAT_POLL_S = 0.25
+
+
+def new_request_id() -> str:
+    """A fresh unique request id: 32 hex characters (the pod takes 1 to 64, without spaces or escapes)."""
+    return uuid.uuid4().hex
+
+
+class RequestIds:
+    """Request ids (pod firmware with ``request_ids``, features revision 38) for a transport.
+
+    Every command above the pod's read-only tier carries a fresh ``req_id``. When the connection drops
+    before the reply came, the transport sends the same line again with the same id: the pod runs a
+    command once and answers a second copy with a ``repeat`` reply, which :meth:`_resolve_repeat` turns
+    back into what the command's reply would have been. A pod without the feature gets neither the id
+    nor the resend: only a read-only command is sent again (:func:`resend_safe`), any other lost command
+    raises an error that says it may have run.
+
+    Mixed into the transports that talk the pod's JSON protocol (LAN, USB network, cloud). The flag is
+    learned from the ``status`` reply (``features_rev``) and set by :class:`~embeddedci.benchpod.BenchPod`
+    from the capabilities, which also cover the cloud's short status."""
+
+    #: True once the pod is known to have ``request_ids``.
+    request_ids: bool = False
+    #: Number of commands sent again with their id, for diagnostics and tests.
+    request_resends: int = 0
+
+    def note_status(self, req: Mapping[str, Any], data: Any) -> None:
+        """Learn from a ``status`` reply whether the pod has ``request_ids``."""
+        if req.get("cmd") != "status" or not isinstance(data, dict):
+            return
+        rev = data.get("features_rev")
+        if isinstance(rev, int) and not isinstance(rev, bool) and rev > 0:
+            from .. import feature_map
+
+            self.request_ids = "request_ids" in feature_map.resolve(rev, 0, {})
+
+    def _stamp_request_id(self, req: dict) -> dict:
+        """``req`` with a fresh ``req_id`` when the pod has the feature and the command is not a plain
+        read (a read is sent again as it is, and a recorded id would only push out an id that matters)."""
+        if not self.request_ids or "req_id" in req or not req.get("cmd") or resend_safe(req):
+            return req
+        return {**req, "req_id": new_request_id()}
+
+    @staticmethod
+    def _repeat_data(req: Mapping[str, Any], data: Any) -> Optional[Mapping[str, Any]]:
+        """The ``data`` of a ``repeat`` reply to a request that carried an id, else None."""
+        if "req_id" in req and isinstance(data, dict) and data.get("repeat") is True:
+            return data
+        return None
+
+    @staticmethod
+    def _unacknowledged(req: Mapping[str, Any], exc: BaseException, tries: int) -> BaseException:
+        """``exc`` for a command with a request id that no attempt got an answer to (no reply, no repeat
+        record): the pod may never have seen it. Marked ``unacknowledged`` so callers do not claim the
+        command ran."""
+        from ..errors import ConnectionClosedError
+
+        new = ConnectionClosedError(
+            f"{req.get('cmd')}: no answer after {tries} tries (request id {req.get('req_id')}); it is unknown "
+            f"whether the pod got the command ({exc})")
+        new.unacknowledged = True  # type: ignore[attr-defined]
+        new.tries = tries  # type: ignore[attr-defined]
+        new._bp_reply_bytes = getattr(exc, "_bp_reply_bytes", 0)  # type: ignore[attr-defined]
+        return new
+
+    def _log_resend(self, req: Mapping[str, Any], attempt: int, why: object) -> None:
+        self.request_resends += 1
+        _log.debug("%s: connection lost (%s); sending it again with req_id %s (resend %d)",
+                   req.get("cmd"), why, req.get("req_id"), attempt)
+
+    def _resolve_repeat(self, req: Mapping[str, Any], rep: Mapping[str, Any]) -> Any:
+        """What the reply to ``req`` would have been, from the pod's ``repeat`` answer.
+
+        * ``ok: false``: the same :class:`~embeddedci.benchpod.errors.FirmwareError` (by ``code``).
+        * a ``sequence`` ``run``: the result by its ``run_id`` (``{started, run_id}`` for an async run),
+          polling while the pod says it is still ``running``.
+        * any other command that ran ok: ``None``: the pod keeps no reply data.
+        * a command the pod kept no outcome for: :class:`ConnectionClosedError` (it ran, the reply is lost).
+        """
+        from ..errors import ConnectionClosedError, firmware_error
+
+        cmd = req.get("cmd")
+        ok, state = rep.get("ok"), rep.get("state")
+        run_id = rep.get("run_id") if isinstance(rep.get("run_id"), int) else 0
+        if ok is False:
+            code = str(rep.get("code") or "")
+            _log.warning("%s: the pod's record of request id %s says the first attempt failed with %s "
+                         "(the repeat carries no values for the message)", cmd, req.get("req_id"), code)
+            exc = firmware_error("", cmd=cmd, code=code, values=None)
+            exc.from_repeat = True  # type: ignore[attr-defined]   # the pod's record, not a fresh reply
+            raise exc
+        if cmd == "sequence" and req.get("op") == "run":
+            if run_id <= 0:
+                raise ConnectionClosedError(
+                    "sequence run: the pod has the run but did not report its run_id; read the pod's "
+                    "newest run with `sequence status` to find its result")
+            if req.get("async"):
+                return {"started": True, "run_id": run_id, "status": "running"}
+            deadline = time.monotonic() + request_timeout(req, getattr(self, "timeout", 30.0))
+            while state == "running":
+                st = self.command({"cmd": "sequence", "op": "status", "run_id": run_id})  # type: ignore[attr-defined]
+                if isinstance(st, dict) and st.get("done"):
+                    break
+                if time.monotonic() > deadline:
+                    raise ConnectionClosedError(
+                        f"sequence run {run_id}: still running on the pod after the request's timeout")
+                time.sleep(REPEAT_POLL_S)
+            return self.command({"cmd": "sequence", "op": "result", "run_id": run_id,  # type: ignore[attr-defined]
+                                 "offset": 0})
+        if ok is None:
+            raise ConnectionClosedError(
+                f"{cmd}: the connection was lost and the pod ran the command, but kept no reply for it "
+                f"(request id {req.get('req_id')}); check the pod state before repeating it")
+        return None
 
 
 def request_timeout(req: Mapping[str, Any], base: float) -> float:
