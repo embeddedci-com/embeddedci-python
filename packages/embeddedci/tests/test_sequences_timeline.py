@@ -1,0 +1,360 @@
+"""Timeline mode (``benchpod.timeline()``) end to end against a fake pod that speaks the planned protocol."""
+
+from __future__ import annotations
+
+import time
+import warnings
+
+import pytest
+
+from embeddedci.benchpod import (BenchPod, BenchPodFaultWarning, SequenceBenchError, SequenceFaultError,
+                                 TimelineError, ms, us)
+from embeddedci.benchpod.errors import UnsupportedFeatureError
+from embeddedci.benchpod.pod import at as pod_at, sleep as pod_sleep
+from embeddedci.benchpod.sequences import timeline as tl_mod
+from tl_fake import FakeTime, TlPod, install
+
+
+def make(monkeypatch, **kw):
+    t = FakeTime()
+    install(monkeypatch, t)
+    pod = TlPod(t, **kw)
+    return t, pod, BenchPod(transport=pod, lease=False, api_key="", api_base="")
+
+
+def _line_of(text):
+    """The line number in this file of the first line containing ``text``."""
+    with open(__file__) as f:
+        for i, line in enumerate(f, 1):
+            if text in line and "_line_of" not in line:
+                return i
+    raise AssertionError(text)
+
+
+def test_a_pod_without_the_feature_is_refused_before_anything_is_sent():
+    t = FakeTime()
+    pod = TlPod(t)
+    bp = BenchPod(transport=pod, lease=False, api_key="", api_base="")
+    with pytest.raises(UnsupportedFeatureError, match="sequence_timeline"):
+        with bp.timeline():
+            bp.set_gpio(3, 1)
+    assert not [q for q in pod.requests if q["cmd"] == "sequence"]
+    assert bp._recorder is None and tl_mod.current() is None
+
+
+def test_a_pulse_is_stamped_on_the_pods_clock(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with bp.timeline(lead=50 * ms) as tl:
+        bp.set_gpio(3, 1)
+        bp.sleep(1 * ms)
+        bp.set_gpio(3, 0)
+        assert tl.now == pytest.approx(1e-3)
+    items = pod.pushed()
+    assert [i["bi"] for i in items] == ["gpio.high", "gpio.low"]
+    assert items[1]["t_ns"] - items[0]["t_ns"] == 1_000_000
+    # the first command is at least the lead after the pod's clock when the timeline opened
+    assert items[0]["t_ns"] / 1e3 >= 50_000
+    assert items[0]["t_ns"] / 1e3 < 50_000 + 3_000            # and not much more (the clock bound is ~1 ms)
+    ops = [o for o in pod.ops() if o not in ("status", "la_dir", "la_pins", "wiring_list", "wiring_get")]
+    burst = tl_mod.SYNC_BURST_LOCAL
+    assert ops[:1 + burst + 2] == ["compile"] + ["clock"] * burst + ["run", "tl_push"]
+    assert ops[-3:] == ["tl_close", "result", "tl_poll"]
+    assert [r["n"] for r in pod.ran] == [1, 2]
+    r = tl.result
+    assert r.verdict == "passed" and r.items == 2 and r.late_arrivals == 0
+    assert r.clock["samples"] >= tl_mod.SYNC_BURST_LOCAL and abs(r.clock["drift_ppm"]) < 1000
+    opts = pod.run_opts
+    assert opts["timeline"] == {"lead_us": 50000, "report": "faults"}
+    assert opts["link_timeout_ms"] == 2000
+    assert "step_error" in opts["stop_on"] and "timing" not in opts["stop_on"]
+    assert bp._recorder is None and tl_mod.current() is None
+
+
+def test_the_pod_module_sleep_and_at_move_the_timeline(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with bp.timeline() as tl:
+        bp.set_gpio(3, 1)
+        pod_sleep(2 * ms)
+        bp.set_gpio(3, 0)
+        pod_at(10 * ms)
+        bp.set_gpio(3, 1)
+        with pytest.raises(ValueError, match="backwards"):
+            tl.at(5 * ms)
+        with pytest.raises(ValueError):
+            tl.sleep(-1)
+    ts = [i["t_ns"] for i in pod.pushed()]
+    assert [x - ts[0] for x in ts] == [0, 2_000_000, 10_000_000]
+    with pytest.raises(RuntimeError, match="@on_pod"):
+        pod_sleep(1 * ms)                                       # outside a timeline: as before
+
+
+def test_a_read_is_a_sync_point_and_returns_the_real_reply(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    pod.read_replies["adc_read"] = lambda now: {"source": "ext", "mv": 3300, "uv": 3_301_000}
+    with bp.timeline(lead=20 * ms) as tl:
+        bp.set_gpio(3, 1)
+        v = bp.adc_read("ext")
+        host_after_read = t.now
+        assert v.voltage == pytest.approx(3.301)
+        bp.set_gpio(3, 0)
+    items = pod.pushed()
+    assert [i["bi"] for i in items] == ["gpio.high", "adc_read", "gpio.low"]
+    # the read went out at once (it is a sync point), together with the command before it
+    first_push = next(q for q in pod.requests if q.get("op") == "tl_push")
+    assert [i["n"] for i in first_push["items"]] == [1, 2]
+    # after the read the timeline restarts at the pod's clock plus the lead
+    pod_at_read = (pod.pod_us(host_after_read) - pod.epoch_us) * 1000
+    assert items[2]["t_ns"] >= pod_at_read + 20e6
+    assert items[2]["t_ns"] < pod_at_read + 20e6 + 3e6
+    assert tl.result.steps and tl.result.steps[0].cmd == "adc_read" and tl.result.steps[0].data["uv"] == 3_301_000
+
+
+def test_commands_are_batched_and_never_late(monkeypatch):
+    t, pod, bp = make(monkeypatch, jitter=0.3e-3)
+    with bp.timeline(lead=50 * ms):
+        for k in range(40):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(1 * ms)
+    pushes = [q for q in pod.requests if q.get("op") == "tl_push"]
+    assert sum(len(q["items"]) for q in pushes) == 40
+    assert len(pushes) <= 40 // pod.batch_max + 1
+    assert not any(e.get("late_arrival") for e in pod.outbox)
+    assert [r["n"] for r in pod.ran] == list(range(1, 41))
+    assert all(r["issued_ns"] == r["t_ns"] for r in pod.ran)
+
+
+def test_a_full_queue_waits_for_the_pod(monkeypatch):
+    t, pod, bp = make(monkeypatch, depth=4, batch_max=2)
+    with bp.timeline(lead=10 * ms):
+        for k in range(12):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(10 * ms)
+    assert pod.max_queue <= 4
+    assert [r["n"] for r in pod.ran] == list(range(1, 13))
+    assert any(s > 0 for s in t.sleeps)                          # the SDK waited for room
+
+
+def test_a_late_arrival_is_a_timing_warning_at_the_line_of_the_command(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with bp.timeline(lead=10 * ms) as tl:
+            bp.set_gpio(3, 1)
+            tl.sync()
+            pod.stall_next_push = 0.1                         # the next push takes 100 ms to get there
+            bp.set_gpio(3, 0)  # LATE-LINE
+    w = [x for x in caught if issubclass(x.category, BenchPodFaultWarning)]
+    assert len(w) == 1 and "late_arrival" not in str(w[0].message) and "arrived" in str(w[0].message)
+    assert w[0].filename == __file__ and w[0].lineno == _line_of("# LATE-LINE")
+    r = tl.result
+    assert r.late_arrivals == 1 and r.verdict == "passed"
+    f = r.faults[0]
+    assert f.cat == "timing" and f.raw["late_arrival"] is True and f.raw["late_us"] > 50_000
+
+
+def test_timing_fail_makes_a_late_arrival_fail_the_test(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with pytest.raises(SequenceBenchError) as ei:
+        with bp.timeline(lead=10 * ms, faults={"timing": "fail"}):
+            bp.set_gpio(3, 1)
+            pod.stall_next_push = 0.1
+            bp.set_gpio(3, 0)                                # stamped with the first: both go late
+            bp.sleep(1 * ms)
+    text = str(ei.value)
+    assert "timeline error: a bench fault" in text and f"{__file__}:" in text and "timing" in text
+    assert "timing" in pod.run_opts["stop_on"]
+    assert ei.value.result.verdict == "error"
+
+
+def test_tol_on_sleep_makes_the_next_commands_timing_fault_fail(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with pytest.raises(SequenceBenchError):
+        with bp.timeline(lead=10 * ms) as tl:
+            bp.set_gpio(3, 1)
+            tl.sync()
+            bp.sleep(1 * ms, tol=50 * us)
+            pod.stall_next_push = 0.1
+            bp.set_gpio(3, 0)
+
+
+def test_a_refused_command_is_raised_at_the_next_sync_point_with_its_line(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    pod.refuse[2] = ("BP0100", "seq_bad_argument")
+    with pytest.raises(SequenceBenchError) as ei:
+        with bp.timeline():
+            bp.set_gpio(3, 1)
+            bp.can_write(0x123, b"\x01")  # REFUSED-LINE
+            bp.set_gpio(3, 0)
+            bp.adc_read("ext")            # the sync point: raised here
+            pytest.fail("not reached")
+    assert f"{__file__}:{_line_of('# REFUSED-LINE')}" in str(ei.value)
+    assert "BP0100" in str(ei.value)
+    # the timeline stopped: the rest was dropped and finally ran
+    assert "tl_close" in pod.ops() and pod.finally_ran
+
+
+def test_a_dut_fault_the_policy_fails_stops_the_pod_at_once(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    pod.inject[2] = {"cat": "bus", "code": "BP0042", "message": "I2C NACK"}
+    with pytest.raises(SequenceFaultError) as ei:
+        with bp.timeline():
+            bp.set_gpio(3, 1)
+            bp.can_write(0x55, b"\x00")
+            for _ in range(5):
+                bp.sleep(1 * ms)
+                bp.set_gpio(3, 0)
+    assert "bus" in pod.run_opts["stop_on"]
+    assert ei.value.result.verdict == "failed"
+    assert [r["n"] for r in pod.ran] == [1, 2]                 # the pod stopped at the fault
+
+
+def test_ignored_faults_do_not_stop_the_timeline(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    pod.inject[2] = {"cat": "bus", "code": "BP0042", "message": "I2C NACK"}
+    with bp.timeline(faults={"bus": "ignore"}) as tl:
+        bp.set_gpio(3, 1)
+        bp.can_write(0x55, b"\x00")
+        bp.set_gpio(3, 0)
+    assert "bus" not in pod.run_opts["stop_on"]
+    assert [r["n"] for r in pod.ran] == [1, 2, 3]
+    assert tl.result.verdict == "passed" and tl.result.faults[0].action == "ignore"
+
+
+def test_finally_and_safe_state_are_declared_first(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with bp.timeline() as tl:
+        with tl.safe_state():
+            bp.set_gpio(3, 0)
+        with tl.finally_():
+            bp.set_gpio(3, 0)
+            bp.target_power("5v", on=False)
+        bp.set_gpio(3, 1)
+        with pytest.raises(TimelineError, match="before the first timed command"):
+            with tl.finally_():
+                pass
+    assert pod.source == "\n".join([
+        "@on_pod", "def timeline_block(bp):",
+        "    with safe_state():", "        bp.gpio(3).low()",
+        "    try:", "        pass", "    finally:", "        bp.gpio(3).low()", "        bp.power_off(\"5v\")",
+    ]) + "\n"
+    assert [i["bi"] for i in pod.pushed()] == ["gpio.high"]
+
+
+def test_setup_and_untimed_commands_are_refused(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with bp.timeline():
+        with pytest.raises(TimelineError, match="setup command"):
+            bp.command({"cmd": "fpga_image", "image": 1})
+        with pytest.raises(TimelineError, match="not a timed command"):
+            bp.command({"cmd": "capture_la", "samples": 100})
+        bp.set_gpio(3, 1)
+
+
+def test_an_exception_in_the_block_stops_the_pod_and_propagates(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with pytest.raises(KeyError):
+        with bp.timeline():
+            bp.set_gpio(3, 1)
+            bp.sleep(100 * ms)
+            bp.set_gpio(3, 0)
+            raise KeyError("boom")
+    close = [q for q in pod.requests if q.get("op") == "tl_close"]
+    assert close and close[0]["drain"] is False
+    assert pod.finally_ran and bp._recorder is None
+
+
+def test_an_empty_block_sends_nothing(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with bp.timeline() as tl:
+        pass
+    assert not [q for q in pod.requests if q["cmd"] == "sequence"]
+    assert tl.result.items == 0 and tl.result.verdict == "passed"
+
+
+def test_a_silent_host_trips_the_link_check(monkeypatch):
+    """Without the heartbeat (off in these tests), a host that goes quiet longer than link_timeout trips the
+    timeline on the pod: finally runs and the next sync point fails with a connection fault."""
+    t, pod, bp = make(monkeypatch)
+    with pytest.raises(SequenceBenchError, match="connection"):
+        with bp.timeline(link_timeout=0.5):
+            bp.set_gpio(3, 1)
+            t.sleep(1.0)                                      # the test computes something for 1 s
+            bp.set_gpio(3, 0)
+    assert pod.finally_ran and pod.reason == "link"
+
+
+def test_report_all_lists_every_command_with_its_times(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with bp.timeline(report="all") as tl:
+        bp.set_gpio(3, 1)
+        bp.sleep(1 * ms)
+        bp.set_gpio(3, 0)
+    body = [s for s in tl.result.steps if s.section == "body"]
+    assert [s.cmd for s in body] == ["gpio.high", "gpio.low"]
+    assert body[1].planned == pytest.approx(1e-3) and body[1].issued == pytest.approx(1e-3, abs=1e-8)
+    assert body[0].late == 0 and body[0].level == "bounded"
+
+
+def test_options_are_checked(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with pytest.raises(ValueError, match="lead"):
+        bp.timeline(lead=0)
+    with pytest.raises(ValueError, match="report"):
+        bp.timeline(report="some")
+    with pytest.raises(ValueError, match="link_timeout"):
+        bp.timeline(link_timeout=0)
+    with pytest.raises(ValueError, match="timeout"):
+        bp.timeline(timeout=601)
+    with bp.timeline():
+        with pytest.raises(TimelineError, match="already open"):
+            with bp.timeline():
+                pass
+        with pytest.raises(ValueError, match="tol"):
+            bp.sleep(1 * ms, tol=-1)
+
+
+def test_benchpod_sleep_outside_a_timeline_sleeps(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    slept = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    bp.sleep(0.01)
+    assert slept == [0.01]
+    with pytest.raises(ValueError, match="tol"):
+        bp.sleep(0.01, tol=1e-3)
+
+
+class RealTime(FakeTime):
+    """The fake pod on the real clock: the heartbeat thread runs for real."""
+
+    @property  # type: ignore[override]
+    def now(self) -> float:
+        return time.monotonic()
+
+    @now.setter
+    def now(self, value: float) -> None:
+        pass
+
+
+def test_the_heartbeat_keeps_a_busy_test_alive(monkeypatch):
+    t = RealTime()
+    monkeypatch.setattr(tl_mod, "pod_has_timeline", lambda bp: True)
+    pod = TlPod(t)
+    bp = BenchPod(transport=pod, lease=False, api_key="", api_base="")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", BenchPodFaultWarning)
+        _busy(bp)
+    assert pod.reason != "link"
+
+
+def _busy(bp):
+    pod = bp._transport
+    with bp.timeline(lead=20 * ms, link_timeout=0.2) as tl:
+        bp.set_gpio(3, 1)
+        before = len(pod.requests)
+        time.sleep(0.4)                                       # the test is busy for twice the link timeout
+        polls = [q for q in pod.requests[before:] if q.get("op") == "tl_poll"]
+        tl.sync()                                             # go on from the pod's clock, not from before the wait
+        bp.set_gpio(3, 0)
+    assert len(polls) >= 3                                    # every quarter of the link timeout
+    assert tl.result.verdict == "passed"
+    assert [r["n"] for r in pod.ran] == [1, 2]

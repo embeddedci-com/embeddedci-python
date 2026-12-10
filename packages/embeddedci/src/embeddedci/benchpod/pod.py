@@ -95,13 +95,27 @@ def _only_on_the_pod(name: str) -> NoReturn:
 def sleep(seconds: float, tol: Optional[float] = None) -> None:
     """Wait ``seconds`` on the pod's own clock: ``sleep(1 * ms)``. Each step's deadline is
     computed from the start of the sequence, so waits never add up drift. ``tol`` (``sleep(1 * ms,
-    tol=50 * us)``) is the tolerance of the next step's time: a run with ``capture=`` checks it."""
+    tol=50 * us)``) is the tolerance of the next step's time: a run with ``capture=`` checks it.
+
+    Inside ``with benchpod.timeline()`` it moves the timeline (see :meth:`BenchPod.timeline`)."""
+    from .sequences.timeline import current
+
+    tl = current()
+    if tl is not None:
+        tl.sleep(seconds, tol=tol)
+        return
     _only_on_the_pod("sleep")
 
 
 def at(seconds: float) -> None:
     """Wait until ``seconds`` after the start of the sequence: ``at(5 * ms)``. Times must not go
-    backwards."""
+    backwards. Inside ``with benchpod.timeline()`` it puts the next command at that time of the timeline."""
+    from .sequences.timeline import current
+
+    tl = current()
+    if tl is not None:
+        tl.at(seconds)
+        return
     _only_on_the_pod("at")
 
 

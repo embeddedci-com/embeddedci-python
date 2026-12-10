@@ -1,0 +1,831 @@
+"""Timeline mode: timed commands in ordinary test code.
+
+::
+
+    with benchpod.timeline(lead=50 * ms) as tl:
+        benchpod.gpio("WAKE").high()
+        benchpod.sleep(1 * ms)              # moves the timeline; does not sleep on this computer
+        benchpod.gpio("WAKE").low()
+        v = benchpod.adc_read("ext")        # a read waits for its value: a sync point
+        assert v.voltage > 3.0              # plain Python
+        benchpod.can_write(0x123, b"\\x01")  # the timeline goes on from the read, plus the lead
+
+Inside the block every SDK call that is one pod command is stamped with a time on the pod's clock and
+queued on the pod, which runs it at that time with the same executor as an ``@on_pod`` sequence. The SDK
+keeps a virtual clock: it starts at the pod's clock plus ``lead`` and moves only with ``sleep``/``at``.
+A read is a sync point: the SDK waits for its value, reports the faults so far, and the timeline goes on
+from the pod's clock plus the lead. So the time between a read and the next command is not timed: for
+decisions on the pod use an ``@on_pod`` function.
+
+The pod's clock is modelled from clock reads (:mod:`.clocksync`). Commands are sent in small batches, by
+a heartbeat thread when the Python code is busy with something else; the heartbeat also keeps the run's
+link check fed. A command that reaches the pod after its time runs at once and is a ``timing`` fault with
+``late_arrival``. Errors are raised at the next sync point (a read, :meth:`TimelineSession.sync` or the end of the
+block) with the file and line of the command.
+
+Needs pod firmware with the ``sequence_timeline`` feature; on any other pod :meth:`BenchPod.timeline`
+raises :class:`~embeddedci.benchpod.errors.UnsupportedFeatureError` before anything is sent.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import threading
+import time
+import warnings
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
+
+from ..errors import BenchPodError, FirmwareError
+from . import builtins as _builtins
+from .clocksync import ClockSync
+from .faults import (CATEGORIES, BenchPodFaultWarning, Resolver, SequenceBenchError, SequenceFaultError,
+                     parse_faults)
+from .recorder import PinClaims, _call_site
+from .result import SequenceFault, SequenceResult, SequenceStep
+from .wire import (AUTO, LINK_TIMEOUT_CLOUD_MS, LINK_TIMEOUT_LOCAL_MS, TIMELINE_OPTION, TL_PUSH_BYTES, TL_STOPPED,
+                   SequenceWire, TimelineWire, TimedReply, error_name, push_items_bytes, run_options)
+
+__all__ = ["TimelineSession", "TimelineError", "TimelineResult", "TimelineItem", "FEATURE", "pod_has_timeline", "current"]
+
+#: The pod feature (features table) timeline mode needs.
+FEATURE = "sequence_timeline"
+#: ``lead`` when left at ``"auto"``: on the LAN and USB, and over the cloud, seconds.
+LEAD_LOCAL_S = 0.050
+LEAD_CLOUD_S = 0.500
+#: The least and most ``lead``, seconds.
+LEAD_MIN_S = 0.002
+LEAD_MAX_S = 10.0
+#: Clock reads before the timeline starts (back to back).
+SYNC_BURST_LOCAL = 8
+SYNC_BURST_CLOUD = 4
+#: Commands in one push when the pod does not say (its ``batch_max``), and queued on the pod (``depth``).
+BATCH_MAX = 8
+DEPTH = 32
+#: How often the heartbeat thread looks at the pending batch, at most, seconds; it polls the pod when
+#: nothing was sent for a quarter of the link timeout (at most 0.5 s).
+HEARTBEAT_TICK_S = 0.002
+HEARTBEAT_MAX_S = 0.5
+#: Waiting for a read's value: the pause between polls on the LAN/USB and the cloud, seconds, and the most
+#: the SDK waits past the read's time before it gives up.
+READ_POLL_LOCAL_S = 0.002
+READ_POLL_CLOUD_S = 0.050
+READ_GRACE_S = 5.0
+#: After ``close``, how long the SDK waits for ``finally`` to finish, at least, seconds.
+CLOSE_GRACE_S = 5.0
+#: The pod's executor ticks: 4 ns (TIM5 at 250 MHz). Stamps are rounded to them.
+TICK_NS = 4
+
+#: The heartbeat thread runs unless this is False (the unit tests drive a simulated clock without it).
+_HEARTBEAT = True
+_clock: Callable[[], float] = time.monotonic
+_sleep: Callable[[float], None] = time.sleep
+_local = threading.local()
+
+
+class TimelineError(BenchPodError, ValueError):
+    """A call that cannot be part of a timeline, or a timeline the pod stopped."""
+
+
+def pod_has_timeline(bp: Any) -> bool:
+    """True when the pod's features table says its firmware has :data:`FEATURE`."""
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return False
+    return bool(getattr(caps, "features_rev", 0)) and bool(caps.has(FEATURE))
+
+
+def current() -> Optional["TimelineSession"]:
+    """The timeline open on this thread, else None (``pod.sleep`` and ``pod.at`` move it)."""
+    return getattr(_local, "timeline", None)
+
+
+@dataclass
+class TimelineItem:
+    """One stamped command: its number on the pod (``n``), its time (seconds from the timeline's start),
+    the built-in it is, where it was called, and what the pod reported for it."""
+
+    n: int
+    t: float
+    builtin: str
+    req: Dict[str, Any]
+    site: Tuple[str, int]
+    read: bool = False
+    tol: Optional[float] = None
+    reply: Optional[Dict[str, Any]] = None
+    outcome: Optional[Dict[str, Any]] = None
+    t_ns: int = 0
+
+    def wire(self) -> Dict[str, Any]:
+        return {"n": self.n, "t_ns": self.t_ns, "bi": self.builtin, "req": self.req}
+
+
+@dataclass
+class TimelineResult(SequenceResult):
+    """A timeline's result: a :class:`SequenceResult` whose ``steps`` are the commands the pod reported
+    (reads and failed commands; every command with ``report="all"``) and the ``finally`` steps, and whose
+    ``faults`` carry the file and line of each command. Also: ``items`` (commands sent), ``late_arrivals``,
+    ``lead`` (seconds) and ``clock`` (the clock model's numbers: ``min_rtt_ms``, ``drift_ppm``, ``margin_us``
+    ...)."""
+
+    items: int = 0
+    late_arrivals: int = 0
+    lead: float = 0.0
+    clock: Dict[str, float] = field(default_factory=dict)
+    sites: Dict[int, Tuple[str, int]] = field(default_factory=dict, repr=False)
+
+
+def _fault_site(f: SequenceFault, sites: Mapping[int, Tuple[str, int]]) -> str:
+    site = sites.get(f.step) if f.step is not None else None
+    return f"{site[0]}:{site[1]}: " if site else ""
+
+
+class _Direct:
+    """The pod as the timeline's own messages see it: they go out as they are, not stamped."""
+
+    def __init__(self, tl: "TimelineSession") -> None:
+        self._tl = tl
+
+    def command(self, req: Dict[str, Any]) -> Any:
+        self._tl._direct += 1
+        try:
+            return self._tl._pod.command(req)
+        finally:
+            self._tl._direct -= 1
+
+
+class TimelineSession(PinClaims):
+    """The context manager :meth:`BenchPod.timeline` returns. See the module docstring."""
+
+    def __init__(self, pod: Any, *, lead: Any = AUTO, faults: Optional[Mapping[str, Any]] = None,
+                 timeout: Optional[float] = None, link_timeout: Any = AUTO, safe_state_on: Optional[str] = None,
+                 report: str = "faults", heartbeat: Optional[bool] = None) -> None:
+        from .core import _is_cloud
+
+        self._pod = pod
+        self._cloud = _is_cloud(pod)
+        if lead == AUTO:
+            lead = LEAD_CLOUD_S if self._cloud else LEAD_LOCAL_S
+        if isinstance(lead, bool) or not isinstance(lead, (int, float)) or not LEAD_MIN_S <= lead <= LEAD_MAX_S:
+            raise ValueError(f"lead is how far ahead of the pod's clock commands are stamped, {LEAD_MIN_S * 1e3:g} ms "
+                             f"to {LEAD_MAX_S:g} s (50 * ms), got {lead!r}")
+        if report not in ("faults", "all"):
+            raise ValueError(f"report is 'faults' (the pod reports reads and failed commands) or 'all' (every "
+                             f"command's times), got {report!r}")
+        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                                    or not 0 < timeout <= 600):
+            raise ValueError(f"timeout is the longest the timeline may stay open, up to 600 s, got {timeout!r}")
+        self.lead = float(lead)
+        self.report = report
+        self._faults = dict(faults or {})
+        parse_faults(self._faults)
+        if link_timeout == AUTO:
+            link_timeout = (LINK_TIMEOUT_CLOUD_MS if self._cloud else LINK_TIMEOUT_LOCAL_MS) / 1000.0
+        if not link_timeout:
+            raise ValueError("a timeline always has a link_timeout: the pod stops it (safe_state, finally) when this "
+                             "computer goes quiet; give 0.2 to 600 seconds")
+        self.options = run_options(safe_state_on=safe_state_on, link_timeout=link_timeout)
+        self._timeout = timeout
+        self._heartbeat_on = _HEARTBEAT if heartbeat is None else heartbeat
+        self._resolver = Resolver(pod, function=self._faults)
+        self._claims: Dict[int, str] = {}
+        self._modes: Dict[int, str] = {}
+        self._owner: Optional[int] = None
+        self._active = False
+        self._section = "body"
+        self._finally: List[Tuple[str, Tuple[str, int]]] = []
+        self._safe: List[Tuple[str, Tuple[str, int]]] = []
+        self.clock = ClockSync()
+        self._direct = 0
+        self._wire = TimelineWire(_Direct(self), clock=lambda: _clock())
+        self._lock = threading.RLock()
+        # Set when the timeline opens.
+        self.run_id = 0
+        self._epoch_us = 0
+        self._t0_ns = 0
+        self._depth = DEPTH
+        self._batch_max = BATCH_MAX
+        self._source = ""
+        self._v = 0.0                       # the virtual clock, seconds from t0
+        self._next_tol: Optional[float] = None
+        self._n = 0
+        self._items: Dict[int, TimelineItem] = {}
+        self._pending: List[TimelineItem] = []
+        self._sent_upto = 0                 # the last n the pod accepted
+        self._done = 0                      # the last n the pod ran
+        self._ack = 0
+        self._state = "new"                 # new, open, stopped, closed
+        self._stop_reason = ""
+        self._new_faults: List[SequenceFault] = []
+        self._all_faults: List[SequenceFault] = []
+        self._last_contact = 0.0
+        self._bg: Optional[threading.Thread] = None
+        self._bg_stop = threading.Event()
+        self._bg_error: Optional[BaseException] = None
+        self._link_s = float(link_timeout)
+        self.result: Optional[TimelineResult] = None
+
+    # -- the block ----------------------------------------------------------------------------
+
+    def __enter__(self) -> "TimelineSession":
+        from ..errors import UnsupportedFeatureError
+
+        if not pod_has_timeline(self._pod):
+            fw = getattr(getattr(self._pod, "capabilities", None), "firmware_version", "") or "unknown"
+            raise UnsupportedFeatureError(
+                f"benchpod.timeline() needs pod firmware with the `{FEATURE}` feature (this pod runs {fw}): "
+                f"update it with `benchpod flash-self`, or write the timed part as an @on_pod function or a "
+                f"`with benchpod.sequence()` block, which this pod runs", cmd="sequence", feature=FEATURE,
+                firmware_version=fw)
+        if getattr(self._pod, "_recorder", None) is not None:
+            raise TimelineError("a with benchpod.sequence() or benchpod.timeline() block is already open on this pod")
+        if current() is not None:
+            raise TimelineError("a timeline is already open on this thread")
+        self._owner = threading.get_ident()
+        self._pod._recorder = self
+        self._active = True
+        _local.timeline = self
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        __tracebackhide__ = True
+        try:
+            if self._state in ("open", "stopped"):
+                if exc_type is not None:
+                    self._abandon()
+                    return False
+                self._finish()
+            elif exc_type is None and self._state == "new":
+                self.result = TimelineResult(status="done", source="", lead=self.lead)
+        finally:
+            self._stop_heartbeat()
+            self._active = False
+            self._pod._recorder = None
+            _local.timeline = None
+        return False
+
+    # -- BenchPod.command's hook --------------------------------------------------------------
+
+    def recording(self) -> bool:
+        """True for the thread that opened the block, while it is open."""
+        return self._active and not self._direct and threading.get_ident() == self._owner
+
+    def record(self, req: Mapping[str, Any]) -> Any:
+        """Called by ``BenchPod.command`` with the request an SDK method wants to send: stamp it."""
+        __tracebackhide__ = True
+        cmd = req.get("cmd")
+        if cmd in ("status", "ping"):
+            return None                                  # the pod answers these during a run
+        if cmd == "la_pins" and self._state == "new":
+            return None                                  # the recorder's pin mode question, before the run
+        reqs = self._gpio_requests(req) if cmd == "gpio" else [dict(req)]
+        site = _call_site()
+        reply: Any = {}
+        for one in reqs:
+            m = _builtins.match(one)
+            if m is None:
+                raise self._not_a_command(one)
+            if m.builtin.cls == "S":
+                raise TimelineError(f"{m.builtin.name} is a setup command (it runs for a long time or changes the "
+                                    f"pod's setup), so it cannot be on a timeline: call it before the "
+                                    f"`with benchpod.timeline()` block")
+            if self._section != "body":
+                self._declare(m, site)
+                continue
+            reply = self._submit(m, one, site)
+        return reply if reply is not None else {}
+
+    def _not_a_command(self, req: Mapping[str, Any]) -> TimelineError:
+        tbl = _builtins.table()
+        hint = ""
+        for item in tbl.not_available:
+            if item["name"] == req.get("cmd"):
+                hint = f" {item['name']}: {item['reason']}."
+        return TimelineError(
+            f"the command {req.get('cmd')!r} is not a timed command, so it cannot be on a timeline: the pod runs only "
+            f"its timed commands while a timeline is open.{hint} Call it before or after the "
+            f"`with benchpod.timeline()` block. Timed commands: {', '.join(sorted(b.name for b in tbl.builtins if b.cls != 'S'))}.")
+
+    def _pin_mode(self, la: int) -> str:
+        if la in self._claims:
+            return self._claims[la]
+        if la in self._modes:
+            return self._modes[la]
+        if self._state != "new":
+            raise TimelineError(f"cannot tell whether LA{la} is a push-pull or an open-drain output (the pod does not "
+                                f"answer pin questions while a timeline runs): claim it before the block, or inside "
+                                f"it with benchpod.gpio({la}, 'output')")
+        return super()._pin_mode(la)
+
+    # -- the virtual clock --------------------------------------------------------------------
+
+    @property
+    def now(self) -> float:
+        """The timeline's time: seconds since its start (where the next command goes)."""
+        return self._v
+
+    def sleep(self, seconds: float, tol: Optional[float] = None) -> None:
+        """Move the timeline ``seconds`` on (nothing sleeps on this computer). ``tol`` is the tolerance of the
+        next command's time: a ``timing`` fault on it (it ran late, or arrived late) fails the test by
+        default."""
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds >= 0 or math.isinf(seconds):
+            raise ValueError(f"sleep takes a time in seconds, 0 or more (1 * ms), got {seconds!r}")
+        self._set_tol(tol)
+        self._v += float(seconds)
+
+    def at(self, seconds: float, tol: Optional[float] = None) -> None:
+        """Put the next command ``seconds`` after the timeline's start. Times never go backwards."""
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or math.isnan(seconds) or math.isinf(seconds):
+            raise ValueError(f"at takes a time in seconds (5 * ms), got {seconds!r}")
+        if seconds < self._v:
+            raise ValueError(f"at({seconds:g}) is before the timeline's time now ({self._v:g} s): times never go "
+                             f"backwards (after a read the timeline goes on from the pod's clock plus the lead)")
+        self._set_tol(tol)
+        self._v = float(seconds)
+
+    def _set_tol(self, tol: Optional[float]) -> None:
+        if tol is not None and (isinstance(tol, bool) or not isinstance(tol, (int, float)) or tol < 0):
+            raise ValueError(f"tol is a time in seconds (50 * us), got {tol!r}")
+        if tol is not None:
+            self._next_tol = float(tol)
+
+    # -- finally and safe_state ---------------------------------------------------------------
+
+    @contextlib.contextmanager
+    def finally_(self) -> Iterator[None]:
+        """Commands called inside run on the pod when the timeline ends, also after a fault or a lost link
+        (power off, release pins). Declare them before the first timed command."""
+        with self._declaring("finally"):
+            yield
+
+    @contextlib.contextmanager
+    def safe_state(self) -> Iterator[None]:
+        """Commands called inside run on the pod when the timeline trips (a lost link, the timeout, an
+        abort), before ``finally``: as ``with safe_state():`` in an ``@on_pod`` function (pod firmware with
+        ``sequence_safety``). Declare them before the first timed command."""
+        with self._declaring("safe_state"):
+            yield
+
+    @contextlib.contextmanager
+    def _declaring(self, section: str) -> Iterator[None]:
+        if self._state != "new":
+            raise TimelineError(f"declare {section} before the first timed command: the pod gets it when the "
+                                f"timeline starts")
+        prev, self._section = self._section, section
+        try:
+            yield
+        finally:
+            self._section = prev
+
+    def _declare(self, m: Any, site: Tuple[str, int]) -> None:
+        if m.builtin.returns != "none":
+            raise TimelineError(f"{m.builtin.name} is a read: {self._section} holds outputs only")
+        (self._finally if self._section == "finally" else self._safe).append((_builtins.render(m), site))
+
+    def _wrapper(self) -> Tuple[str, Dict[int, Tuple[str, int]]]:
+        """The program the timeline runs in: its safe_state and finally around an open body."""
+        lines = ["@on_pod", "def timeline_block(bp):"]
+        sites: Dict[int, Tuple[str, int]] = {}
+        if self._safe:
+            lines.append("    with safe_state():")
+            for text, site in self._safe:
+                lines.append("        " + text)
+                sites[len(lines)] = site
+        if self._finally:
+            lines += ["    try:", "        pass", "    finally:"]
+            for text, site in self._finally:
+                lines.append("        " + text)
+                sites[len(lines)] = site
+        else:
+            lines.append("    pass")
+        return "\n".join(lines) + "\n", sites
+
+    # -- opening ------------------------------------------------------------------------------
+
+    def _stop_on(self) -> List[str]:
+        """The categories the pod stops the timeline on at once: those the fault policy fails."""
+        out = []
+        for cat in CATEGORIES:
+            if self._resolver.resolve(SequenceFault(cat=cat)).kind in ("fail", "retry"):
+                out.append(cat)
+        return out
+
+    def _open(self) -> None:
+        # Pin modes for level-only calls on pins claimed before the block: the pod will not answer later.
+        try:
+            reply = self._pod.command({"cmd": "la_pins", "la": list(range(1, 15))})
+            for p in (reply.get("pins") if isinstance(reply, Mapping) else None) or []:
+                if isinstance(p, Mapping) and isinstance(p.get("la"), int) and p.get("gpio") in ("output", "open_drain"):
+                    self._modes[int(p["la"])] = str(p["gpio"])
+        except (BenchPodError, OSError):
+            pass
+        self._source, self._finally_sites = self._wrapper()
+        seq = SequenceWire(_Direct(self))
+        compiled = seq.compile(self._source)
+        burst = SYNC_BURST_CLOUD if self._cloud else SYNC_BURST_LOCAL
+        for _ in range(burst):
+            self._sample(self._wire.clock())
+        options = dict(self.options)
+        options["stop_on"] = self._stop_on()
+        options[TIMELINE_OPTION] = {"lead_us": int(round(self.lead * 1e6)), "report": self.report}
+        timeout = self._timeout if self._timeout is not None else 600.0
+        sent = _clock()
+        reply = seq.start({}, timeout_s=timeout, async_=True, wiring={}, options=options, prog_hash=compiled.prog_hash)
+        recv = _clock()
+        tl = reply.get(TIMELINE_OPTION)
+        if not isinstance(tl, Mapping) or not reply.get("run_id"):
+            raise TimelineError(f"the pod did not open a timeline (it answered {reply!r}): update its firmware")
+        self.run_id = int(reply["run_id"])
+        self._epoch_us = int(tl["epoch_us"])
+        if isinstance(tl.get("now_us"), (int, float)):
+            self._sample(TimedReply({"now_us": tl["now_us"]}, sent, recv))
+        self._depth = int(tl.get("depth") or DEPTH)
+        self._batch_max = max(1, int(tl.get("batch_max") or BATCH_MAX))
+        self._state = "open"
+        self._restart()
+        self._start_heartbeat()
+
+    def _restart(self) -> None:
+        """Put the timeline's start at the pod's clock (its upper bound) plus the lead, from now on."""
+        host = _clock()
+        start_ns = int(math.ceil((self.clock.pod_hi(host) - self._epoch_us + self.lead * 1e6) * 1000))
+        if self._n == 0:
+            self._t0_ns = start_ns
+            self._v = 0.0
+        else:
+            self._v = max(self._v, (start_ns - self._t0_ns) / 1e9)
+
+    # -- sending ------------------------------------------------------------------------------
+
+    def _stamp(self) -> int:
+        ns = self._t0_ns + int(round(self._v * 1e9))
+        return (ns + TICK_NS - 1) // TICK_NS * TICK_NS
+
+    def _submit(self, m: Any, req: Dict[str, Any], site: Tuple[str, int]) -> Optional[Dict[str, Any]]:
+        __tracebackhide__ = True
+        self._raise_background()
+        if self._state == "new":
+            self._open()
+        if self._state != "open":
+            self._settle()
+            raise TimelineError(f"the timeline has stopped ({self._stop_reason or 'see the faults'}): no more commands")
+        read = m.builtin.returns != "none"
+        with self._lock:
+            self._n += 1
+            item = TimelineItem(n=self._n, t=self._v, builtin=m.builtin.name, req=dict(req), site=site, read=read,
+                                tol=self._next_tol)
+            item.t_ns = self._stamp()
+            self._next_tol = None
+            self._items[item.n] = item
+            self._pending.append(item)
+            if read or self._due():
+                self._flush()
+        if not read:
+            return None
+        self._wait_for(item)
+        self._settle()
+        self._restart()
+        return dict(item.reply or {})
+
+    def _due(self) -> bool:
+        """Whether the pending batch must go now: full, or its first command is close to the pod's clock."""
+        if not self._pending:
+            return False
+        if len(self._pending) >= self._batch_max or push_items_bytes([i.wire() for i in self._pending]) > TL_PUSH_BYTES:
+            return True
+        ahead_us = self._epoch_us + self._pending[0].t_ns / 1000 - self.clock.pod_hi(_clock())
+        rtt = self.clock.stats().get("accept_rtt_ms", 0.0) / 1000
+        return ahead_us / 1e6 < max(self.lead / 2, 2 * rtt)
+
+    def _flush(self) -> None:
+        with self._lock:
+            while self._pending:
+                batch: List[TimelineItem] = []
+                for it in self._pending:
+                    if len(batch) >= self._batch_max:
+                        break
+                    if batch and push_items_bytes([i.wire() for i in batch + [it]]) > TL_PUSH_BYTES:
+                        break
+                    batch.append(it)
+                self._make_room(len(batch))
+                try:
+                    r = self._wire.push(self.run_id, [i.wire() for i in batch])
+                except FirmwareError as exc:
+                    if error_name(exc) == TL_STOPPED:
+                        self._state = "stopped"
+                        self._stop_reason = str(exc.values.get("reason") or "") if isinstance(exc.values, dict) else ""
+                        self._pending.clear()
+                        self._poll()
+                        return
+                    raise
+                del self._pending[:len(batch)]
+                self._sample(r)
+                self._absorb_push(r, batch)
+
+    def _make_room(self, count: int) -> None:
+        """Wait until the pod's queue can take ``count`` more commands (they leave it when they run)."""
+        while True:
+            inflight = [n for n in range(self._done + 1, self._sent_upto + 1)]
+            if len(inflight) + count <= self._depth:
+                return
+            need = len(inflight) + count - self._depth
+            target = self._items[inflight[need - 1]]
+            self._sleep_until(self.clock.host_when_passed(self._epoch_us + target.t_ns / 1000))
+            self._poll()
+
+    def _absorb_push(self, r: TimedReply, batch: List[TimelineItem]) -> None:
+        d = r.data
+        self._sent_upto = max(self._sent_upto, int(d.get("acc") or batch[-1].n))
+        for ref in d.get("refused") or []:
+            if not isinstance(ref, Mapping):
+                continue
+            n = int(ref.get("n") or 0)
+            f = SequenceFault(cat="step_error", message=str(ref.get("message") or ref.get("name") or "refused"),
+                              step=n, line=self._items[n].site[1] if n in self._items else None,
+                              code=str(ref.get("code") or ""), raw=dict(ref))
+            self._add_fault(f)
+        if d.get("state") == "stopped":
+            self._state = "stopped"
+            self._stop_reason = str(d.get("reason") or "")
+
+    def _sample(self, r: TimedReply) -> None:
+        self._last_contact = r.recv
+        now = r.now_us
+        if now is not None:
+            self.clock.add(r.sent, r.recv, now)
+
+    # -- reading back -------------------------------------------------------------------------
+
+    def _poll(self) -> None:
+        with self._lock:
+            while True:
+                r = self._wire.poll(self.run_id, self._ack)
+                self._sample(r)
+                d = r.data
+                self._done = max(self._done, int(d.get("done") or 0))
+                for o in d.get("out") or []:
+                    if not isinstance(o, Mapping):
+                        continue
+                    self._ack = max(self._ack, int(o.get("o") or 0))
+                    item = self._items.get(int(o.get("n") or 0))
+                    if item is None:
+                        continue
+                    item.outcome = dict(o)
+                    if item.read and "data" in o:
+                        item.reply = o["data"] if isinstance(o["data"], dict) else {"value": o["data"]}
+                for fd in d.get("faults") or []:
+                    if isinstance(fd, Mapping):
+                        self._ack = max(self._ack, int(fd.get("o") or 0))
+                        self._add_fault(self._fault(fd))
+                if d.get("state") in ("stopped", "done") and self._state == "open":
+                    self._state = "stopped"
+                    self._stop_reason = str(d.get("reason") or "")
+                if not d.get("more"):
+                    return
+
+    def _fault(self, fd: Mapping[str, Any]) -> SequenceFault:
+        n = fd.get("n", fd.get("step"))
+        n = int(n) if isinstance(n, (int, float)) and not isinstance(n, bool) else None
+        item = self._items.get(n) if n is not None else None
+        msg = str(fd.get("message") or "")
+        if fd.get("late_arrival") is True and not msg:
+            msg = f"arrived {fd.get('late_us', '?')} us after its time and ran at once"
+        f = SequenceFault(cat=str(fd.get("cat") or "step_error"), message=msg, step=n,
+                          line=item.site[1] if item else None, code=str(fd.get("code") or ""),
+                          guarantee_broken=fd.get("guarantee_broken") is True, raw=dict(fd))
+        if item is not None and f.cat == "timing" and item.tol is not None:
+            f.tol = item.tol
+        return f
+
+    def _add_fault(self, f: SequenceFault) -> None:
+        self._new_faults.append(f)
+        self._all_faults.append(f)
+
+    def _wait_for(self, item: TimelineItem) -> None:
+        """Wait until the pod ran ``item`` and its outcome is here."""
+        __tracebackhide__ = True
+        due = self.clock.host_when_passed(self._epoch_us + item.t_ns / 1000)
+        give_up = due + READ_GRACE_S + 10 * self.clock.stats().get("accept_rtt_ms", 0.0) / 1000
+        self._sleep_until(due)
+        pause = READ_POLL_CLOUD_S if self._cloud else READ_POLL_LOCAL_S
+        while True:
+            self._poll()
+            if item.outcome is not None or self._done >= item.n:
+                if item.reply is None and item.read and item.outcome is None:
+                    raise TimelineError(f"the pod ran the read at {item.site[0]}:{item.site[1]} but sent no value")
+                return
+            if self._state != "open":
+                return
+            if _clock() > give_up:
+                raise TimelineError(f"the pod did not run the read at {item.site[0]}:{item.site[1]} within "
+                                    f"{READ_GRACE_S:g} s of its time")
+            _sleep(pause)
+
+    def _sleep_until(self, host: float) -> None:
+        left = host - _clock()
+        if left > 0:
+            _sleep(left)
+
+    # -- sync points ----------------------------------------------------------------------------
+
+    def sync(self) -> None:
+        """A sync point without a read: send what is queued, wait until the pod ran it, raise the faults so
+        far (as the fault policy says), and go on from the pod's clock plus the lead."""
+        __tracebackhide__ = True
+        self._raise_background()
+        if self._state == "new":
+            return
+        with self._lock:
+            self._flush()
+        last = self._items.get(self._n)
+        if last is not None and self._state == "open":
+            self._wait_until_ran(last)
+        self._settle()
+        if self._state == "open":
+            self._restart()
+
+    def _wait_until_ran(self, item: TimelineItem) -> None:
+        due = self.clock.host_when_passed(self._epoch_us + item.t_ns / 1000)
+        give_up = due + READ_GRACE_S
+        self._sleep_until(due)
+        pause = READ_POLL_CLOUD_S if self._cloud else READ_POLL_LOCAL_S
+        while True:
+            self._poll()
+            if self._done >= item.n or self._state != "open":
+                return
+            if _clock() > give_up:
+                raise TimelineError(f"the pod did not run the command at {item.site[0]}:{item.site[1]} within "
+                                    f"{READ_GRACE_S:g} s of its time")
+            _sleep(pause)
+
+    def _settle(self) -> None:
+        """Apply the fault policy to the faults since the last sync point: warn, or stop and raise."""
+        __tracebackhide__ = True
+        with self._lock:
+            faults, self._new_faults = self._new_faults, []
+        failing: List[SequenceFault] = []
+        sites = {n: it.site for n, it in self._items.items()}
+        for f in faults:
+            a = self._resolver.resolve(f)
+            site = sites.get(f.step) if f.step is not None else None
+            if a.kind in ("fail", "retry"):
+                failing.append(f)
+            elif a.kind == "warn":
+                msg = BenchPodFaultWarning(f"timeline fault (warn): {f}")
+                if site:
+                    warnings.warn_explicit(msg, BenchPodFaultWarning, site[0], site[1])
+                else:
+                    warnings.warn(msg, stacklevel=4)
+        if failing:
+            if self._state == "open":
+                self._abandon()
+            if self.result is None or self._state != "closed":
+                self.result = self._build_result(status="failed")
+            bench = any(f.owner == "bench" for f in failing)
+            self.result.verdict = "error" if bench else "failed"
+            lines = [f"timeline {self.result.verdict}: " + ("a bench fault" if bench else "the device under test")
+                     + f" ({len(failing)} fault{'s' if len(failing) != 1 else ''})"]
+            for f in failing:
+                lines.append(f"  {_fault_site(f, sites)}{f}  [{f.owner}, {f.action} from {f.level}]")
+            raise (SequenceBenchError if bench else SequenceFaultError)("\n".join(lines), self.result, failing)
+        if self._state == "stopped" and not self._pending:
+            raise TimelineError(f"the pod stopped the timeline ({self._stop_reason or 'no reason given'}); "
+                                f"its finally ran")
+
+    # -- closing ------------------------------------------------------------------------------
+
+    def _finish(self) -> None:
+        __tracebackhide__ = True
+        self._raise_background()
+        if self._state == "open":
+            with self._lock:
+                self._flush()
+        last = self._items.get(self._n)
+        self._stop_heartbeat()
+        doc: Dict[str, Any] = {}
+        if self._state == "open":
+            self._wire.close(self.run_id, drain=True)
+            if last is not None:
+                self._sleep_until(self.clock.host_when_passed(self._epoch_us + last.t_ns / 1000))
+        doc = self._end_run()
+        self._poll_quietly()
+        self.result = self._build_result(status=str(doc.get("status") or "done"), doc=doc)
+        if doc:
+            run = SequenceResult.from_json(doc, source=self._source)
+            for f in run.faults:
+                site = self._finally_sites.get(f.line or -1)
+                if site:
+                    f.raw.setdefault("file", site[0])
+                self._add_fault(f)
+                self.result.faults.append(f)
+        self._settle()
+        if self.result is not None and self.result.verdict == "passed" and self.result.status not in ("done", ""):
+            self.result.verdict = "inconclusive"
+            self.result.verdict_reason = f"the timeline ended {self.result.status} with no failing fault"
+            warnings.warn(BenchPodFaultWarning(f"timeline inconclusive: {self.result.verdict_reason}"), stacklevel=4)
+
+    def _end_run(self) -> Dict[str, Any]:
+        """Wait for the run (finally) to end and read its result; {} when it cannot be read."""
+        seq = SequenceWire(_Direct(self))
+        give_up = _clock() + CLOSE_GRACE_S + 10 * self.clock.stats().get("accept_rtt_ms", 0.0) / 1000
+        pause = READ_POLL_CLOUD_S if self._cloud else READ_POLL_LOCAL_S
+        while True:
+            st = seq.status(self.run_id)
+            if st.get("done"):
+                break
+            if _clock() > give_up:
+                raise TimelineError(f"the pod did not finish the timeline (run {self.run_id}) within "
+                                    f"{CLOSE_GRACE_S:g} s of its last command")
+            _sleep(pause)
+        self._state = "closed"
+        try:
+            return seq.read_result(self.run_id)
+        except BenchPodError:
+            return {}
+
+    def _poll_quietly(self) -> None:
+        try:
+            self._poll()
+        except BenchPodError:
+            pass
+
+    def _abandon(self) -> None:
+        """Stop the timeline now (an exception in the block, or a failing fault): the pod drops what is
+        queued and runs finally. Never raises."""
+        self._stop_heartbeat()
+        try:
+            self._pending.clear()
+            if self._state == "open":
+                self._wire.close(self.run_id, drain=False)
+                self._state = "stopped"
+            self._end_run()
+            self._poll_quietly()
+        except BaseException:
+            pass
+
+    def _build_result(self, *, status: str, doc: Optional[Mapping[str, Any]] = None) -> TimelineResult:
+        steps: List[SequenceStep] = []
+        for n in sorted(self._items):
+            it = self._items[n]
+            o = it.outcome
+            if o is None:
+                continue
+            issued, late = o.get("issued_ns"), o.get("late_ns")
+            num = (int, float)
+            steps.append(SequenceStep(
+                i=n, line=it.site[1], cmd=it.builtin, section="body", planned=it.t,
+                issued=(issued - self._t0_ns) / 1e9 if isinstance(issued, num) else None,
+                late=late / 1e9 if isinstance(late, num) else None, ok=o.get("ok", True) is not False,
+                data=it.reply, level=str(o.get("level") or ""), late_ns=int(late) if isinstance(late, num) else None))
+        if doc:
+            run = SequenceResult.from_json(doc, source=self._source)
+            steps += [s for s in run.steps if s.section != "body"]
+        return TimelineResult(
+            status=status, steps=steps, faults=list(self._all_faults), source=self._source, run_id=self.run_id,
+            items=self._n, late_arrivals=sum(1 for f in self._all_faults if f.raw.get("late_arrival") is True),
+            lead=self.lead, clock=self.clock.stats(_clock()) if self.clock.fitted else {},
+            sites={n: it.site for n, it in self._items.items()})
+
+    # -- the heartbeat ------------------------------------------------------------------------
+
+    def _start_heartbeat(self) -> None:
+        if not self._heartbeat_on or self._bg is not None:
+            return
+        self._bg_stop.clear()
+        self._bg = threading.Thread(target=self._heartbeat, name="benchpod-timeline", daemon=True)
+        self._bg.start()
+
+    def _stop_heartbeat(self) -> None:
+        bg, self._bg = self._bg, None
+        if bg is not None:
+            self._bg_stop.set()
+            if bg is not threading.current_thread():
+                bg.join(timeout=2.0)
+
+    def _heartbeat(self) -> None:
+        """Send a due batch, and poll the pod when nothing went out for a while: the poll is a clock sample
+        and keeps the run's link check fed."""
+        quiet = min(self._link_s / 4, HEARTBEAT_MAX_S)
+        while not self._bg_stop.wait(HEARTBEAT_TICK_S):
+            try:
+                if not self._lock.acquire(timeout=0.05):
+                    continue                     # the test's thread is sending or polling: that feeds the link
+                try:
+                    if self._state != "open":
+                        return
+                    if self._due():
+                        self._flush()
+                    elif _clock() - self._last_contact > quiet:
+                        self._poll()
+                finally:
+                    self._lock.release()
+            except BaseException as exc:         # raised in the test's thread at its next call
+                self._bg_error = exc
+                return
+
+    def _raise_background(self) -> None:
+        err, self._bg_error = self._bg_error, None
+        if err is not None:
+            raise err

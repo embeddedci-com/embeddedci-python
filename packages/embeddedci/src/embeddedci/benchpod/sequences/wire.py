@@ -10,6 +10,16 @@ five ops::
     result   {run_id, offset}                                  the result JSON in chunks {total, offset, data}
     abort    {run_id}                                          stop at the next step, run ``finally``
 
+Timeline mode (:mod:`.timeline`, pod firmware with ``sequence_timeline``) adds four ops and one ``run``
+option; :class:`TimelineWire` sends them::
+
+    clock    {}                                                {now_us, run_id}: the pod's clock
+    run      {..., async: true, timeline: {lead_us}}           {started, run_id, timeline: {epoch_us, now_us,
+                                                                depth, batch_max}}: the body stays open
+    tl_push  {run_id, items: [{n, t_ns, bi, req}]}             {acc, free, now_us, refused, state}
+    tl_poll  {run_id, ack}                                     {now_us, done, out, faults, more, state}
+    tl_close {run_id, drain}                                   {closing, done}: then ``finally``
+
 Everything else in the package works with the Python objects this module returns, so a change in
 the firmware's JSON stays inside this file.
 """
@@ -694,3 +704,71 @@ class SequenceWire:
                 _sleep(RECOVER_PAUSE_S)
         except BaseException:
             return None
+
+
+# -- timeline mode ----------------------------------------------------------------------------------
+
+#: The run option that keeps the body open for stamped commands (pod firmware with ``sequence_timeline``).
+TIMELINE_OPTION = "timeline"
+#: The pod refuses a push for a timeline that has stopped (a fault in ``stop_on``, a trip, the timeout).
+TL_STOPPED = "seq_timeline_stopped"
+#: The pod refuses a push whose ``n`` is not the next one (a lost or repeated batch).
+TL_GAP = "seq_timeline_gap"
+#: A push larger than this many bytes of JSON is split (the pod's command buffer is 1536 bytes, and the
+#: cloud relay's frame 1280).
+TL_PUSH_BYTES = 1100
+
+
+@dataclass
+class TimedReply:
+    """A reply plus when it was asked and answered on this computer's monotonic clock (seconds), so the
+    reply's ``now_us`` is a clock sample."""
+
+    data: Dict[str, Any]
+    sent: float
+    recv: float
+
+    @property
+    def now_us(self) -> Optional[int]:
+        v = self.data.get("now_us")
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+class TimelineWire:
+    """The timeline ops of the ``sequence`` verb (the module docstring lists them). Each op returns a
+    :class:`TimedReply`; ``clock`` is the op to sample the pod's clock with."""
+
+    def __init__(self, pod: Any, clock: Callable[[], float] = time.monotonic) -> None:
+        self._pod = pod
+        self._clock = clock
+
+    def _send(self, op: str, **fields: Any) -> TimedReply:
+        sent = self._clock()
+        reply = self._pod.command({"cmd": VERB, "op": op, **fields})
+        recv = self._clock()
+        return TimedReply(reply if isinstance(reply, dict) else {}, sent, recv)
+
+    def clock(self) -> TimedReply:
+        """The pod's clock (``now_us``, microseconds since it started)."""
+        return self._send("clock")
+
+    def push(self, run_id: int, items: List[Dict[str, Any]]) -> TimedReply:
+        """Queue stamped commands: each ``{"n", "t_ns", "bi", "req"}`` (``n`` counts up from 1 without gaps,
+        ``t_ns`` is nanoseconds after the timeline's ``epoch_us``, never earlier than the item before)."""
+        return self._send("tl_push", run_id=run_id, items=items)
+
+    def poll(self, run_id: int, ack: int) -> TimedReply:
+        """What ran since the last poll: ``done`` (the last ``n`` that ran), ``out`` (the outcomes the pod
+        keeps: reads and failed commands, or every command with ``report: "all"``), ``faults``; ``ack`` is
+        the last outcome number (``o``) already read, which the pod may then drop."""
+        return self._send("tl_poll", run_id=run_id, ack=ack)
+
+    def close(self, run_id: int, *, drain: bool = True) -> TimedReply:
+        """End the timeline: after its last queued command (``drain``), or now, dropping the rest. The pod
+        then runs ``finally`` and the run ends like any other (``status``, ``result``)."""
+        return self._send("tl_close", run_id=run_id, drain=bool(drain))
+
+
+def push_items_bytes(items: List[Dict[str, Any]]) -> int:
+    """The size of the ``items`` of a push as JSON, bytes."""
+    return len(json.dumps(items, separators=(",", ":")))

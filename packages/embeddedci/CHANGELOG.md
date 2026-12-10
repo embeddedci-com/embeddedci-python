@@ -4,6 +4,16 @@
 
 Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
 
+- Timeline mode: `with benchpod.timeline(lead=50 * ms) as tl:` runs ordinary SDK calls at times on the pod's clock.
+  `benchpod.sleep()` (and `tl.sleep()`, `tl.at()`, `sleep`/`at` from `embeddedci.benchpod.pod`) moves the timeline
+  instead of sleeping; a read is a sync point that returns the real value; faults are raised at the next sync point
+  with the file and line of the command; a command that arrives late runs at once as a `timing` fault with
+  `late_arrival`; `tl.safe_state()` and `tl.finally_()` declare what the pod does when the timeline trips or ends.
+  The SDK models the pod's clock from clock reads (minimum round trip filter, decaying fit of offset and drift,
+  outlier rejection, a conservative bound for stamping) and keeps the run's link check fed from a heartbeat thread.
+  Needs pod firmware with the `sequence_timeline` feature; on other pods the block raises `UnsupportedFeatureError`
+  before anything is sent. New: `TimelineSession`, `TimelineResult`, `TimelineError`, and `BenchPod.sleep()` (a
+  plain `time.sleep` outside a timeline or a recorded sequence). See "Timeline mode" in `docs/sequences.md`.
 - Tasks (phase 5b; needs pod firmware with the `sequence_tasks` feature, features table revision 37, else
   `UnsupportedFeatureError` before anything is sent): `with task(name="...", join=False):` runs a block of the body on
   its own cursor next to the body, at most 3 a sequence. The name `task` is in `embeddedci.benchpod.pod` and
