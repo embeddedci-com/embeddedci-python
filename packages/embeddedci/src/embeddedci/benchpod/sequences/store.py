@@ -74,6 +74,8 @@ def dump_result(r: SequenceResult) -> Dict[str, Any]:
            "program": {"name": r.name, "source": r.source, "filename": _portable_path(r.filename), "line_offset": r.line_offset},
            "arguments": r.args, "wiring_names": r.wiring_names, "wiring_profile": r.wiring_profile,
            "options": r.options, "firmware": r.firmware, "plan": r.plan}
+    if r.simulated:
+        doc["simulated"] = True
     doc.update(_result_doc(r))
     return doc
 
@@ -157,6 +159,7 @@ def load_result(path: Any) -> SequenceResult:
     r.options = dict(doc.get("options") or {})
     r.firmware = str(doc.get("firmware") or "")
     r.plan = list(doc.get("plan") or [])
+    r.simulated = bool(doc.get("simulated"))
     attempts: List[SequenceResult] = []
     for a in doc.get("attempts") or []:
         ar = _build(a)

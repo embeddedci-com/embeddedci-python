@@ -765,6 +765,78 @@ a best-effort step as `SequenceLevelError`). The function's timing options apply
 the gate checks: those need the pod's state, so the levels are the ones by command; the pod can
 downgrade a bounded step.
 
+### Simulating a run
+
+`simulate()` runs the function without a pod, on inputs you script, and returns the same
+`SequenceResult` a call on a pod returns. Use it to test a program's logic (its branches, loops,
+waits, deadlines, monitors and checks) before a pod is free, or in CI where there is none:
+
+```python
+from embeddedci.benchpod import on_pod, Wiring
+from embeddedci.benchpod.pod import sleep, check, rising, ms, us
+
+@on_pod
+def pulse_and_ack(bp, width=1 * ms):
+    bp.gpio("WAKE").high()
+    sleep(width)
+    bp.gpio("WAKE").low()
+    bp.wait_for(rising("READY"), timeout=10 * ms)
+    sleep(100 * us)
+    v = bp.gpio("READY").read()
+    check(v == 1, "READY high after the ack")
+    return v
+
+wiring = Wiring.coerce({"version": 2, "signals": [{"name": "WAKE", "la": 3}, {"name": "READY", "la": 4}]})
+r = pulse_and_ack.simulate(wiring=wiring, inputs={"READY": [(0, 0), (3 * ms, 1)]})
+r.simulated                 # True
+r.value                     # 1
+print(r.timeline())         # the wait saw the edge at 3 ms; the read ran at 3.1 ms
+```
+
+`simulate(*args, inputs=None, replies=None, wiring=None, **kwargs)` takes the function's arguments
+(those after `benchpod`) and `wiring` as `timeline()` does. The program is compiled and planned by
+the pod's compiler first, so it raises the same errors as `timeline()` (`SequenceCompileError`,
+`SequenceScheduleError`, `SequenceLevelError`). Then a model of the pod's executor runs it:
+
+* `inputs` is what the program reads and waits on. A key is a pin (a wiring name, an LA number or
+  `"LA5"`) or an ADC source (`"ext"`); its value is a number that never changes, or a list of
+  `(time, value)` points, where a value holds from its time until the next point and the input is
+  0 before the first point. Times are seconds since t0 (the start of the body; with `start_on`,
+  since the start of the wait for its edge). `"uart"` is a list of `(time, bytes)`, the bytes the
+  pod receives; `"can"` is a list of `(time, id, data)` or `(time, id, data, ext)`, the frames it
+  receives. A `bp.gpio(pin).read()` gives 0 or 1, a `bp.adc_read(source)` the value in volts. A
+  read of a pin the program drives gives the level it drives.
+* `replies` gives the data of the calls that return a reply (`i2c.read`, `spi.xfer`,
+  `power_status`, ...): `{"i2c.read": {"data": [1, 2]}}`, or a list of replies used in order. A call
+  without one gets `{}`.
+* An input the program reads or waits on and `inputs` does not have raises
+  `SequenceSimulationError`, naming it. A wait whose edge, bytes or frame does not come within its
+  timeout is a `wait_timeout` fault, as on the pod.
+
+The result has the pod's shape: the steps (every occurrence, with `iter`, and the first 128 then
+each step's last, as the pod lists them), `faults`, `checks`, `value`, `monitors`, `safe_state`
+and `max_duration`. The function's fault policy applies as in a real call: a failing fault raises
+`SequenceFaultError`, with the result in `err.result`. `r.simulated` is True, and a saved simulated
+result stays marked.
+
+What the model keeps from the pod: the timeline rules (`sleep()` and `at()`, `at()` after a wait
+counting from its edge, a step 60 us after a wait's edge or 2.06 ms after one with a timeout over
+100 ms, 20 us after a decision, chained steps as the plan has them), the expression rules, reads in
+a condition running as their own steps, deadlines, polled waits on their `every`, monitors (with no
+samples during an edge wait, as on the pod), `max_duration` timers, the run's `timeout`, `safe_state`
+and `finally`.
+
+What it does not model, so check these on a pod:
+
+* How long a command takes: every step takes no time, so a decision after a slow step (an ADC read,
+  an I2C transfer) comes earlier than on the pod. The result has no `issued`, `late`, `effect` or
+  `timing`, and `assert_timing()` raises `SequenceSimulationError` on it. The levels are the plan's.
+* Gate checks and refusals by a command's handler (a pin in use, CAN not started), and errors a
+  command returns: every command succeeds.
+* UART bytes and CAN frames are seen when they arrive; the pod sees them up to about 1 ms later.
+* A `max_duration` on a pin assumes the pin was released before the run, as the plan does.
+* `capture=`, `trigger_out`, `mark_steps`, the link timeout, aborts and retries.
+
 ## The result
 
 ```python

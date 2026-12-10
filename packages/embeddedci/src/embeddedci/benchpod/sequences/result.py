@@ -796,6 +796,9 @@ class SequenceResult:
     check_results: List["CheckResult"] = field(default_factory=list)
     #: True for a result read back with :meth:`load`: its checks are marked ``reevaluated``.
     reevaluated: bool = False
+    #: True for a result of :meth:`OnPodFunction.simulate`: no pod ran it, its times are the model's (every step
+    #: takes no time) and it has no lateness, ``timing`` or capture.
+    simulated: bool = False
     #: What the run was called with, kept for :meth:`save`: the function's name, its arguments, the
     #: wiring names, the run options, the planned steps (each step's request) and the pod's firmware.
     name: str = ""
@@ -896,7 +899,11 @@ class SequenceResult:
         right = tuple(n for n, h in enumerate(head) if h in _RIGHT_COLUMNS)
         text = _table(rows, right=right)
         text += self._flow_notes() + self._safety_notes()
-        return (self._t0_line() + "\n" + text) if self.start_on is not None else text
+        if self.start_on is not None:
+            text = self._t0_line() + "\n" + text
+        if self.simulated:
+            text = "simulated without a pod: the times are the model's, every step takes no time\n" + text
+        return text
 
     def _flow_notes(self) -> str:
         """The lines under the table about the occurrences the pod did not list, and the decisions that came late."""
@@ -964,6 +971,11 @@ class SequenceResult:
         __tracebackhide__ = True
         from . import checks
 
+        if self.simulated:
+            from .simulate import SequenceSimulationError
+
+            raise SequenceSimulationError("assert_timing() checks how a pod kept the plan; this result is simulated "
+                                          "(fn.simulate), its steps take no time and have no lateness to check")
         return self._check(checks.timing(self, tol))
 
     def stays_in(self, signal: Any, lo: float, hi: float, *, during: Optional[Tuple[float, float]] = None,
