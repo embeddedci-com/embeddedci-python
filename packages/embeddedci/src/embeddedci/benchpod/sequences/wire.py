@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -64,6 +65,7 @@ WAIT_UNAVAILABLE = "seq_wait_unavailable"
 #: The levels ``require`` takes (``"hard"``: every body step must run hard, gateware 70 and later).
 REQUIRE_LEVELS = ("bounded", "hard")
 
+_log = logging.getLogger(__name__)
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
 
@@ -272,6 +274,30 @@ def wiring_map(wiring: Any) -> Dict[str, str]:
     return out
 
 
+#: The pod copies the ``wiring`` and ``args`` objects of a ``run`` into buffers of this many bytes and refuses more.
+MAX_OBJECT_BYTES = 511
+
+
+def wiring_used(names: Mapping[str, str], *texts: str) -> Dict[str, str]:
+    """The part of a wiring map a run needs: the roles and settings every builtin can default to
+    (``uart_rx``, ``spi_sclk``, ``supply``, ``uart_baud`` ...) and each signal whose name appears in one of
+    ``texts`` (the source, the arguments and options as JSON). The pod refuses a ``wiring`` object over
+    :data:`MAX_OBJECT_BYTES`, so a profile with every channel named must not go whole."""
+    from ..wiring import ROLE_KEYS
+
+    always = set(ROLE_KEYS) | {"supply", "uart_baud"}
+    hay = "\n".join(texts)
+    return {k: v for k, v in names.items() if k in always or k in hay}
+
+
+def _check_size(what: str, obj: Mapping[str, Any]) -> None:
+    n = len(json.dumps(obj, separators=(",", ":")).encode("utf-8"))
+    if n > MAX_OBJECT_BYTES:
+        raise ValueError(f"the run's {what} is {n} bytes; the pod takes at most {MAX_OBJECT_BYTES} bytes "
+                         + ("(use fewer or shorter signal names in the sequence)" if what == "wiring"
+                            else "(pass less data, or fewer and shorter arguments)"))
+
+
 def default_wiring(pod: Any) -> Dict[str, str]:
     """The wiring map of a pod connection's active profile (:func:`wiring_map`), empty when it has none.
     A run sends it so that names (and ``uart_rx``, ``uart_baud`` ...) resolve like the SDK's profile and
@@ -280,11 +306,15 @@ def default_wiring(pod: Any) -> Dict[str, str]:
     if w is None:
         try:
             w = pod.wiring
-        except Exception:                     # no profile to read: the pod falls back to its own default
+        except Exception as exc:              # no profile to read: the pod falls back to its own default
+            _log.warning("sequence: could not read the connection's wiring profile (%s); the run sends none and "
+                         "the pod resolves names with its stored default profile", exc)
             return {}
     try:
         return wiring_map(w)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        _log.warning("sequence: the connection's wiring profile is not usable (%s); the run sends none and the pod "
+                     "resolves names with its stored default profile", exc)
         return {}
 
 
@@ -364,6 +394,8 @@ class SequenceWire:
         ``wiring`` the run sends the connection's own profile (:func:`default_wiring`); pass ``{}`` to send none."""
         if wiring is None:
             wiring = default_wiring(self._pod)
+        _check_size("arguments", args)
+        _check_size("wiring", wiring)
         req: Dict[str, Any] = {"args": dict(args), "async": bool(async_)}
         if options:
             req.update(options)
@@ -380,6 +412,15 @@ class SequenceWire:
 
     def abort(self, run_id: int) -> None:
         self._send("abort", run_id=run_id)
+
+    def _drop_link(self) -> None:
+        """Close the pod connection, if its transport can (TCP): the next command dials a new one."""
+        try:
+            drop = getattr(self._pod, "_drop_link", None)
+            if callable(drop):
+                drop()
+        except BaseException:
+            pass
 
     def abort_and_settle(self, run_id: int, wait_s: float = ABORT_WAIT_S) -> None:
         """Stop run ``run_id`` and wait briefly until the pod is done with it (it runs ``finally``
@@ -405,7 +446,7 @@ class SequenceWire:
     def read_result(self, run_id: int, first: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """The whole result JSON of ``run_id``: ``first`` (a chunk already in hand) then the chunks
         after it."""
-        parts: List[str] = []
+        parts: List[bytes] = []
         got = 0
         total = None
         chunk: Optional[Mapping[str, Any]] = first
@@ -419,13 +460,16 @@ class SequenceWire:
             if not total:
                 raise BenchPodError(f"the pod has no result text for sequence run {run_id} (it ran out of "
                                     "memory to write it): run the sequence again")
-            parts.append(data)
-            got += len(data.encode("utf-8"))
+            # The pod cuts the text at a byte count, so a slice can end inside a character: count bytes, and
+            # join the bytes before decoding (a split character arrives as escaped bytes, see parse_reply).
+            piece = data.encode("utf-8", "surrogateescape")
+            parts.append(piece)
+            got += len(piece)
             chunk = None
             if got >= total or not data:
                 break
         try:
-            doc = json.loads("".join(parts))
+            doc = json.loads(b"".join(parts).decode("utf-8"))
         except ValueError as exc:
             raise BenchPodError(f"sequence result is not JSON ({exc})") from exc
         if not isinstance(doc, dict):
@@ -447,6 +491,11 @@ class SequenceWire:
         (``finally`` runs there)."""
         if timeout_s is not None and not 0 < timeout_s <= MAX_TIMEOUT_S:
             raise ValueError(f"timeout must be 0..{MAX_TIMEOUT_S:g} s, got {timeout_s!r}")
+        start_ms = (options or {}).get("start_timeout_ms")
+        if start_ms is not None and start_ms / 1000.0 > (timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S):
+            raise ValueError(f"start_timeout ({start_ms / 1000.0:g} s) is longer than the run's timeout "
+                             f"({(timeout_s if timeout_s is not None else DEFAULT_TIMEOUT_S):g} s), which the pod counts "
+                             f"from the start of the wait: raise timeout= to at least start_timeout plus the body's length")
         if async_ is None:
             limit = SYNC_LIMIT_CLOUD_S if cloud else SYNC_LIMIT_LOCAL_S
             if planned_s is not None:
@@ -459,7 +508,11 @@ class SequenceWire:
         try:
             reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring, options=options)
         except KeyboardInterrupt:
-            # A sync run is still going on the pod (the id is unknown here; the pod aborts its one run).
+            # A sync run is still going on the pod and holds its worker: an abort on this connection
+            # would wait behind it. Close the connection (the pod sees the link go; firmware with
+            # link-loss handling stops the run and runs `finally`, older firmware ignores it) and
+            # clean up on a fresh one. The id is unknown here; the pod aborts its one run.
+            self._drop_link()
             self.abort_and_settle(0)
             raise
         run_id = int(reply.get("run_id") or 0)

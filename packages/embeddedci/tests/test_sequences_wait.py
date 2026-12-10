@@ -383,3 +383,24 @@ def test_a_wait_on_a_driven_pin_name_is_planned_like_any_pin():
 
     # the engine resolves the name on the pod; offline the plan stays usable
     assert odd.check().steps == 1
+
+
+def test_a_start_timeout_above_the_runs_timeout_is_refused_before_anything_is_sent():
+    """The pod's timeout_s counts from the start of the wait, so start_on could never wait that long."""
+    from embeddedci.benchpod.sequences import wire as W
+
+    class Pod:
+        def __init__(self):
+            self.sent = []
+
+        def command(self, req):
+            self.sent.append(req)
+            return {}
+
+    pod = Pod()
+    opts = W.run_options(start_on=6, start_timeout=30.0)
+    with pytest.raises(ValueError, match="start_timeout.*timeout"):
+        W.SequenceWire(pod).run({}, timeout_s=10.0, options=opts, wiring={})
+    with pytest.raises(ValueError, match="start_timeout.*timeout"):
+        W.SequenceWire(pod).run({}, options=W.run_options(start_on=6, start_timeout=120.0), wiring={})
+    assert not pod.sent

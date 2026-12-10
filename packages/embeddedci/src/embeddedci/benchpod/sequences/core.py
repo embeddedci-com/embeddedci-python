@@ -11,7 +11,7 @@ it runs it (there is no ``.run()``)::
         bp.gpio("WAKE").pulse(width)
 
     def test_pulse(benchpod):
-        r = pulse(benchpod)          # compile on the pod (cached), run, apply the fault policy
+        r = pulse(benchpod)          # compile on the pod, run, apply the fault policy
         r.assert_timing(tol=100e-6)
 
 The body is a strict subset of Python (see the user guide, "Timed sequences"). A compile error
@@ -24,6 +24,7 @@ import ast
 import base64
 import hashlib
 import inspect
+import json
 import textwrap
 import warnings
 from dataclasses import dataclass, field
@@ -33,10 +34,10 @@ from ..errors import BenchPodError, FirmwareError, PodBusyError, DeviceBusyError
 from . import faults as _faults
 from .engine import load_engine
 from .faults import Resolver
-from .measure import CaptureSpec, SequenceCapture, measure_steps, parse_capture
+from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
 from .result import SequenceFault, SequenceResult, Timeline
 from .wire import (LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
-                   error_name, gate_refusal, program_failure, run_options, timing_failure, wiring_map)
+                   wiring_used as wire_used, error_name, gate_refusal, program_failure, run_options, timing_failure, wiring_map)
 
 __all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceScheduleError",
            "SequenceLevelError", "SequenceSourceError", "SequenceInfo"]
@@ -544,7 +545,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
         @on_pod
         def bootloader(bp):                     # reset the DUT into its bootloader
             with setup():
-                bp.uart.open(baud=115200)
+                bp.can.start(500000)
             try:
                 bp.power_off()
                 sleep(50 * ms)
@@ -553,7 +554,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
                 sleep(5 * ms)
                 bp.gpio("NRST").pulse(2 * ms)
                 sleep(2 * ms)
-                bp.uart.write(b"\\x7f")
+                bp.can.write(0x123, b"\\x7f")
             finally:
                 bp.gpio("BOOT0").release()
 
@@ -636,10 +637,6 @@ def _is_cloud(bp: Any) -> bool:
     from ..transport.cloud import CloudTransport
 
     return isinstance(getattr(bp, "_transport", None), CloudTransport)
-
-
-def _loaded(bp: Any) -> Optional[str]:
-    return getattr(bp, "_sequence_loaded", None)
 
 
 def _require_sequences(bp: Any) -> None:
@@ -943,35 +940,44 @@ def _check_tolerances(result: SequenceResult, program: Program) -> None:
             "bp.sequence(...))"), stacklevel=6)
         return
     missing = []
+    unsure = None
     for s in tolerant:
         if s.measured is None or s.error is None:
             if s.ok:
                 missing.append(s)
             continue
-        if abs(s.error) > (s.tol or 0.0):
+        u = clock_uncertainty(result.capture, s.planned)
+        if abs(s.error) - u > (s.tol or 0.0):
             result.faults.append(SequenceFault(
                 cat="timing", step=s.i, line=s.line, tol=s.tol,
                 message=f"{s.cmd} took effect {s.error * 1e6:+.1f} us from its plan, more than the "
                         f"{(s.tol or 0.0) * 1e6:.1f} us tolerance (planned {_fmt_us(s.planned)}, "
                         f"measured {_fmt_us(s.measured)})"))
+        elif abs(s.error) + u > (s.tol or 0.0) and unsure is None:
+            unsure = s
     if missing and result.status == "done":
         why = result.capture.read_error or (
             f"the capture failed: {result.capture.error.get('message')}" if result.capture.error else
             "the step's effect is not in the capture (a command the capture cannot see, or no match)")
         result.verdict_reason = (f"step {missing[0].i} (line {missing[0].line}) has a tolerance but was not "
                                  f"measured: {why}")
+    elif unsure is not None and result.status == "done":
+        result.verdict_reason = (f"step {unsure.i} (line {unsure.line}) has a tolerance, but the pod sent no clock "
+                                 f"correction for this capture (a run without hard steps, waits or start_on) and "
+                                 f"the capture's clock may be off by up to "
+                                 f"{_fmt_us(clock_uncertainty(result.capture, unsure.planned))} at that time")
 
 
 def _fmt_us(t: Optional[float]) -> str:
     return "-" if t is None else f"{t * 1e6:.1f} us"
 
 
-def _ensure_compiled(bp: Any, wire: SequenceWire, program: Program, force: bool = False) -> None:
-    """Compile on the pod unless this connection already holds this exact program."""
-    if not force and _loaded(bp) == program.key:
-        return
+def _compile(bp: Any, wire: SequenceWire, program: Program) -> None:
+    """Compile on the pod. Done before every run: the pod holds one program for every client and ``run``
+    names none, so a program this connection loaded earlier may have been replaced by the web app, an
+    MCP session or a second connection since. (Narrow window left: a compile between ours and our
+    ``run``. Closing it needs a program hash in the firmware's ``compile`` and ``run``.)"""
     _require_sequences(bp)
-    bp._sequence_loaded = None
     try:
         wire.compile(program.source, line_offset=program.line_offset)
     except FirmwareError as exc:
@@ -982,7 +988,6 @@ def _ensure_compiled(bp: Any, wire: SequenceWire, program: Program, force: bool 
                 "this pod's firmware has no sequence command (timed sequences need a newer firmware: "
                 "update the pod with `benchpod flash-self`)", cmd="sequence", feature="sequence") from None
         raise
-    bp._sequence_loaded = program.key
 
 
 def _failed(program: Program, status: str, fault: SequenceFault) -> SequenceResult:
@@ -1009,16 +1014,17 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     planned = _planned_seconds(program, args, names, opts)
     if capture is not None:
         opts["capture"] = _capture_option(capture, plan, names, opts)
+    sent = wire_used(names, program.source, json.dumps(dict(args), default=str), json.dumps(opts, default=str))
     try:
         try:
-            _ensure_compiled(bp, wire, program)
-            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names,
+            _compile(bp, wire, program)
+            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=sent,
                            planned_s=planned, options=opts)
         except FirmwareError as exc:
             if error_name(exc) != NO_PROGRAM:
                 raise
-            _ensure_compiled(bp, wire, program, force=True)       # the pod dropped it: send it again
-            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=names,
+            _compile(bp, wire, program)                  # the pod dropped it: send it again
+            doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=sent,
                            planned_s=planned, options=opts)
     except WireCompileError as exc:
         raise_at(compile_error(exc, program), *program.where(exc.line))

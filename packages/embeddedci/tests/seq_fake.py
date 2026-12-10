@@ -92,6 +92,10 @@ class SeqPod:
     def close(self) -> None:
         pass
 
+    def drop_connection(self) -> None:
+        """What TcpTransport offers: close the kept socket, so the pod sees the link go."""
+        self.requests.append({"cmd": "<drop>"})
+
     def command(self, req: dict) -> Any:
         self.requests.append(dict(req))
         if req["cmd"] == "status":
@@ -222,9 +226,11 @@ class SeqPod:
     def _reply(self, run_id: int, offset: int) -> Dict[str, Any]:
         """A slice of the result text, like the pod: a sync run answers with the first one."""
         doc = self.replies[run_id]
-        text = json.dumps(doc, separators=(",", ":"))
-        piece = text[offset:offset + (self.result_chunk or RESULT_CHUNK)]
-        return {"run_id": run_id, "status": doc["status"], "total": len(text), "offset": offset, "data": piece}
+        raw = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        # Byte offsets and a byte cut, like the pod; a cut inside a character reaches the SDK with the
+        # broken bytes escaped (protocol.parse_reply decodes with surrogateescape then).
+        piece = raw[offset:offset + (self.result_chunk or RESULT_CHUNK)].decode("utf-8", "surrogateescape")
+        return {"run_id": run_id, "status": doc["status"], "total": len(raw), "offset": offset, "data": piece}
 
     def op_result(self, req: dict) -> Dict[str, Any]:
         return self._reply(req["run_id"], req["offset"])

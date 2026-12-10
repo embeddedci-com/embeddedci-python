@@ -181,3 +181,15 @@ def test_a_reply_line_too_many_is_not_read_as_the_next_reply(pod, caplog):
     with caplog.at_level("WARNING"):
         assert t.command({"cmd": "ping"}) == 2  # not the stray -1
     assert p.accepted == 2
+
+
+def test_drop_connection_closes_the_kept_socket_and_the_next_command_dials_again(pod):
+    """What the sequence SDK does on Ctrl-C in a sync run: the pod must see the link close."""
+    p, t = pod()
+    assert t.command({"cmd": "x", "n": 1}) == 1
+    t.drop_connection()
+    t.drop_connection()                          # nothing left to drop: harmless
+    assert t._cmd_sock is None
+    assert t.command({"cmd": "x", "n": 2}) == 2
+    assert p.accepted == 2
+    t.close()

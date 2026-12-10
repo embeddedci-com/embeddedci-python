@@ -48,21 +48,19 @@ def test_calling_it_runs_it():
     assert sent[0]["line_offset"] == pulse.line_offset and sent[1]["async"] is False
 
 
-def test_compiled_once_per_connection_and_recompiled_when_gone():
+def test_every_run_compiles_first_so_another_clients_program_is_never_run():
+    """The pod holds one program for everybody and `run` names none: a cache on this side would run
+    whatever the web app or a second connection compiled last, with our arguments and wiring."""
     pod, bp = make()
     pulse(bp)
+    assert pod.compiles == 1 and pod.runs == 1
+    pod.source = "def g(bp):\n    bp.gpio('X').low()\n"     # another client compiled `g`
     pulse(bp)
-    assert pod.compiles == 1 and pod.runs == 2
-    pod.source = None                           # the pod lost the program (restart, another compile)
+    assert pod.source == pulse.source and pod.compiles == 2 and pod.runs == 2
     pulse(bp)
-    assert pod.compiles == 2 and pod.runs == 3
-
-    @on_pod
-    def other(bp):
-        bp.gpio("A").low()
-    other(bp)
-    pulse(bp)                                   # the pod holds `other` now: send ours again
-    assert pod.compiles == 4
+    assert pod.compiles == 3 and pod.runs == 3
+    ops = [q["op"] for q in pod.requests if q["cmd"] == "sequence"]
+    assert ops == ["compile", "run"] * 3
 
 
 def test_arguments_bind_like_python_and_go_to_the_pod():
@@ -213,6 +211,81 @@ def test_the_run_carries_the_connections_wiring():
     plain, bp2 = make()
     pulse(bp2)
     assert plain.wirings[-1] in (None, {})                      # no profile: the pod uses its default
+
+
+def _big_wiring():
+    return {"version": 2, "uart_rx": 13, "uart_tx": 14, "supply": "3v3",
+            "signals": [{"name": f"SIGNAL_WITH_A_LONG_NAME_{n}", "la": n, "direction": "output"}
+                        for n in range(1, 12)] + [{"name": "WAKE", "la": 12, "direction": "output"}]}
+
+
+def test_the_run_sends_only_the_wiring_names_the_program_uses():
+    """The pod refuses a wiring object over 511 bytes: a big profile must not break every run."""
+    import json
+
+    pod = SeqPod()
+    bp = BenchPod(transport=pod, lease=False, api_key="", api_base="", wiring=_big_wiring())
+    pulse(bp)
+    sent = pod.wirings[-1]
+    assert sent["WAKE"] == "LA12" and not [k for k in sent if k.startswith("SIGNAL_")]
+    assert sent["uart_rx"] == "LA13" and sent["supply"] == "3v3"      # roles stay: builtins default to them
+    assert len(json.dumps(sent, separators=(",", ":"))) <= 511
+
+
+def test_names_used_by_arguments_and_options_are_sent_too():
+    pod = SeqPod()
+    bp = BenchPod(transport=pod, lease=False, api_key="", api_base="", wiring=_big_wiring())
+
+    @on_pod
+    def by_arg(bp, pin="x"):
+        bp.gpio(pin).high()
+
+    by_arg(bp, pin="SIGNAL_WITH_A_LONG_NAME_7")
+    sent = pod.wirings[-1]
+    assert sent["SIGNAL_WITH_A_LONG_NAME_7"] == "LA7" and "SIGNAL_WITH_A_LONG_NAME_8" not in sent
+
+
+def test_a_wiring_that_still_does_not_fit_is_a_clear_error_before_anything_is_sent():
+    from embeddedci.benchpod.sequences import wire as W
+
+    pod = SeqPod()
+    names = {f"S{n:02d}_" + "X" * 28: f"LA{n}" for n in range(1, 15)}
+    with pytest.raises(ValueError, match="wiring.*511 bytes"):
+        W.SequenceWire(pod).start({}, timeout_s=None, async_=False, wiring=names)
+    with pytest.raises(ValueError, match="arguments.*511 bytes"):
+        W.SequenceWire(pod).start({"blob": b"x".hex() * 300}, timeout_s=None, async_=False, wiring={})
+    assert not [q for q in pod.requests if q.get("op") == "run"]
+
+
+def test_ctrl_c_in_a_sync_run_closes_the_link_first_then_cleans_up_on_a_new_one():
+    """A sync run holds the pod's worker: an abort sent on the same connection waits behind it. The
+    SDK closes the connection (the pod sees a link loss; the 5b firmware trips on it) and then
+    aborts on a fresh one. Harmless on a firmware that ignores the loss."""
+    pod, bp = make()
+    pod.run_error = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        pulse(bp)
+    seq = [q.get("op") or q["cmd"] for q in pod.requests if q["cmd"] in ("sequence", "<drop>")]
+    assert seq[:4] == ["compile", "run", "<drop>", "abort"]
+
+
+def test_ctrl_c_with_a_transport_that_cannot_drop_still_aborts():
+    pod, bp = make()
+    pod.drop_connection = None
+    pod.run_error = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        pulse(bp)
+    assert "abort" in [q["op"] for q in pod.requests if q["cmd"] == "sequence"]
+
+
+@pytest.mark.parametrize("chunk", [1, 2, 3, 5, 7, 11])
+def test_a_result_slice_that_cuts_a_character_in_two_is_put_back_together(chunk):
+    """The pod cuts the result text at a byte count: a character can be split across two slices."""
+    pod, bp = make(result_chunk=chunk)
+    pod.checks = [{"line": 5, "ok": True, "message": "3.3 V \u00b1 5 % at 25 \u00b0C, \u00e9t\u00e9"}]
+    r = pulse(bp)
+    assert r.checks[0].message == "3.3 V \u00b1 5 % at 25 \u00b0C, \u00e9t\u00e9"
+    assert r.verdict == "passed"
 
 
 def test_a_pod_without_the_sequences_feature_is_refused_before_anything_is_sent():

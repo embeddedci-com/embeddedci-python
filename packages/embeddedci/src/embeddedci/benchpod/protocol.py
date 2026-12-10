@@ -76,7 +76,13 @@ def encode_request(req: dict) -> bytes:
 
 def parse_reply(line: bytes) -> Reply:
     """Parse one reply line into a :class:`Reply`."""
-    text = line.decode("utf-8", errors="replace").strip()
+    try:
+        text = line.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        # A text the pod cut inside a character (a result slice of a sequence run: the pod cuts at a byte
+        # count). Keep the broken bytes as escapes, so the reader can put the slices back together
+        # (``text.encode("utf-8", "surrogateescape")``) instead of getting U+FFFD for them.
+        text = line.decode("utf-8", errors="surrogateescape").strip()
     if not text:
         raise TransportError("empty reply from pod")
     try:
