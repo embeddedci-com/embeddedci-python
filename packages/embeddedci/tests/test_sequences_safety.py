@@ -103,7 +103,7 @@ def test_safety_features_are_found_in_the_source():
 def test_safety_in_the_source_on_an_older_pod_is_refused_before_anything_is_sent(src, what):
     pod, bp = make(features_rev=35)
     fn = on_pod_source(src)
-    with pytest.raises(UnsupportedFeatureError, match="sequence_safety") as info:
+    with pytest.raises(UnsupportedFeatureError, match="pod firmware 4\.1\.0 or later") as info:
         fn(bp)
     assert what in str(info.value)
     assert info.value.feature == "sequence_safety"
@@ -114,7 +114,7 @@ def test_safety_in_the_source_on_an_older_pod_is_refused_before_anything_is_sent
 def test_an_explicit_safety_option_on_an_older_pod_is_refused(kw):
     pod, bp = make(features_rev=35)
     fn = on_pod_source(PLAIN, **kw)
-    with pytest.raises(UnsupportedFeatureError, match="sequence_safety"):
+    with pytest.raises(UnsupportedFeatureError, match="pod firmware 4\.1\.0 or later"):
         fn(bp)
     assert not ops(pod, "run")
 

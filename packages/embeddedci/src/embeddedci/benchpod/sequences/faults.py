@@ -31,7 +31,7 @@ device under test, so it is DUT-owned like ``wait_timeout`` and fails by default
 when the test wrote ``fault=True``; a deadline without it just ends the loop). ``wait_timeout`` also covers
 a polled ``bp.wait_for(condition, ...)``, ``bp.uart.wait_for`` and ``bp.can.wait_for`` that ran out.
 
-Safety (pod firmware with ``sequence_safety``): ``monitor`` is a ``monitor(...)`` whose condition failed
+Safety (pod firmware 4.1.0 or later): ``monitor`` is a ``monitor(...)`` whose condition failed
 (``on_fail="fault"``; DUT-owned, fails by default); ``max_duration`` is an output held past its
 ``max_duration=`` (DUT-owned, fails by default); ``safe_state`` is a step of the safe state that failed (bench,
 fails by default); ``connection`` is also reported by the pod when the run's link was lost. A run that tripped

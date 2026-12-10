@@ -89,7 +89,7 @@ def test_tasks_are_found_in_the_source():
 def test_a_task_on_a_pod_without_the_feature_is_refused_before_anything_is_sent():
     pod, bp = make(features_rev=36)
     fn = on_pod_source(SRC)
-    with pytest.raises(UnsupportedFeatureError, match="sequence_tasks") as info:
+    with pytest.raises(UnsupportedFeatureError, match="pod firmware 4\.1\.0 or later") as info:
         fn(bp)
     assert info.value.feature == "sequence_tasks"
     assert 'task "heartbeat"' in str(info.value) and "flash-self" in str(info.value)

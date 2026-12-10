@@ -301,7 +301,7 @@ def test_a_pod_without_the_sequences_feature_is_refused_before_anything_is_sent(
         return out
 
     pod.command = old_firmware
-    with pytest.raises(UnsupportedFeatureError, match="newer pod firmware") as ei:
+    with pytest.raises(UnsupportedFeatureError, match="pod firmware 4\.1\.0 or later") as ei:
         pulse(bp)
     assert ei.value.feature == "sequences"
     assert not [q for q in pod.requests if q["cmd"] == "sequence"]

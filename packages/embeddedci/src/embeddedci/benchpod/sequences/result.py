@@ -82,7 +82,7 @@ class StepRef:
 
 @dataclass
 class SequenceTask:
-    """One ``with task(...)`` of the run (``result.tasks``; pod firmware with ``sequence_tasks``). ``number`` is
+    """One ``with task(...)`` of the run (``result.tasks``; pod firmware 4.1.0 or later). ``number`` is
     its number (1 to 3, source order), ``name`` the ``name=`` it was given and ``line``
     the line of the ``with``. ``start`` and ``end`` are seconds since the start of the body (t0). ``outcome`` is
     how it ended: ``"done"`` (its last step ran), ``"cancelled"`` (``cancel_at_end=True`` stopped it when the
@@ -162,7 +162,7 @@ class SequenceStep:
     #: True when the pod ran the whole command at the step's deadline (a best-effort step).
     unsplit: bool = False
     #: The timing level of a body step: ``"hard"`` (the FPGA applies frames armed before the deadline,
-    #: gateware 70 and later), ``"bounded"`` (only a write the pod built before the run happens at the
+    #: pod firmware 4.1.0 or later), ``"bounded"`` (only a write the pod built before the run happens at the
     #: deadline) or ``"best_effort"``; ``""`` for setup and ``finally`` steps and for results of
     #: firmware without timing levels.
     level: str = ""
@@ -243,7 +243,7 @@ class SequenceStep:
     expired: Optional[bool] = None
     #: The call that made the step (``"gpio.high"``), from the plan; set in measured runs, else "".
     call: str = ""
-    #: Tasks (pod firmware with ``sequence_tasks``): the name of the task the step belongs to, ``"body"`` for a
+    #: Tasks (pod firmware 4.1.0 or later): the name of the task the step belongs to, ``"body"`` for a
     #: step of the body (an unnamed task is ``"task 1"``, ``"task 2"``...). A task's steps have ``section == "body"``.
     task: str = "body"
     #: The pod's number for ``task``: 0 for the body, else 1 to 3 (source order).
@@ -916,14 +916,14 @@ class SequenceResult:
     steps_truncated: Optional["StepsTruncated"] = None
     #: Control flow: how many occurrences at the end of the list did not fit in the pod's reply (0 normally).
     steps_cut: int = 0
-    #: Phase 5b (pod firmware with ``sequence_safety``): each ``monitor``'s counts and times, what ``safe_state`` did
+    #: each ``monitor``'s counts and times, what ``safe_state`` did
     #: (None when it did not run), the link supervision, and the outputs that had a ``max_duration``. Empty or None
     #: for a program without them.
     monitors: List["MonitorStats"] = field(default_factory=list)
     safe_state: Optional["SafeStateReport"] = None
     link: Optional["LinkReport"] = None
     max_duration: List["MaxDurationEntry"] = field(default_factory=list)
-    #: Tasks (pod firmware with ``sequence_tasks``): each ``with task(...)`` of the run, in source order
+    #: Tasks (pod firmware 4.1.0 or later): each ``with task(...)`` of the run, in source order
     #: (``tasks[k].number == k + 1``); ``tasks["heartbeat"]`` finds one by name. Empty for a program without tasks.
     tasks: List["SequenceTask"] = field(default_factory=list)
     #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ts``), for a ``start_on`` run that saw it.
