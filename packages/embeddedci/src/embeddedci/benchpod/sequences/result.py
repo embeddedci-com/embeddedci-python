@@ -115,6 +115,12 @@ class SequenceTask:
                 f"from {_fmt_time(self.start)} to {_fmt_time(self.end)}")
 
 
+def _section(value: Any) -> str:
+    """The pod calls the untimed part ``setup``; the SDK calls it ``prepare`` (``with prepare():``)."""
+    name = str(value)
+    return "prepare" if name == "setup" else name
+
+
 @dataclass
 class SequenceStep:
     """One step as the pod ran it. Times are seconds since the start of the body (``t0``);
@@ -247,7 +253,7 @@ class SequenceStep:
         flowkw["task"] = _opt_int(d.get("task")) or 0
         flowkw["collided_with"] = StepRef.from_json(cw) if isinstance(cw, dict) else None
         return cls(**waitkw, **flowkw, after_edge=d.get("after_edge") is True, i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), cmd=str(d.get("cmd", "")),
-                   section=str(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
+                   section=_section(d.get("sec", "body")), planned=_sec(d.get("planned_us")),
                    issued=_sec(d.get("issued_us")), end=_sec(d.get("end_us")),
                    late=late, ok=d.get("ok", True) is not False, data=d.get("data"),
                    unsplit=bool(d.get("unsplit", False)), level="wait" if wait else str(d.get("level", "") or ""),
@@ -1352,7 +1358,7 @@ class PlannedStep:
         req = d.get("request")
         return cls(i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0),
                    cmd=str(d.get("builtin") or d.get("cmd", "")),
-                   section=str(d.get("section") or d.get("sec") or "body"), planned=_sec(d.get("planned_us")),
+                   section=_section(d.get("section") or d.get("sec") or "body"), planned=_sec(d.get("planned_us")),
                    refusal=str(d.get("refusal", "") or ""), request=dict(req) if isinstance(req, dict) else {},
                    level=str(d.get("level", "") or ""), resource=str(d.get("resource", "") or ""),
                    effect=_sec(d.get("effect_us")), conflict_with=_opt_int(d.get("conflict_with")),
@@ -1453,7 +1459,7 @@ class Timeline:
     def duration(self) -> float:
         """Planned end of the body, seconds: the engine's total when it gives one, else the time of
         the last step."""
-        last = max((s.planned or 0.0 for s in self.steps if s.section != "setup"), default=0.0)
+        last = max((s.planned or 0.0 for s in self.steps if s.section != "prepare"), default=0.0)
         return max(last, self.total or 0.0)
 
     def __str__(self) -> str:

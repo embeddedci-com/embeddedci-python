@@ -45,7 +45,7 @@ def test_the_engine_compiles_and_reports_the_pods_errors(engine):
 
 @on_pod
 def boot(bp, hold=5 * ms):
-    with setup():                                       # noqa: F821  (the sequence language)
+    with setup():                                         # noqa: F821  (the sequence language)
         bp.power_on("3v3")
     try:
         bp.gpio("BOOT0").high()
@@ -66,7 +66,7 @@ def test_check_and_timeline_use_the_real_engine():
     assert info.params == [{"name": "hold", "required": False}] and info.steps >= 5
     tl = boot.timeline(wiring=WIRING)
     assert [s.cmd for s in tl.steps] == ["power_on", "gpio.high", "adc_read", "power_off"]
-    assert [s.section for s in tl.steps] == ["setup", "body", "body", "finally"]
+    assert [s.section for s in tl.steps] == ["prepare", "body", "body", "finally"]
     assert [s.planned for s in tl.steps][1:3] == [0.0, 0.005] and tl.duration == pytest.approx(0.005)
     assert tl.steps[1].line == boot.line_offset + 6 and tl.steps[0].line == boot.line_offset + 4
     assert tl.steps[1].request == {"cmd": "gpio", "la": 7, "mode": "output", "level": 1}

@@ -10,7 +10,7 @@ pytest.importorskip("wasmtime")
 from embeddedci.benchpod import (SequenceCompileError, SequenceFaultError, SequenceResult,  # noqa: E402
                                  SequenceSimulationError, Wiring, ms, on_pod, on_pod_source, us)
 from embeddedci.benchpod.pod import (at, check, deadline, fail, monitor, rising, falling, safe_state,  # noqa: E402,F401
-                                     setup, sleep)
+                                     prepare, sleep)
 from embeddedci.benchpod.sequences import store  # noqa: E402
 
 WIRING = Wiring.coerce({"version": 2, "supply": "3v3", "uart_rx": 6, "uart_tx": 8, "i2c_sda": 1, "i2c_scl": 2, "signals": [
@@ -109,7 +109,7 @@ def test_the_pods_compile_errors_come_first():
 
 @on_pod
 def bootloader(bp):
-    with setup():
+    with prepare():
         bp.can.start(500000)
     try:
         bp.power_off("3v3")
@@ -146,7 +146,7 @@ def test_bytes_that_never_come_time_out():
 
 @on_pod
 def bms_wake(bp):
-    with setup():
+    with prepare():
         bp.can.start(500000)
     bp.power_on("5v")
     sleep(3 * ms)

@@ -161,7 +161,7 @@ from .errors import (
 from .detect import DetectFinding, DetectResult
 from . import pod
 from .pod import (A, Hz, MHz, V, at, check, deadline, fail, kHz, mA, monitor, mV, task, ms, ns, s, safe_state,  # noqa: F401
-                  setup, sleep, uA, us)
+                  prepare, sleep, uA, us)
 from .sequences import (
     BenchPodFaultWarning,
     CaptureSpec,
@@ -525,7 +525,7 @@ __all__ = [
     "UsbHidCapture",
     # device lease
     "DeviceLease",
-    # timed sequences (the in-sequence names sleep, at, check, fail, setup and the units are in
+    # timed sequences (the in-sequence names sleep, at, check, fail, prepare and the units are in
     # embeddedci.benchpod.pod and importable from here; they are kept out of __all__ so that
     # `import *` does not shadow s, V, A or check)
     "on_pod",

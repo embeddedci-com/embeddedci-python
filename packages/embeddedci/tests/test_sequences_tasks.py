@@ -49,7 +49,7 @@ def make(**kw):
 SRC = '''
 def beat(bp):
     bp.gpio("RUN").high()
-    with task(name="heartbeat", join=True):
+    with task(name="heartbeat"):
         for i in range(3):
             bp.gpio("HB").high()
             sleep(500 * us)
@@ -77,7 +77,7 @@ def test_task_is_exported_and_only_works_on_the_pod():
 
 def test_tasks_are_found_in_the_source():
     assert task_features(SRC) == ['task "heartbeat"']
-    assert task_features('def f(bp):\n    with task("a"):\n        pass\n    with task(join=True):\n        pass\n') == [
+    assert task_features('def f(bp):\n    with task("a"):\n        pass\n    with task():\n        pass\n') == [
         'task "a"', "task"]
     assert task_features(PLAIN) == []
     assert task_features("def f(bp:\n") == []                      # a syntax error: the pod reports it
@@ -214,7 +214,7 @@ def test_the_pods_resource_refusal_is_a_compile_error_at_the_users_line():
 @on_pod
 def blinker(bp):
     bp.gpio("RUN").high()
-    with task(name="heartbeat", join=True):
+    with task(name="heartbeat"):
         for i in range(3):
             bp.gpio("HB").high()
             sleep(500 * us)
@@ -227,7 +227,7 @@ def blinker(bp):
 @on_pod
 def clash(bp):
     bp.gpio("HB").high()
-    with task(name="blink", join=True):
+    with task(name="blink"):
         bp.gpio("HB").high()
         sleep(1 * ms)
     bp.gpio("HB").low()
@@ -298,7 +298,7 @@ def test_a_joined_task_runs_next_to_the_body_and_ends_done():
 @on_pod
 def unjoined(bp):
     bp.gpio("RUN").high()
-    with task(name="slow"):
+    with task(name="slow", cancel_at_end=True):
         for i in range(30):
             bp.gpio("HB").high()
             sleep(500 * us)
@@ -321,7 +321,7 @@ def test_a_task_without_join_is_cancelled_when_the_body_ends():
 
 @on_pod
 def waiting_task(bp):
-    with task(name="watcher", join=True):
+    with task(name="watcher"):
         bp.wait_for(rising("ALARM"), timeout=5 * ms)
         bp.gpio("DONE").high()
     bp.gpio("RUN").high()
@@ -365,7 +365,7 @@ def test_the_fault_policy_decides_what_a_failed_task_means():
 
 WAITING_SRC = '''
 def waiting_task(bp):
-    with task(name="watcher", join=True):
+    with task(name="watcher"):
         bp.wait_for(rising("ALARM"), timeout=5 * ms)
         bp.gpio("DONE").high()
     bp.gpio("RUN").high()
@@ -399,7 +399,7 @@ def test_a_fault_in_the_body_cancels_the_tasks_at_that_time():
 @on_pod
 def early_return(bp):
     bp.gpio("RUN").high()
-    with task(name="a", join=True):
+    with task(name="a"):
         bp.gpio("HB").high()
         sleep(1 * ms)
         if bp.gpio("ALARM").read() == 0:
@@ -421,16 +421,16 @@ def test_return_in_a_task_ends_the_task_not_the_body():
 
 @on_pod
 def three_tasks(bp):
-    with task(name="t1"):
+    with task(name="t1", cancel_at_end=True):
         for i in range(5):
             bp.gpio("HB").high()
             sleep(2 * ms)
-    with task(name="t2"):
+    with task(name="t2", cancel_at_end=True):
         sleep(100 * us)
         for i in range(3):
             bp.gpio("RUN").high()
             sleep(3 * ms)
-    with task(name="t3", join=True):
+    with task(name="t3"):
         sleep(500 * us)
         bp.gpio("DONE").high()
     sleep(7 * ms)
@@ -454,7 +454,7 @@ def test_check_refuses_two_cursors_on_one_pin_like_the_pod():
     @on_pod
     def numeric(bp):
         bp.gpio(13).high()
-        with task(name="blink", join=True):
+        with task(name="blink"):
             bp.gpio(13).high()
             sleep(1 * ms)
         bp.gpio(13).low()

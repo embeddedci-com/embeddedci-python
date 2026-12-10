@@ -38,7 +38,7 @@ from embeddedci.benchpod import on_pod, sleep, ms
 
 @on_pod
 def bootloader(bp):
-    with setup():                           # untimed: open things before the clock starts
+    with prepare():                           # untimed: open things before the clock starts
         bp.can.start(500000)
     try:                                    # the timed body
         bp.power_off()
@@ -53,7 +53,7 @@ def bootloader(bp):
         bp.gpio("BOOT0").release()
 ```
 
-`setup()` is for slow configuration, `try` is the timed body, and `finally` always runs on the
+`prepare()` is for slow configuration, `try` is the timed body, and `finally` always runs on the
 pod, also after a fault, an abort or a lost connection.
 
 ### Check the DUT is ready
@@ -127,7 +127,7 @@ A sequence is a strict subset of Python: one function whose body has
 * `sleep(1 * ms)` and `at(5 * ms)` (an absolute time since the start of the body; it must not go
   backwards)
 * `x = expr` with numbers and strings, `check(cond, "message")`, `fail("message")`, `return`
-* `with setup():` and `try` / `finally`
+* `with prepare():` and `try` / `finally`
 * control flow (pod firmware with `sequence_flow`): `if` / `elif` / `else`, `for i in range(...)`, `while` inside
   `with deadline(T):`, `break`, `continue`, variables and bit operators: see [Control flow](#control-flow)
 * safety (pod firmware with `sequence_safety`): `with safe_state():`, `monitor(...)` and `max_duration=` on output
@@ -144,7 +144,7 @@ parameter or assigned are compile errors. A few commands run at the `bounded` ti
 [Timing levels](#timing-levels)); every other command runs whole at its deadline. Before anything
 moves the pod checks every step against the same gates a single command meets (tier, leases,
 analog board, DAC limits). A step the program gets wrong (a bad argument, a name the wiring does
-not have, a call that is only for `setup()` in the timed body) raises `SequenceCompileError` at
+not have, a call that is only for `prepare()` in the timed body) raises `SequenceCompileError` at
 its line; a step a gate would refuse (the pod is leased, no analog board) is a `step_error` fault
 with the gate's own code, and nothing ran.
 
@@ -166,7 +166,7 @@ Every step of the timed body runs at one of three levels, and the result says wh
 | `best_effort` | the step's whole command, as a single command would run | the command's own time (tens of us to ms) |
 
 A step is `bounded` when its command is split into a prepared write (below) and the pod knows the
-state of the pin before the run. `setup()` and `finally` steps are always best effort. A pin that an
+state of the pin before the run. `prepare()` and `finally` steps are always best effort. A pin that an
 earlier best-effort step may change (a `pull`, `la_dir`, a bus start or stop, the I/O voltage)
 makes the steps after it on that pin best effort. `fn.timeline()` shows the level each step has by
 its command; the pod can still downgrade a step when the state of its pin is not known before the
@@ -236,7 +236,7 @@ an option is set, instead of running the program without the option.
 `bp.trigger_out(pin, pulse=None, polarity="high", level=None)` is a step: a pulse of `pulse`
 seconds (default 1 us; `polarity="low"` pulses low on a pin that is already driven high), or, with
 `level`, the pin driven (`1` asserts it, `0` puts it back to idle). It always runs bounded and the
-pod refuses it in `setup()` and `finally`. In a `with benchpod.sequence()` block call
+pod refuses it in `prepare()` and `finally`. In a `with benchpod.sequence()` block call
 `benchpod.trigger_out(...)`; outside a sequence it raises `SequenceRecordError` (use
 `benchpod.gpio(pin).pulse(width)` for a single pulse).
 
@@ -277,7 +277,7 @@ long body.
 **Spacing.** The arm (about 8.3 us plus 2 us per frame byte) and the status read after it (about 15 us)
 need the FPGA link free. `gpio` steps about 41 us or more apart all run hard; closer steps alternate
 hard and bounded or stay bounded. Inside a loop keep hard steps **45 us or more** apart: at 41 us an
-iteration's second step now and then misses its edge. Steps on I2C (power) or CAN, `setup()` and `finally` steps never
+iteration's second step now and then misses its edge. Steps on I2C (power) or CAN, `prepare()` and `finally` steps never
 run hard. On older gateware every step stays bounded. `require="hard"` refuses a run with a step
 that would not run hard, and names the step; `fn.timeline()` and `fn.check()` show the levels offline.
 
@@ -539,7 +539,7 @@ an edge wait. Needs `sequence_flow` (features revision 35).
 ```python
 @on_pod
 def boot_and_react(bp):
-    with setup():
+    with prepare():
         bp.can.start(500000)
     try:
         bp.power_on("5v")
@@ -560,7 +560,7 @@ def boot_and_react(bp):
   A UART session (`uart_proxy_start`) holding the UART refuses the run (`BP0113`, reason `uart`).
 * `bp.can.wait_for(id, timeout=, data=, ext=False)` waits for a received frame with that id (29 bits with
   `ext=True`) whose data starts with `data` (any data without it). CAN must be started (`bp.can.start(...)` in
-  `setup()`, or before the run), else the step faults. When the step's time comes the frames already received are
+  `prepare()`, or before the run), else the step faults. When the step's time comes the frames already received are
   dropped, and the frames the wait reads are consumed (a later `can_read` sees the ones after the match).
 * **Reaction time: 60 us** after the pod saw the bytes or the frame, whatever the timeout (there is no 2.06 ms as
   for an edge wait: the time is already when the pod saw them), and `hard` steps after it run hard. A step planned
@@ -583,11 +583,11 @@ revision 36); a program that uses it on older firmware raises `UnsupportedFeatur
 
 ```python
 from embeddedci.benchpod import on_pod
-from embeddedci.benchpod.pod import monitor, safe_state, setup, sleep, ms, us
+from embeddedci.benchpod.pod import monitor, safe_state, prepare, sleep, ms, us
 
 @on_pod(timeout=5)
 def charge(bp):
-    with setup():
+    with prepare():
         bp.power_on("5v")
     with safe_state():                  # runs on an emergency, before finally
         bp.gpio("CHG_EN").low()
@@ -607,7 +607,7 @@ compiler parses them, the SDK only checks that the pod has the feature.
 
 ### `with safe_state():`
 
-Comes after `with setup():` and before the body, and does not run in place. It holds at most 16 calls and `sleep()`s
+Comes after `with prepare():` and before the body, and does not run in place. It holds at most 16 calls and `sleep()`s
 (at most 100 ms of sleep in all), straight-line: `gpio` high, low, set, open_drain, input and release, `trigger_out`,
 `dac_output` with a level, `dac_stop`, `power_off`, `current_out`, `set_reset`, `can.write` and the `sensor` fault and
 stop calls; no reads, checks, flow or `max_duration`. It runs when the body is tripped, then `finally` runs:
@@ -655,7 +655,7 @@ read fails; after `confirm` violations in a row (1 to 16, default 1) the monitor
 a `monitor` fault, the body goes on and the test fails), `"abort"` (the body stops, `finally` runs) or `"safe_state"`
 (the body stops, `safe_state` then `finally`; needs a `safe_state` block). A gap between two samples longer than twice
 `every` is a `timing` fault (a warning; it does not count for `max_misses`). The ADC source of a monitor must be routed
-in `setup()` (20 ms before the monitor starts), and a run with an ADC monitor cannot also have `capture=`.
+in `prepare()` (20 ms before the monitor starts), and a run with an ADC monitor cannot also have `capture=`.
 
 The pod refuses a monitor it cannot run with `BP0115` (`reason`: `kind`, `period`, `load`, `adc_route`, `adc_source`
 or `count`; the error's fix says what to change). `fn.timeline()` lists each monitor with its cost and share of the
@@ -756,7 +756,7 @@ from embeddedci.benchpod.pod import task, sleep, ms, us
 @on_pod
 def heartbeat_and_boot(bp):
     bp.gpio("NRST").high()
-    with task(name="heartbeat", join=True):         # starts here, runs next to the body
+    with task(name="heartbeat"):         # starts here, runs next to the body
         for i in range(20):
             bp.gpio("WAKE").high()
             sleep(500 * us)
@@ -1286,7 +1286,7 @@ Needs pod firmware with the `sequence_timeline_guard` feature (and `sequence_tas
 entering the block raises `UnsupportedFeatureError` before anything is sent.
 
 `guard=` takes an `@on_pod` function that the pod runs next to the timeline. It holds only what runs beside the timed
-commands: `with setup():`, `with safe_state():`, `monitor(...)` statements, `with task(...):` blocks, and optionally a
+commands: `with prepare():`, `with safe_state():`, `monitor(...)` statements, `with task(...):` blocks, and optionally a
 `try:` around the monitors and tasks with a `finally:`. The timed commands stay in the `with benchpod.timeline()`
 block.
 

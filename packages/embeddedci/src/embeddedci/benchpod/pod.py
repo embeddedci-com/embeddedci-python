@@ -1,5 +1,5 @@
 """The names you use inside an ``@on_pod`` function: ``sleep``, ``at``, ``check``, ``fail``,
-``setup`` and the units (``s``, ``ms``, ``us``, ``V``, ``mV`` ...).
+``prepare`` and the units (``s``, ``ms``, ``us``, ``V``, ``mV`` ...).
 
 They exist so editors and linters are happy. An ``@on_pod`` function is not run by Python: its
 source is compiled on the pod, so none of these ever executes there. Calling one outside a
@@ -19,9 +19,10 @@ Units are plain numbers in base units (seconds, volts, amps, hertz), so ``3 * ms
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any, NamedTuple, NoReturn, Optional
 
-__all__ = ["sleep", "at", "check", "fail", "setup", "deadline", "safe_state", "monitor", "task", "rising", "falling", "edge", "EdgeSpec",
+__all__ = ["sleep", "at", "check", "fail", "prepare", "deadline", "safe_state", "monitor", "task", "rising", "falling", "edge", "EdgeSpec",
            "s", "ms", "us", "ns", "V", "mV", "A", "mA", "uA", "Hz", "kHz", "MHz", "UNITS"]
 
 #: Seconds.
@@ -130,9 +131,10 @@ def fail(message: str = "") -> None:
     _only_on_the_pod("fail")
 
 
-def setup() -> Any:
-    """``with setup():`` marks the untimed part of a sequence (open a UART, configure CAN)."""
-    _only_on_the_pod("setup")
+def prepare() -> Any:
+    """``with prepare():`` marks the untimed part of a sequence (open a UART, configure CAN). Outside a
+    sequence it does nothing, so a test module can import and call it freely."""
+    return contextlib.nullcontext()
 
 
 def deadline(timeout: float, fault: bool = False) -> Any:
@@ -146,7 +148,7 @@ def deadline(timeout: float, fault: bool = False) -> Any:
 def safe_state() -> Any:
     """``with safe_state():`` declares what the pod does when a run trips: a monitor with
     ``on_fail="safe_state"``, a lost link, an abort, the run's timeout, a ``max_duration`` that ran out
-    or more than ``max_misses`` timing misses. It goes after ``with setup():`` and before the body, and
+    or more than ``max_misses`` timing misses. It goes after ``with prepare():`` and before the body, and
     does not run in place: at most 16 calls (``gpio`` high, low, set, open_drain, input and release,
     ``trigger_out``, ``dac_output`` with a level, ``dac_stop``, ``power_off``, ``current_out``,
     ``set_reset``, ``can.write``, the ``sensor`` fault and stop calls) and ``sleep()``s (100 ms in all),
@@ -169,12 +171,13 @@ def monitor(condition: Any, every: Optional[float] = None, on_fail: str = "fault
     _only_on_the_pod("monitor")
 
 
-def task(name: Optional[str] = None, join: bool = False) -> Any:
-    """``with task(name="heartbeat", join=True):`` runs a block of the body on its own cursor, next to the
+def task(name: Optional[str] = None, cancel_at_end: bool = False) -> Any:
+    """``with task(name="heartbeat"):`` runs a block of the body on its own cursor, next to the
     body, with its own times: the body goes on after the block at once, and ``at()`` inside counts from the
     task's start. It goes at the top level of the body (not in a loop, a branch or another block; at most 3 a
     sequence); ``name`` (1 to 23 characters) names it in the result and in errors. A task ends at its last
-    step, or when the body ends: ``join=True`` makes the body wait for it, otherwise it is cancelled. A fault
+    step, and the body waits for it before it ends; ``cancel_at_end=True`` stops the task when the body ends
+    instead. A fault
     in the body or in a task (a failed check, a wait timeout, a step error) stops every cursor. Two cursors
     may not use the same resource while both run (``BP0114``): one writer per LA pin, one cursor a bus, a
     rail, the DAC path. ``monitor()`` inside a task and ``mark_steps`` with tasks are not supported yet. Needs

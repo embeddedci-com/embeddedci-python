@@ -10,7 +10,7 @@ import importlib.util
 import pytest
 
 from embeddedci.benchpod import (BenchPod, SequenceBenchError, SequenceFaultError, SequenceResult, Wiring, fail, ms,
-                                 on_pod, on_pod_source, s, setup, sleep, us)
+                                 on_pod, on_pod_source, s, prepare, sleep, us)
 from embeddedci.benchpod.errors import UnsupportedFeatureError
 from embeddedci.benchpod.pod import deadline
 from embeddedci.benchpod.sequences import (SequenceCompileError, SequenceLevelError, StepsTruncated, falling, line,
@@ -58,7 +58,7 @@ def occ(i, k, planned, **kw):
 
 @on_pod
 def ramp(bp, n=3):
-    with setup():
+    with prepare():
         bp.gpio("WAKE").low()
     try:
         for i in range(n):
@@ -469,7 +469,7 @@ def test_the_timeline_lists_flow_loops_and_the_decision_notes():
 def test_the_timeline_of_a_uart_and_can_wait_says_what_it_waits_for():
     @on_pod
     def waits(bp):
-        with setup():
+        with prepare():
             bp.can.start(500000)
         try:
             bp.uart.wait_for(b"APP_OK", timeout=2 * s)

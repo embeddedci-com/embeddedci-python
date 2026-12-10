@@ -35,6 +35,7 @@ from ..errors import BenchPodError, FirmwareError, PodBusyError, DeviceBusyError
 from . import faults as _faults
 from .engine import load_engine
 from .faults import Resolver
+from .names import SequenceWordError, pod_words, translate
 from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
 from .result import SequenceFault, SequenceResult, Timeline
 from .wire import (AUTO, LEVEL_NOT_MET, NO_PROGRAM, RESOURCE_SHARED, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
@@ -567,11 +568,11 @@ def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
 
 def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileError:
     filename, line = program.where(exc.line)
-    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=exc.fix,
+    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=pod_words(exc.fix),
                               code=exc.code)
     v = exc.values
     if exc.name == SCHEDULE_CONFLICT:
-        return SequenceScheduleError(exc.message, step=_int(v.get("step")), other=_int(v.get("other")),
+        return SequenceScheduleError(pod_words(exc.message), step=_int(v.get("step")), other=_int(v.get("other")),
                                      resource=str(v.get("resource") or ""), **kw)
     if exc.name == RESOURCE_SHARED:
         other_line = v.get("other_line")
@@ -582,7 +583,7 @@ def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileErr
     if exc.name == LEVEL_NOT_MET:
         return SequenceLevelError(exc.message, step=_int(v.get("step")), level=str(v.get("level") or ""),
                                   required=str(v.get("required") or ""), **kw)
-    return SequenceCompileError(exc.message, **kw)
+    return SequenceCompileError(pod_words(exc.message), **kw)
 
 
 def _int(v: Any) -> int:
@@ -729,11 +730,11 @@ def _build(name: str, text: str, filename: str, line_offset: int, signature: ins
            faults: Optional[Mapping[str, Any]], timeout: Optional[float], async_: Optional[bool],
            wrapped: Optional[Callable[..., Any]], options: Optional[Mapping[str, Any]] = None) -> OnPodFunction:
     try:
-        sent, step = extract_step_faults(text)
+        sent, step = extract_step_faults(translate(text))
         sent, tols = extract_sleep_tols(sent)
         for mapping in step.values():
             _faults.parse_faults(mapping)
-    except SequenceCompileError as exc:
+    except (SequenceCompileError, SequenceWordError) as exc:
         raise_at(SequenceCompileError(exc.message, filename=filename, line=exc.line + line_offset, col=exc.col,
                                       fix=exc.fix), filename, exc.line + line_offset)
     except ValueError as exc:
