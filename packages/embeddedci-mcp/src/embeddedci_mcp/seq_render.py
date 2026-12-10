@@ -78,7 +78,7 @@ def _step_row(s: Any) -> m.SequenceStepRow:
         measured_width_us=us(s.measured_width), measured_end_us=us(s.measured_end), measured_ok=s.measured_ok,
         tol_us=us(s.tol), iter=list(s.iter), after_decision=s.after_decision, after_edge=s.after_edge,
         wait=s.wait_kind, event_time_us=us(s.event_time), waited_us=us(s.waited),
-        expired=s.expired, ran_bounded=s.ran_bounded, guarantee_broken=s.guarantee_broken, value=s.value,
+        expired=s.expired, ran_bounded=s.ran_bounded, guarantee_broken=s.guarantee_broken, value=s.reply,
         task=s.task, waited_for=None if s.waited_for is None else {"task": s.waited_for.task,
                                                                          "line": s.waited_for.line})
 
