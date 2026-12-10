@@ -24,6 +24,12 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   `fn.simulate()`). `fn.timeline()` shows `tasks` (`PlannedTask`) and `conflicts_possible` (`PossibleConflict`).
   `fn.simulate()` runs tasks as cursors on the virtual clock (start, join, cancel, a failing task). The bundled
   features table (revision 37) and sequence engine are synced from the firmware. See "Tasks" in `docs/sequences.md`.
+- Monitors and tasks on a timeline: `benchpod.timeline(guard=fn)` runs an `@on_pod` function next to the timeline.
+  Its `monitor(...)` statements watch the whole timeline, its `with task(...):` blocks run beside it, and its
+  `with safe_state():` runs when a monitor or a lost link trips it. Faults of a monitor or a task carry the guard's
+  file and line; `result.monitors`, `result.safe_state` and `result.tasks` come from the pod. Needs pod firmware with
+  `sequence_timeline_guard` (and `sequence_tasks` for a task), else `UnsupportedFeatureError` before anything is
+  sent.
 - `fn.simulate(*args, inputs=, replies=, wiring=)` runs an `@on_pod` function without a pod: the pod's compiler plans
   it (the sequence engine, `pip install 'embeddedci[sequences]'`), then a model of the pod's executor runs it on a
   virtual clock against scripted inputs (pin and ADC values over time, UART bytes, CAN frames) and returns a normal

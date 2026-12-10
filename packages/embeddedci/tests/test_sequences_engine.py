@@ -148,6 +148,8 @@ def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
             if isinstance(node, ast.FunctionDef) and any("on_pod" in ast.unparse(d) for d in node.decorator_list) \
                     and not (isinstance(node.body[0], ast.Expr) and ast.unparse(node.body[0]) == "..."):
                 src = "\n".join(block.splitlines()[node.lineno - 1:node.end_lineno])
+                if f"guard={node.name}" in block:
+                    continue        # a timeline guard: its body is the timeline, so it is not a program alone
                 fn = on_pod_source(src, filename="guide.md")
                 fn.check()
                 assert fn.timeline(wiring=wiring).steps

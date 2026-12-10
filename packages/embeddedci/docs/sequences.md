@@ -1280,6 +1280,57 @@ with benchpod.timeline() as tl:
     ...
 ```
 
+### Monitors and tasks on a timeline
+
+Needs pod firmware with the `sequence_timeline_guard` feature (and `sequence_tasks` for a task); on any other pod,
+entering the block raises `UnsupportedFeatureError` before anything is sent.
+
+`guard=` takes an `@on_pod` function that the pod runs next to the timeline. It holds only what runs beside the timed
+commands: `with setup():`, `with safe_state():`, `monitor(...)` statements, `with task(...):` blocks, and optionally a
+`try:` around the monitors and tasks with a `finally:`. The timed commands stay in the `with benchpod.timeline()`
+block.
+
+```python
+from embeddedci.benchpod import on_pod, ms, us
+from embeddedci.benchpod.pod import monitor, safe_state, sleep, task
+
+@on_pod
+def charger_guard(bp):
+    with safe_state():                  # on a monitor trip, a lost link, the timeout or an abort
+        bp.gpio("CHG_EN").low()
+    monitor(bp.gpio("ESTOP").read() == 0, every=100 * us, on_fail="safe_state", name="estop")
+    with task(name="watchdog"):         # runs next to the timeline, on the pod
+        for _ in range(600):
+            bp.gpio("WDI").high()
+            sleep(1 * ms)
+            bp.gpio("WDI").low()
+            sleep(9 * ms)
+
+def test_charge(benchpod):
+    with benchpod.timeline(guard=charger_guard) as tl:
+        benchpod.gpio("CHG_EN").high()
+        benchpod.sleep(500 * ms)
+        assert benchpod.adc_read("ext").voltage < 4.2
+        benchpod.gpio("CHG_EN").low()
+    print(tl.result.monitors, tl.result.tasks)
+```
+
+* A monitor watches from the timeline's start to its end, with the rules in [Safety](#safety): at most 4, 40 % of the
+  pod's time together, timed commands first (a sample due during a command's window runs right after it).
+  `with monitor(...):` (a block) is refused in a guard.
+* A task starts when the timeline opens and runs next to its commands. At most 3 tasks; when the timeline ends a task
+  still running is cancelled, unless `join=True` (the end waits for it). A command on a pin or bus a task uses is
+  refused (`BP0114`, a `step_error` at the command's line); a command that collides with a task's step at run time is
+  a `timing` fault.
+* A monitor with `on_fail="safe_state"` (or `"abort"`) stops the timeline on the pod at once: the queued commands are
+  dropped, the tasks are cancelled, then `safe_state` and `finally` run. The test gets the `monitor` fault at its next
+  sync point, with the monitor's file and line, as the fault policy says. With `on_fail="fault"` the timeline stops
+  only when the policy fails `monitor` faults (the default).
+* `tl.safe_state()` and `tl.finally_()` still work with a guard that has none of its own.
+* The guard's own `faults=`, `timeout` and run options are not used: the timeline's options apply.
+* `tl.result.monitors`, `tl.result.safe_state` and `tl.result.tasks` (`SequenceTask`, see [Tasks](#tasks)) come
+  from the pod, with lines in the guard's file; the tasks' steps are in `tl.result.steps`.
+
 What can be on a timeline: the commands a sequence has (the built-in table in [What goes in a sequence](#what-goes-in-a-sequence)),
 except setup commands (`set_la_voltage`, `fpga_image`, `calibration`). Anything else (flashing, captures that stream,
 the UART bridge, wiring changes) raises `TimelineError`: call it before or after the block. While a timeline is open

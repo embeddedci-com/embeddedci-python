@@ -204,7 +204,7 @@
     "supports": "(self, feature: 'str') -> 'bool'",
     "target_power": "(self, supply: 'Optional[Union[str, Efuse, int]]' = None, *, on: 'bool', delay: 'Optional[float]' = None, efuse: 'Optional[Union[Efuse, int]]' = None) -> 'None'",
     "target_status": "(self) -> 'TargetStatus'",
-    "timeline": "(self, *, lead: 'Any' = 'auto', faults: 'Optional[Dict[str, Any]]' = None, timeout: 'Optional[float]' = None, link_timeout: 'Any' = 'auto', safe_state_on: 'Optional[str]' = None, report: 'str' = 'faults') -> \"'TimelineSession'\"",
+    "timeline": "(self, *, lead: 'Any' = 'auto', faults: 'Optional[Dict[str, Any]]' = None, timeout: 'Optional[float]' = None, link_timeout: 'Any' = 'auto', safe_state_on: 'Optional[str]' = None, report: 'str' = 'faults', guard: 'Any' = None) -> \"'TimelineSession'\"",
     "transport": "property",
     "trigger_out": "(self, la: 'Union[Pin, int, str]', pulse: 'Optional[float]' = None, *, polarity: 'str' = 'high', level: 'Optional[int]' = None) -> 'None'",
     "usb_cc": "(self) -> 'UsbCcStatus'",
@@ -1883,6 +1883,7 @@
       "safe_state",
       "link",
       "max_duration",
+      "tasks",
       "t0_edge_fpga_ts",
       "capture",
       "verdict_reason",
@@ -1907,7 +1908,7 @@
     ]
   },
   "TimelineSession": {
-    "__init__": "(self, pod: 'Any', *, lead: 'Any' = 'auto', faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, link_timeout: 'Any' = 'auto', safe_state_on: 'Optional[str]' = None, report: 'str' = 'faults', heartbeat: 'Optional[bool]' = None) -> 'None'",
+    "__init__": "(self, pod: 'Any', *, lead: 'Any' = 'auto', faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, link_timeout: 'Any' = 'auto', safe_state_on: 'Optional[str]' = None, report: 'str' = 'faults', heartbeat: 'Optional[bool]' = None, guard: 'Any' = None) -> 'None'",
     "at": "(self, seconds: 'float', tol: 'Optional[float]' = None) -> 'None'",
     "finally_": "(self) -> 'Iterator[None]'",
     "now": "property",

@@ -53,6 +53,11 @@ class TlPod:
         self.refuse: Dict[int, Tuple[str, str]] = {}
         #: Faults the pod reports when item n runs: {n: {"cat": ..., ...}}.
         self.inject: Dict[int, Dict[str, Any]] = {}
+        #: Faults of the guard (a monitor, a task) when item n runs: {n: {"cat": ..., "line": ...,
+        #: "stop": reason or None}}. With a reason the pod stops the timeline (a trip: safe_state, finally).
+        self.trips: Dict[int, Dict[str, Any]] = {}
+        #: Fields merged into the run's result document (monitors, tasks, safe_state ...).
+        self.result_extra: Dict[str, Any] = {}
         self.source = ""
         self.run_opts: Dict[str, Any] = {}
         self.run_id = 0
@@ -187,6 +192,14 @@ class TlPod:
                     self.outbox.append({"kind": "out", "o": self._o, **out})
                     self._stop(f"fault {f.get('cat')}")
                     return
+            if it["n"] in self.trips:
+                trip = dict(self.trips[it["n"]])
+                reason = trip.pop("stop", None)
+                self._o += 1
+                self.outbox.append({"kind": "fault", "o": self._o, **trip})
+                if reason or trip.get("cat") in (self.run_opts.get("stop_on") or []):
+                    self._stop(reason or f"fault {trip.get('cat')}")
+                    return
             if read:
                 r = self.read_replies.get(it["bi"], {})
                 out["data"] = r(now) if callable(r) else r
@@ -254,7 +267,7 @@ class TlPod:
         doc = {"ok": self.status_text == "done", "run_id": self.run_id, "status": self.status_text,
                "steps": [{"i": i, "line": 5 + i, "cmd": "gpio", "sec": "finally", "ok": True}
                          for i in range(self.source.count("finally:") and self.source.split("finally:")[1].count("bp."))],
-               "faults": self.run_faults}
+               "faults": self.run_faults, **self.result_extra}
         text = json.dumps(doc)
         return {"total": len(text), "offset": 0, "data": text}
 
@@ -278,7 +291,7 @@ def install(monkeypatch: Any, t: FakeTime) -> None:
     monkeypatch.setattr(tl, "_clock", t.clock)
     monkeypatch.setattr(tl, "_sleep", t.sleep)
     monkeypatch.setattr(tl, "_HEARTBEAT", False)
-    monkeypatch.setattr(tl, "pod_has_timeline", lambda bp: True)
+    monkeypatch.setattr(tl, "pod_has_timeline", lambda bp, feature=tl.FEATURE: True)
 
 
 Reply = Callable[[float], Dict[str, Any]]
