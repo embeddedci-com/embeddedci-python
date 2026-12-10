@@ -555,9 +555,11 @@ def boot_and_react(bp):
 * **Reaction time: 60 us** after the pod saw the bytes or the frame, whatever the timeout (there is no 2.06 ms as
   for an edge wait: the time is already when the pod saw them), and `hard` steps after it run hard. A step planned
   closer moves to it and says `after_edge`.
-* **How soon the pod sees a UART match:** it polls the UART's FIFO, so `edge_time` is within about **0.35 ms** of
-  the last byte's stop bit (measured 0.31 ms on the bench). It is the time the pod saw the bytes, not the time on
-  the wire. A CAN match is seen to about 0.2 ms.
+* **How soon the pod sees a UART or CAN match:** the pod reads the FIFO without a break while bytes or frames
+  arrive, so `edge_time` is about 0.1 ms after the last stop bit when the pattern comes in a stream of bytes. When the
+  pattern arrives after a quiet line, it is up to **1 ms** (measured 0.04 to 0.39 ms on the bench). A wait with a
+  `timeout` of 100 ms or less reads without a break, so its match is seen within about 0.1 ms. `edge_time` is the
+  time the pod saw the bytes, not the time on the wire.
 * The result entry is `step.cmd == "uart.wait_for"` or `"can.wait_for"`, `wait_kind` `"uart"` or `"can"`, with
   `edge` set to the same word, `edge_time` (when the pod saw it), `waited`, `timeout` and, for a UART wait, `la`
   (the rx pin); a CAN wait has no `la`. A timeout is a `wait_timeout` fault (owner DUT, fails by default).
