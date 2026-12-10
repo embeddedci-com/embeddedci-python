@@ -22,6 +22,14 @@ Needs the embeddedci 4.1.0 release, which has timed sequences (the `embeddedci` 
   the result has `capture` (rate, samples, t0 sample, truncated, error), `capture_checks`, `verdict_reason`
   and the verdict (`inconclusive` when a check's data is missing). `check_sequence` takes `capture` and shows
   the planned capture window.
+- Tasks (phase 5b; needs the embeddedci release with them and pod firmware with `sequence_tasks`, features
+  revision 37): `with task(name=, join=):` in the source of `run_sequence` and `check_sequence`. The run result has
+  `tasks` (one per task: `start_us`, `end_us`, `outcome` `done`, `cancelled` or `failed`), a `task` and a
+  `collided_with` on steps, a `task` on faults, and the `summary` names a failed or cancelled task and the steps
+  that waited for another cursor. `check_sequence` with `args` lists `tasks` (planned start and end), a `task` per
+  planned step and `conflicts_possible` (pairs of steps that may meet at run time). A resource shared by two
+  cursors (BP0114, `SequenceResourceError`) is a tool error at the later step's line. The tool texts, the server
+  instructions and the README mention `with task`.
 - Hard timing, control flow, waits and safety (phases 4, 5a and 5b; needs the embeddedci release with them and
   pod firmware with `sequence_flow`, `sequence_wait` and `sequence_safety`):
   - `run_sequence` takes `safe_state_on` (`emergency` or `any_fault`), `link_timeout` (seconds, 0 for off),

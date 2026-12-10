@@ -4024,7 +4024,10 @@ async def run_sequence(
         "(after setup, up to 16 calls that put the bench in a safe state, run when the body trips, before finally), "
         "monitor(bp.gpio('ESTOP').read() == 0, every=100 * us, on_fail='safe_state', name='estop') as one of the first "
         "statements of the body, and max_duration=50 * ms on gpio high/low/set/open_drain, dac_output, power_on and "
-        "current_out. Units: s ms us ns V mV A mA uA Hz kHz MHz. sleep, at, setup, safe_state, monitor, deadline, "
+        "current_out. Tasks: `with task(name='heartbeat', join=True):` at the top level of the body runs the block on "
+        "its own times next to the body (at most 3; the body goes on at once; join=True makes the body's end wait for "
+        "it, otherwise it is cancelled then; two cursors may not use one pin or bus while both run). "
+        "Units: s ms us ns V mV A mA uA Hz kHz MHz. sleep, at, setup, safe_state, monitor, task, deadline, "
         "rising, falling and edge need no import; no imports. Pin and supply names come from the wiring profile. "
         "Line 1 is the first line of this text."))],
     args: Annotated[Optional[Dict[str, Any]], Field(description=(
@@ -4160,6 +4163,20 @@ async def run_sequence(
     commands between monitor samples. Safety ends runs, it does not make a program safe by itself: put every
     output the program drives in safe_state and in `finally`.
 
+    Tasks (needs `sequence_tasks`, firmware features revision 37): `with task(name='heartbeat', join=True):` at
+    the top level of the body (not in a loop, a branch or another block; at most 3; no `monitor()` inside and no
+    mark_steps) runs the block on its own cursor next to the body. The body goes on after the block at once; the
+    task's times count from the body's t0 at that point, and at() inside counts from the task's start. A task ends
+    at its last step, or when the body ends: join=True makes the body's end wait for it, otherwise it is cancelled
+    (the step that was next does not run). A fault in the body or in a task (a failed check, a wait timeout, a step
+    error) stops every cursor, then safe_state (when tripped) and finally run. Two cursors may not use one resource
+    while both run: one writer per LA pin, one cursor a bus, rail or the DAC path (SequenceResourceError, BP0114,
+    at the later step's line, before anything runs). Result `tasks`: one entry per task with start_us, end_us and
+    outcome (done, cancelled or failed); every step has `task` (0 for the body) and, when it had to wait for
+    another cursor's step, `collided_with`; a fault has `task`; `summary` names a failed or cancelled task.
+    check_sequence with `args` lists `tasks` (planned start and end) and `conflicts_possible` (pairs of steps of two
+    cursors that may meet at run time; require='hard' refuses them with BP0111) and a `task` on every planned step.
+
     Start on an edge: `start_on` makes t0 an external edge on a pin (the pod arms the whole run, waits for it,
     and the steps keep their times from it); not with trigger_out or capture.
 
@@ -4279,6 +4296,11 @@ async def check_sequence(
     trip), steps with a `max_duration_us`, and `monitors` with each monitor's cost per sample and its share of
     the pod (`monitor_load_pct`; the pod refuses more than 40 % with BP0115, and an ADC monitor under 500 us). Use it
     to see a program's levels, loads and refusals before running it on the pod.
+
+    A program with `with task(...)` blocks (see run_sequence) also gets `tasks` (each task's planned start and end)
+    and `conflicts_possible` (steps of two cursors that may need the pod at the same time at run time), and a
+    `task` on every planned step. Two cursors using one pin, bus or rail while both run is refused as a tool error
+    (SequenceResourceError, BP0114) at the later step's line.
     """
     def op() -> m.SequenceCheckResult:
         from embeddedci.benchpod.sequences import EngineUnavailableError, SequenceCompileError, load_engine
@@ -4312,7 +4334,9 @@ async def check_sequence(
                     prog_bytes=info.prog_bytes, duration_us=_us(tl.duration), refusals=tl.refusals,
                     table=str(tl), capture_window=window,
                     monitors=seq_render.plan_monitors(tl), monitor_load_pct=tl.monitor_load_pct,
-                    flow=seq_render.plan_flow(tl), timeline=[seq_render.plan_step(s) for s in tl.steps])
+                    flow=seq_render.plan_flow(tl), tasks=seq_render.plan_tasks(tl),
+                    conflicts_possible=seq_render.plan_conflicts(tl),
+                    timeline=[seq_render.plan_step(s) for s in tl.steps])
             if not SESSION.connected:
                 raise ToolError(f"EngineUnavailableError: {engine_error} Or connect to a pod and call "
                                 "check_sequence again: the pod compiles it with a dry run.")
