@@ -9,6 +9,7 @@ firmware 4.1.0 or later for them.
   on the bundled sequence engine, without a pod (the package depends on `embeddedci[sequences]`) and plans with the
   function's default arguments when you pass none (`planned: false` says when it cannot). It falls back to a pod
   dry-run compile without the engine.
+- Errors read `BP0110 schedule conflict, line 4, column 9: message. Fix: ...` (the code and the catalog's MCP fix); fault rows have a `fix`. Arguments: `capture_checks` (checks on the capture; the program's own `check()` calls come back in `program_checks`), `link_timeout_s` (seconds like the others), `detail="debug"` for the executor's numbers and the pod's JSON per planned step, and `simulate={inputs, replies}` on `check_sequence` to run the program on a model of the pod.
 - The language is in the resource `benchpod://sequences`; the tool descriptions are short. `require` takes `hard`,
   `bounded` or a tolerance in seconds. Steps carry the timing level, resource and effect time; schedule conflicts
   and unmet levels are tool errors at the step's line, with a fix.
