@@ -1347,7 +1347,7 @@
             }
           ],
           "default": null,
-          "description": "Values for the function's parameters after `bp`, by name (seconds, volts). With them the result carries the planned timeline (offline engine only). Pin and supply names resolve against the connected pod's wiring profile; with no pod connected use numbers or LA names.",
+          "description": "Values for the function's parameters after `bp`, by name (seconds, volts). With them the result carries the planned timeline (sequence engine only). Pin and supply names resolve against the connected pod's wiring profile; with no pod connected use numbers or LA names.",
           "title": "Args"
         },
         "capture": {

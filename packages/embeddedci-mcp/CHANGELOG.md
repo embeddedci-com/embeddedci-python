@@ -5,8 +5,8 @@
 Needs the embeddedci 4.1.0 release, which has timed sequences (the `embeddedci` pin is `>=4.1.0,<5`).
 
 - New tools `run_sequence` and `check_sequence`: timed command sequences on the pod's clock (see the
-  SDK's "Timed sequences" guide). `check_sequence` runs offline on the bundled engine; the package now
-  depends on `embeddedci[offline]` (wasmtime), and falls back to a pod dry-run compile without it.
+  SDK's "Timed sequences" guide). `check_sequence` runs on the bundled sequence engine, without a pod; the package now
+  depends on `embeddedci[sequences]` (wasmtime), and falls back to a pod dry-run compile without it.
 - Timing levels (phase 2; needs the embeddedci release with them and pod firmware with `sequence_timing`):
   `run_sequence` and `check_sequence` take `require` (`bounded`), `trigger_out`, `mark_steps` and
   `allow_overlap`. Steps carry `level`, `resource`, `effect_us`, `masked_us`, `late_ns`, `conflict_with`,

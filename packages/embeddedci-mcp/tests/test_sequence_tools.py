@@ -126,13 +126,13 @@ def no_engine(monkeypatch):
     import embeddedci.benchpod.sequences as seq
 
     def missing(*a, **k):
-        raise EngineUnavailableError("this needs the offline engine: pip install 'embeddedci[offline]'.")
+        raise EngineUnavailableError("this needs the sequence engine: pip install 'embeddedci[sequences]'.")
 
     monkeypatch.setattr(seq, "load_engine", missing)
 
 
 def test_check_sequence_without_engine_or_pod_says_how_to_install(no_engine):
-    with pytest.raises(ToolError, match=r"embeddedci\[offline\]"):
+    with pytest.raises(ToolError, match=r"embeddedci\[sequences\]"):
         call("check_sequence", source=PULSE)
 
 

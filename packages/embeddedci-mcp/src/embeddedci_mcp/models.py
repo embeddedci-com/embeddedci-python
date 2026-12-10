@@ -1557,16 +1557,16 @@ class SequenceFlowRow(BaseModel):
 
 class SequenceCheckResult(BaseModel):
     ok: bool = Field(description="The source compiles.")
-    engine: Literal["offline", "pod"] = Field(description="offline: the bundled engine (no pod). pod: the connected pod's compile (dry run).")
+    engine: Literal["offline", "pod"] = Field(description="offline: the bundled sequence engine (no pod). pod: the connected pod's compile (dry run).")
     params: List[Dict[str, Any]] = Field(description="The function's parameters (name, required).")
     steps: int = Field(description="Compiled step count.")
     prog_bytes: int = 0
     timeline: Optional[List[SequencePlanStep]] = Field(
-        None, description="Planned steps for the `args` given (offline engine only); null without `args`.")
+        None, description="Planned steps for the `args` given (sequence engine only); null without `args`.")
     duration_us: Optional[float] = Field(None, description="Planned end of the body, microseconds.")
     refusals: List[Dict[str, Any]] = Field(default_factory=list)
     capture_window: Optional[Dict[str, Any]] = Field(None, description=(
-        "With `capture` and args (offline engine): the planned capture window: la_rate_hz, la_samples (kept), "
+        "With `capture` and args (sequence engine): the planned capture window: la_rate_hz, la_samples (kept), "
         "la_window_samples (the window needs), la_t0_sample, start_us and stop_us from t0, pre_us, post_us, "
         "truncated (the sample memory is shorter than the window) and error."))
     monitors: List[SequencePlanMonitor] = Field(default_factory=list, description="With `args`: each monitor() with its cost and share of the pod, before you run it.")

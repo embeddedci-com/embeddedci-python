@@ -4242,7 +4242,7 @@ async def check_sequence(
         "Line 1 is the first line of this text."))],
     args: Annotated[Optional[Dict[str, Any]], Field(description=(
         "Values for the function's parameters after `bp`, by name (seconds, volts). With them the "
-        "result carries the planned timeline (offline engine only). Pin and supply names resolve "
+        "result carries the planned timeline (sequence engine only). Pin and supply names resolve "
         "against the connected pod's wiring profile; with no pod connected use numbers or LA names."))] = None,
     require: TimingRequire = None,
     trigger_out: TimingPin = None,
@@ -4256,8 +4256,8 @@ async def check_sequence(
     whose order and spacing of pin changes, power, CAN frames or bytes matter (for example "hold
     BOOT0 high, power on, release NRST 5 ms later"), and to see its planned timeline.
 
-    It moves nothing and needs no pod when the offline engine is installed (the compiler as
-    WebAssembly, `pip install 'embeddedci[offline]'`; embeddedci-mcp depends on it). With `args` it
+    It moves nothing and needs no pod when the sequence engine is installed (the compiler as
+    WebAssembly, `pip install 'embeddedci[sequences]'`; embeddedci-mcp depends on it). With `args` it
     returns the planned steps (line, section, command, timing level, resource, planned time, the
     time the change reaches the pin, the JSON command the pod will send) and runs the pod's schedule
     check: two steps that collide on one resource, or (with require='bounded') a step that would run
@@ -4326,7 +4326,7 @@ async def check_sequence(
                     reply = SequenceWire(pod).compile(fn.source, dry_run=True)
             except WireCompileError as exc:
                 raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
-            note = "compiled on the connected pod (dry run); the offline engine is not installed"
+            note = "compiled on the connected pod (dry run); the sequence engine is not installed"
             if args is not None:
                 note += ", so there is no planned timeline"
             return m.SequenceCheckResult(ok=True, engine="pod", params=reply.params, steps=reply.steps,
