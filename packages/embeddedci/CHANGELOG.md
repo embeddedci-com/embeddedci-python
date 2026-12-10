@@ -20,6 +20,9 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   on the LAN and USB and 10 s over the cloud by default, the SDK's status polls feed the heartbeat; `None` or 0 turns
   it off). A `timing(max_misses=N)` action in the fault policy is sent to the pod as `max_misses`, with `miss_ignore`
   for steps that have their own `timing` policy.
+- After a lost link the SDK reconnects (up to 10 s) and reads the pod's stored result by `run_id` (sync runs too, and
+  after Ctrl-C), so the result carries the pod's `link`, `safe_state` and faults; if it cannot be read the `connection`
+  fault says so. Needs `sequence_safety`.
 - New fault categories `monitor` (DUT), `max_duration` (DUT) and `safe_state` (bench), all failing by default;
   `connection` is also reported by the pod. New result members `monitors` (`MonitorStats`), `safe_state`
   (`SafeStateReport`), `link` (`LinkReport`) and `max_duration` (`MaxDurationEntry`), and `timing.misses`,

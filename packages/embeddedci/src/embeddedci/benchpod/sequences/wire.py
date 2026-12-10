@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
-from ..errors import BenchPodError, FirmwareError
+from ..errors import BenchPodError, FirmwareError, TransportError
 from ..sensors.emulation import chunk_size
 
 #: The verb.
@@ -44,6 +44,10 @@ POLL_FIRST_S = 0.02
 POLL_MAX_S = 0.5
 #: Extra time an async run may take beyond its ``timeout_s`` before the SDK gives up, seconds.
 POLL_GRACE_S = 15.0
+#: After a lost link: how long the SDK keeps reconnecting to read the run's stored result, seconds, and the pause
+#: between tries.
+RECOVER_BUDGET_S = 10.0
+RECOVER_PAUSE_S = 0.25
 #: After an abort, how long to wait for the pod to finish (`finally` runs), seconds.
 ABORT_WAIT_S = 3.0
 
@@ -394,6 +398,7 @@ class SequenceWire:
 
     def __init__(self, pod: Any) -> None:
         self._pod = pod
+        self._abort_sent = False
 
     # -- ops --------------------------------------------------------------------------
 
@@ -569,16 +574,36 @@ class SequenceWire:
         link_ms = (options or {}).get("link_timeout_ms")
         if async_ and isinstance(link_ms, int) and link_ms > 0:
             poll_max = min(POLL_MAX_S, max(POLL_FIRST_S, link_ms / 4000.0))
+        # A pod that supports the safety feature trips a run whose link is lost and keeps the result: the SDK
+        # reconnects and reads it. A sync run does not know its run_id, so the last one the pod reports before the
+        # run is the baseline: a newer id after the loss is this run.
+        baseline: Optional[int] = None
+        if auto_link and not async_:
+            try:
+                baseline = int(self.status(0).get("run_id") or 0)
+            except (TransportError, BenchPodError, ValueError):
+                baseline = None
         try:
             reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring, options=options,
                                prog_hash=prog_hash)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as kb:
             # A sync run is still going on the pod and holds its worker: an abort on this connection
-            # would wait behind it. Close the connection (the pod sees the link go; firmware with
-            # link-loss handling stops the run and runs `finally`, older firmware ignores it) and
-            # clean up on a fresh one. The id is unknown here; the pod aborts its one run.
+            # would wait behind it. Close the connection (the pod sees the link go: firmware with link-loss
+            # handling stops the run, runs `safe_state` and `finally`; older firmware ignores it), reconnect, abort
+            # whatever still runs and read the result (kept on the exception as ``result_doc``).
             self._drop_link()
-            self.abort_and_settle(0)
+            self._abort_sent = False
+            doc = self._recover(None, baseline, abort=True) if baseline is not None else None
+            if doc is None and not self._abort_sent:
+                self.abort_and_settle(0)
+            kb.result_doc = doc  # type: ignore[attr-defined]
+            raise
+        except TransportError as exc:
+            doc = self._recover(None, baseline) if baseline is not None else None
+            if doc is not None:
+                return doc
+            if baseline is not None:
+                exc.recovery_tried = True  # type: ignore[attr-defined]
             raise
         run_id = int(reply.get("run_id") or 0)
         if "data" in reply and "total" in reply:          # a sync result, first chunk
@@ -586,6 +611,12 @@ class SequenceWire:
                 return self.read_result(run_id, reply)
             except KeyboardInterrupt:
                 self.abort_and_settle(run_id)
+                raise
+            except TransportError as exc:
+                doc = self._recover(run_id, None)
+                if doc is not None:
+                    return doc
+                exc.recovery_tried = True  # type: ignore[attr-defined]
                 raise
         if "steps" in reply:
             reply.setdefault("run_id", run_id)
@@ -606,7 +637,58 @@ class SequenceWire:
                                         f"{(timeout_s or DEFAULT_TIMEOUT_S) + POLL_GRACE_S:g} s")
                 _sleep(wait)
                 wait = min(wait * 2, poll_max)
+        except TransportError as exc:
+            # The link broke while polling: the pod tripped the run itself (safe_state, finally).
+            doc = self._recover(run_id, None)
+            if doc is not None:
+                return doc
+            exc.recovery_tried = True  # type: ignore[attr-defined]
+            raise
         except BaseException:
             self.abort_and_settle(run_id)
             raise
-        return self.read_result(run_id)
+        try:
+            return self.read_result(run_id)
+        except TransportError as exc:
+            doc = self._recover(run_id, None)
+            if doc is not None:
+                return doc
+            exc.recovery_tried = True  # type: ignore[attr-defined]
+            raise
+
+    def _recover(self, run_id: Optional[int], baseline: Optional[int], *, abort: bool = False,
+                 budget: float = RECOVER_BUDGET_S) -> Optional[Dict[str, Any]]:
+        """After a lost link: reconnect (the next command dials again; bounded retries, ``budget`` seconds in
+        all), wait until the pod is done with the run and read its stored result. ``run_id`` None is a sync
+        run: the pod's newest run counts when it is newer than ``baseline`` (the run that was there before
+        ours); with none it never started and nothing is read. ``abort`` also sends ``abort`` first (Ctrl-C).
+        Returns None when the result cannot be read: the caller then reports a connection fault. Never raises
+        (it can run while an interrupt is on its way up)."""
+        end = _clock() + budget
+        self._drop_link()
+        aborted = False
+        try:
+            while True:
+                try:
+                    st = self.status(run_id or 0)
+                    rid = int(st.get("run_id") or 0)
+                    if run_id is None:
+                        if rid <= (baseline or 0):
+                            return None                     # the run never reached the pod
+                        run_id = rid
+                    if abort and not aborted:
+                        self.abort(run_id)
+                        aborted = self._abort_sent = True
+                    if st.get("done"):
+                        return self.read_result(run_id)
+                except FirmwareError as exc:
+                    if error_name(exc) == RESULT_GONE:
+                        return None
+                    return None
+                except (TransportError, BenchPodError):
+                    pass                                    # not reachable yet: try again
+                if _clock() + RECOVER_PAUSE_S > end:
+                    return None
+                _sleep(RECOVER_PAUSE_S)
+        except BaseException:
+            return None

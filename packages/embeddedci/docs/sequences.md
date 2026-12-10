@@ -675,6 +675,13 @@ that arrives on the run's connection keeps it alive, and the SDK's `status` poll
 The poll interval of the SDK stays under a quarter of `link_timeout`. `link_timeout` and `safe_state_on` go on
 `@on_pod(...)`, `on_pod_source(...)` and `benchpod.sequence(...)`.
 
+When the link breaks during a run (sync or async), the pod trips and keeps the result. The SDK reconnects (retrying for
+up to 10 s in all) and reads that result by its `run_id`, so the test gets the real result, with its `link`,
+`safe_state` and faults, and the policy applies to it as usual. If the result cannot be read, the run has a `connection`
+fault that says so. After Ctrl-C in a one-request run the SDK drops the connection, reconnects, aborts and reads the
+result. Without `sequence_safety` the SDK does not reconnect (a sync run's id is unknown there) and reports the
+`connection` fault as before.
+
 ### `timing(max_misses=N)` on the pod
 
 A `timing(max_misses=N)` action for `timing` at the function, test, session or project level (see

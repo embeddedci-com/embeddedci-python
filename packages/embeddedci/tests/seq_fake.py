@@ -83,6 +83,13 @@ class SeqPod:
         self.capture_read_error: Optional[Exception] = None
         #: A pod with ``prog_hash``: compile answers a hash of the program, run refuses another one with BP0106.
         self.prog_hashes = False
+        #: Link loss after the pod took the run: the sync reply (or the nth async status poll) raises a lost
+        #: connection once; ``drop_status`` more status calls raise too (the pod is not back yet).
+        self.lose_link_after_run = False
+        self.lose_link_at_poll = 0
+        self.drop_status = 0
+        self.drop_status_after_loss = 0
+        self.lose_result_reads = 0
         self.prog_hash = ""
 
     # -- transport surface --
@@ -233,6 +240,12 @@ class SeqPod:
         if req.get("async"):
             self._polls[run_id] = 0
             return {"started": True, "run_id": run_id, "status": "running"}
+        if self.lose_link_after_run:
+            from embeddedci.benchpod.errors import ConnectionClosedError
+
+            self.lose_link_after_run = False
+            self.drop_status = self.drop_status_after_loss
+            raise ConnectionClosedError("closed after the run")
         return self._reply(run_id, 0)
 
     def _reply(self, run_id: int, offset: int) -> Dict[str, Any]:
@@ -245,12 +258,28 @@ class SeqPod:
         return {"run_id": run_id, "status": doc["status"], "total": len(raw), "offset": offset, "data": piece}
 
     def op_result(self, req: dict) -> Dict[str, Any]:
+        if self.lose_result_reads > 0:
+            from embeddedci.benchpod.errors import ConnectionClosedError
+
+            self.lose_result_reads -= 1
+            raise ConnectionClosedError("closed")
         return self._reply(req["run_id"], req["offset"])
 
     def op_status(self, req: dict) -> Dict[str, Any]:
-        n = self._polls[req["run_id"]] = self._polls.get(req["run_id"], 0) + 1
+        from embeddedci.benchpod.errors import ConnectionClosedError
+
+        if self.drop_status > 0:
+            self.drop_status -= 1
+            raise ConnectionClosedError("not back yet")
+        rid = req.get("run_id") or self.runs          # the pod's status names its newest run
+        if not rid:
+            return {"program": self.source is not None, "running": False, "done": False}
+        n = self._polls[rid] = self._polls.get(rid, 0) + 1
+        if self.lose_link_at_poll and n == self.lose_link_at_poll:
+            self.lose_link_at_poll = 0
+            raise ConnectionClosedError("closed while polling")
         done = n > self.async_polls
-        return {"program": True, "running": not done, "done": done, "run_id": req["run_id"], "step": n,
+        return {"program": True, "running": not done, "done": done, "run_id": rid, "step": n,
                 "status": "done" if done else "running", "elapsed_us": n * 1000}
 
     def op_abort(self, req: dict) -> Dict[str, Any]:

@@ -1146,8 +1146,11 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     except (PodBusyError, DeviceBusyError):
         raise
     except TransportError as exc:
+        tried = getattr(exc, "recovery_tried", False)
+        more = ("; the SDK reconnected for up to 10 s and could not read the run's result back (the pod keeps it: "
+                "read it with `sequence result` once it is reachable)" if tried else "")
         return _failed(program, "failed", SequenceFault(
-            cat="connection", message=f"lost the pod during the run ({exc}); the pod runs `finally` itself"))
+            cat="connection", message=f"lost the pod during the run ({exc}); the pod runs `finally` itself{more}"))
     except FirmwareError as exc:
         # The pod checks every step before anything moves. A step the program gets wrong (a bad
         # argument, an unknown name) is a compile error at its line; a step a gate would refuse (a

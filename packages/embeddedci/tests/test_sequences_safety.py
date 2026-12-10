@@ -431,3 +431,103 @@ def f(bp):
 '''
     with pytest.raises(SequenceCompileError):
         on_pod_source(src).timeline(wiring=Wiring.coerce(WIRING))
+
+
+# -- link loss: reconnect and read the pod's stored result ---------------------------------------
+
+@pytest.fixture
+def fast(monkeypatch):
+    """No real waiting; a fake clock that advances by every pause."""
+    now = [0.0]
+    monkeypatch.setattr(seq_wire, "_clock", lambda: now[0])
+    monkeypatch.setattr(seq_wire, "_sleep", lambda t: now.__setitem__(0, now[0] + t))
+    return now
+
+
+LINK_RESULT = {"link": {"timeout_ms": 0, "last_seen_us": 10.0, "lost": "closed", "lost_us": 12.0},
+               "safe_state": {"reason": "link", "trigger_us": 12.0, "first_effect_us": 24.0, "reaction_us": 12.0,
+                              "ok": True, "failed_steps": 0, "ignored": 0}}
+
+
+def test_a_sync_run_whose_link_is_lost_reads_the_result_after_reconnecting(fast):
+    pod, bp = make()
+    pod.lose_link_after_run = True
+    pod.drop_status_after_loss = 2                       # the pod is not back for the first two tries
+    pod.result_extra = LINK_RESULT
+    pod.inject = [{"cat": "connection", "message": "the run's connection closed"}]
+    with pytest.raises(SequenceBenchError) as info:
+        on_pod_source(PLAIN, async_=False)(bp)
+    r = info.value.result
+    assert r.link.lost == "closed" and r.safe_state.reason == "link"
+    assert [f.cat for f in r.faults] == ["connection"] and r.faults[0].message.startswith("the run's")
+    assert len(ops(pod, "run")) == 1                     # not run again
+
+
+def test_an_async_run_whose_link_breaks_while_polling_reads_the_result(fast):
+    pod, bp = make(async_polls=1)
+    pod.lose_link_at_poll = 1
+    pod.result_extra = LINK_RESULT
+    r = on_pod_source(PLAIN, async_=True)(bp)            # no fault in the stored result: it passes
+    assert r.link.lost == "closed" and r.safe_state is not None
+    assert len(ops(pod, "run")) == 1
+
+
+def test_a_lost_reply_chunk_is_read_again_from_the_stored_result(fast):
+    pod, bp = make(result_chunk=200)
+    pod.result_extra = LINK_RESULT
+
+    first = pod.op_result
+    calls = []
+
+    def flaky(req):
+        calls.append(req["offset"])
+        return first(req)
+    pod.op_result = flaky
+    pod.lose_result_reads = 1
+    r = on_pod_source(PLAIN, async_=False)(bp)
+    assert r.safe_state is not None and len(ops(pod, "run")) == 1
+
+
+def test_a_result_that_cannot_be_read_keeps_the_connection_fault_with_a_clear_message(fast):
+    pod, bp = make()
+    pod.lose_link_after_run = True
+    pod.drop_status_after_loss = 1000
+    with pytest.raises(SequenceBenchError) as info:
+        on_pod_source(PLAIN, async_=False)(bp)
+    msg = info.value.faults[0].message
+    assert info.value.faults[0].cat == "connection" and "could not read the run's result back" in msg
+    assert fast[0] <= 10.5                               # bounded: about 10 s in all
+
+
+def test_a_run_that_never_reached_the_pod_is_not_recovered(fast):
+    pod, bp = make()
+    pod.lose_link_on_run = True
+    with pytest.raises(SequenceBenchError) as info:
+        on_pod_source(PLAIN, async_=False)(bp)
+    assert info.value.faults[0].cat == "connection" and fast[0] == 0.0     # gave up at once, read nothing
+
+
+def test_an_older_pod_keeps_todays_behavior(fast):
+    pod, bp = make(features_rev=35)
+    pod.lose_link_after_run = True
+    with pytest.raises(SequenceBenchError) as info:
+        on_pod_source(PLAIN, async_=False)(bp)
+    assert "reconnected" not in info.value.faults[0].message
+    assert not ops(pod, "result")
+
+
+def test_ctrl_c_drops_the_link_reconnects_aborts_and_reads_the_result(fast):
+    pod, bp = make()
+    real = pod.op_run
+
+    def interrupted(req):
+        real(req)
+        raise KeyboardInterrupt
+    pod.op_run = interrupted
+    pod.result_extra = LINK_RESULT
+    with pytest.raises(KeyboardInterrupt) as info:
+        on_pod_source(PLAIN, async_=False)(bp)
+    kinds = [q.get("op") or q["cmd"] for q in pod.requests]
+    assert "<drop>" in kinds and "abort" in kinds
+    assert kinds.index("<drop>") < kinds.index("abort") < max(i for i, k in enumerate(kinds) if k == "result")
+    assert info.value.result_doc["link"]["lost"] == "closed"
