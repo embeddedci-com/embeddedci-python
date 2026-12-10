@@ -246,6 +246,16 @@ def pytest_addoption(parser: "pytest.Parser") -> None:
         "benchpod_inconclusive.",
     )
     group.addoption(
+        "--benchpod-html",
+        action="store",
+        default=None,
+        dest="benchpod_html",
+        metavar="FILE.html",
+        help="Write an HTML report of the timed-sequence runs of this session (per test: verdict, faults with "
+        "file:line, the step table with planned and actual times, tasks, monitors, safe_state, a timing chart) "
+        "to FILE.html: one self-contained file. Also the ini option benchpod_html. Not with pytest-xdist.",
+    )
+    group.addoption(
         "--benchpod-sensor-library",
         action="store",
         default=None,
@@ -258,6 +268,11 @@ def pytest_addoption(parser: "pytest.Parser") -> None:
         "benchpod_inconclusive",
         help="'fail' (default) or 'skip': what an inconclusive timed sequence does to its test.",
         default="fail",
+    )
+    parser.addini(
+        "benchpod_html",
+        help="Path of the HTML report of the session's timed-sequence runs (same as --benchpod-html).",
+        default=None,
     )
     parser.addini(
         "benchpod_connection",
@@ -326,6 +341,16 @@ def _pyproject_faults(config: "pytest.Config") -> Dict[str, Any]:
 
 def pytest_sessionstart(session: "pytest.Session") -> None:
     _configure_faults(session.config)
+    _configure_html(session.config)
+
+
+def _configure_html(config: "pytest.Config") -> None:
+    """``--benchpod-html`` / ``benchpod_html``: start collecting the session's sequence runs."""
+    path = config.getoption("benchpod_html", None) or config.getini("benchpod_html")
+    if path and not hasattr(config, "workerinput"):         # an xdist worker has no say
+        collector = _HtmlReport(config, str(path))
+        config._benchpod_html = collector                    # type: ignore[attr-defined]
+        config.pluginmanager.register(collector, "benchpod-html")
 
 
 def _configure_faults(config: "pytest.Config") -> None:
@@ -341,6 +366,69 @@ def _configure_faults(config: "pytest.Config") -> None:
         raise pytest.UsageError(f"benchpod faults: {exc}") from None
 
 
+_OUTCOME_RANK = {"passed": 0, "skipped": 1, "failed": 2, "error": 3}
+
+
+class _HtmlReport:
+    """``--benchpod-html``: collects the sequence runs of each test and the test's outcome, and writes the
+    report when the session ends (see :mod:`embeddedci.benchpod.sequences.report`)."""
+
+    def __init__(self, config: "pytest.Config", path: str) -> None:
+        self.config = config
+        self.path = path if os.path.isabs(path) else os.path.join(str(config.invocation_params.dir), path)
+        self.docs: Dict[str, List[Dict[str, Any]]] = {}
+        self.outcome: Dict[str, str] = {}
+        self.duration: Dict[str, float] = {}
+        self.reason: Dict[str, str] = {}
+        self.written: Optional[str] = None
+        self.error = ""
+
+    def add(self, nodeid: str, results: List[Any]) -> None:
+        from .sequences.report import document_of
+
+        try:
+            self.docs.setdefault(nodeid, []).extend(document_of(r) for r in results)
+        except Exception as exc:                                # a report must never fail the test
+            self.error = f"could not read a sequence run of {nodeid}: {exc}"
+
+    def pytest_runtest_logreport(self, report: Any) -> None:
+        if report.when == "setup":
+            outcome = "error" if report.failed else "skipped" if report.skipped else "passed"
+        elif report.when == "call":
+            outcome = "failed" if report.failed else "skipped" if report.skipped else "passed"
+        else:
+            outcome = "error" if report.failed else "passed"
+        node = report.nodeid
+        if _OUTCOME_RANK[outcome] >= _OUTCOME_RANK.get(self.outcome.get(node, "passed"), 0):
+            self.outcome[node] = outcome
+            if report.failed:
+                crash = getattr(getattr(report, "longrepr", None), "reprcrash", None)
+                text = getattr(crash, "message", None) or str(getattr(report, "longreprtext", "") or "")
+                self.reason[node] = (text.strip().splitlines() or [""])[0][:300]
+        self.duration[node] = self.duration.get(node, 0.0) + float(getattr(report, "duration", 0.0) or 0.0)
+
+    def pytest_sessionfinish(self, session: "pytest.Session") -> None:
+        from .sequences.report import TestEntry, write_report
+
+        entries = [TestEntry(node, self.outcome.get(node, "passed"), docs, self.duration.get(node), self.reason.get(node, ""))
+                   for node, docs in self.docs.items()]
+        if not entries:
+            return
+        try:
+            self.written = write_report(self.path, entries)
+        except OSError as exc:
+            self.error = f"could not write {self.path}: {exc}"
+
+    def pytest_terminal_summary(self, terminalreporter: Any) -> None:
+        if self.written:
+            runs = sum(len(d) for d in self.docs.values())
+            terminalreporter.write_line(f"BenchPod sequence report: {self.written} ({len(self.docs)} tests, {runs} runs)")
+        elif self.error:
+            terminalreporter.write_line(f"BenchPod sequence report: {self.error}", yellow=True)
+        else:
+            terminalreporter.write_line("BenchPod sequence report: no timed sequence ran, no report written", yellow=True)
+
+
 @pytest.fixture(autouse=True)
 def _benchpod_sequence_results(request: "pytest.FixtureRequest") -> Iterator[None]:
     """Collect the results of the timed sequences a test runs, so the report can say ``inconclusive`` and
@@ -354,6 +442,9 @@ def _benchpod_sequence_results(request: "pytest.FixtureRequest") -> Iterator[Non
         yield
     finally:
         _core.collect_results(prev)
+        report = getattr(request.config, "_benchpod_html", None)
+        if report is not None and found:
+            report.add(request.node.nodeid, found)
 
 
 @pytest.fixture(autouse=True)
