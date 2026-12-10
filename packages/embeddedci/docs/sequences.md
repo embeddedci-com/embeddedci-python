@@ -139,7 +139,7 @@ and can be imported from `embeddedci.benchpod`. They exist so editors and linter
 calling one outside a sequence raises an error that points to `@on_pod`. (`import *` does not
 import them, so it does not shadow your own `s`, `V` or `check`.)
 
-`import`, `class`, `lambda`, `time.sleep`, a `while` outside `with deadline(...)` and a name that is not a
+`import`, `class`, `lambda`, `time.sleep`, two statements on one line (`a(); b()`: "expected the end of the line, found `;`"), a `while` outside `with deadline(...)` and a name that is not a
 parameter or assigned are compile errors. A few commands run at the `bounded` timing level (see
 [Timing levels](#timing-levels)); every other command runs whole at its deadline. Before anything
 moves the pod checks every step against the same gates a single command meets (tier, leases,
@@ -742,6 +742,90 @@ stretch of steps closer than 1.5 ms. All of it is saved with `r.save()` and read
 A tripped run has the verdict `failed` (a DUT fault: a monitor or `max_duration`), `error` (a bench fault: a
 `safe_state` step or the connection) or `inconclusive` (an abort or a timeout with nothing failing).
 
+## Tasks
+
+A task runs a block of the body next to it, on its own times: a heartbeat on one pin while the body boots the
+device, a stimulus on a second pin while the first one is measured. This needs pod firmware with the
+`sequence_tasks` feature (features table revision 37); a program with a task on older firmware raises
+`UnsupportedFeatureError` before anything is sent.
+
+```python
+from embeddedci.benchpod import on_pod
+from embeddedci.benchpod.pod import task, sleep, ms, us
+
+@on_pod
+def heartbeat_and_boot(bp):
+    bp.gpio("NRST").high()
+    with task(name="heartbeat", join=True):         # starts here, runs next to the body
+        for i in range(20):
+            bp.gpio("WAKE").high()
+            sleep(500 * us)
+            bp.gpio("WAKE").low()
+            sleep(500 * us)
+    bp.wait_for(bp.gpio("READY").read() == 1, timeout=50 * ms)
+    bp.gpio("BOOT0").pulse(100 * us)
+```
+
+`task` is a language word like `setup` and `deadline` (importable from `embeddedci.benchpod.pod` and
+`embeddedci.benchpod`; the pod's compiler parses it).
+
+* `with task(name="...", join=False):` goes at the top level of the body: not in a loop, a branch, a deadline or
+  another block. At most 3 tasks a sequence. `name` (1 to 23 characters) names the task in the result and in errors.
+* The task starts when the body reaches it. Its times count from the body's `t0` at that point and `at()` in a task
+  counts from the task's start. The body goes on with the statement after the block at once.
+* A task holds what the body may hold (calls, `sleep`, loops, branches, waits, deadlines), except `monitor()`
+  (not yet). Variables are shared with the body. `return` ends the task, and takes no value. `mark_steps` cannot run
+  with tasks yet.
+* A task ends at its last step (`done`), or when the body ends: with `join=True` the body's end waits for the task;
+  without it a task still running is cancelled and the step that was next does not run (`cancelled`).
+* A fault in the body or in a task (a failed `check`, a wait timeout, a deadline fault, a step error) stops every
+  cursor: the task that faulted ends `failed`, the others `cancelled`, then `safe_state` (when the fault trips it) and
+  `finally` run as without tasks. The fault policy applies to the fault as to any other; a fault that stops the run
+  without failing it (`faults={"wait_timeout": "warn"}`) gives the verdict `inconclusive`.
+* The pod runs, among the body, the tasks and the monitors, the item that is due first (ties: the body, then the
+  tasks in source order). A cursor in a wait is parked: the others keep running.
+
+### Resources
+
+Two cursors may not use one resource while both run. The pod checks it before anything runs and refuses with `BP0114`
+(`seq_resource_shared`); the SDK raises `SequenceResourceError` at the later step's line, with `task` and `other_task`
+(the task names, or `"body"`), `step`, `other`, `other_line` and `resource`. `fn.check()`, `fn.timeline()` and
+`fn.simulate()` raise it too, without a pod.
+
+| Resource | Rule |
+|---|---|
+| an LA pin a cursor writes (`LA5`) | one cursor writes it; the others may read it. An edge wait on a pin another cursor drives is `BP0113` |
+| the stepper, the edge latch, the soft UART, CAN receive | one cursor |
+| the DAC path | one cursor a path (`dac_stop` stops them all) |
+| analog routing and the ADC | routing not next to another cursor's `adc_read`; concurrent reads use one source |
+| the power rail, `current_out`, nRST | one cursor each |
+| SPI, I2C, CAN, the sensor | one cursor the bus (`can.write` from any cursor) |
+
+Steps with fixed times in two cursors are checked as one schedule: two bounded writes too close are `BP0110`
+(`SequenceScheduleError`), and `allow_overlap=True` runs them. A step the planner cannot place (after a wait or a
+decision, in a later pass of a loop) may meet another cursor's step at run time: `fn.timeline()` lists those pairs in
+`conflicts_possible`, and `require="hard"` refuses them (`BP0111`, `SequenceLevelError`). At run time the later step
+waits for the earlier one.
+
+### What the result says
+
+```python
+r.tasks                     # SequenceTask per task, in source order: task (1 to 3), name, line, start, end,
+                            # outcome ("done", "cancelled" or "failed"), and done / cancelled / failed
+r.task_named("heartbeat")   # one task by its name
+r.task_steps("heartbeat")   # its steps; r.task_steps("body") are the body's
+step.task                   # 0 for a step of the body, else its task's number; a task's steps have section "body"
+step.collided_with          # StepRef(task, i) when the step waited for another cursor's step, else None
+fault.task                  # the task whose step faulted, 0 for the body
+```
+
+Step times are seconds from the body's first `t0` for every cursor. `r.timeline()` adds a `task` column and a line per
+task, and says which step waited for which. `fn.timeline()` has a `task` per planned step, `tasks` (`PlannedTask`:
+`name`, `join`, `start`, `end`, `anchored`) and `conflicts_possible` (`PossibleConflict`).
+
+`fn.simulate()` runs the tasks as cursors on the virtual clock: starts, joins, cancels, a task's waits and faults. As
+every step takes no time there, two cursors never wait for each other and `collided_with` stays `None`.
+
 ## Checking without a pod
 
 ```python
@@ -1143,6 +1227,8 @@ them in the case's `sequence_runs`; the upload sends them with the run, for pass
 * While a sequence runs, the pod answers other commands with `busy`; `status` and `ping` still answer.
 * Safety: at most 4 monitors (40 % of the pod together), 16 `safe_state` steps and 100 ms of sleep in them, 8 outputs
   with a `max_duration`; see [Safety](#safety).
+* Tasks: at most 3, at the top level of the body, no `monitor()` inside a task and no `mark_steps` with tasks; see
+  [Tasks](#tasks).
 * Control flow has the limits in [Control flow](#control-flow): loop bounds known before the run, at most 10000
   iterations and 4 nested loops, `while` only inside a deadline, 16 variables, `at()` not after or inside a
   block. The result lists the first 128 step occurrences.
