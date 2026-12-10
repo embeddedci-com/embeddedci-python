@@ -78,13 +78,21 @@ def _step_row(s: Any) -> m.SequenceStepRow:
         measured_width_us=us(s.measured_width), measured_end_us=us(s.measured_end), measured_ok=s.measured_ok,
         tol_us=us(s.tol), iter=list(s.iter), after_decision=s.after_decision, after_edge=s.after_edge,
         wait=s.wait_kind, edge_time_us=us(s.edge_time), waited_us=us(s.waited),
-        expired=s.expired, ran_bounded=s.ran_bounded, guarantee_broken=s.guarantee_broken, data=s.data)
+        expired=s.expired, ran_bounded=s.ran_bounded, guarantee_broken=s.guarantee_broken, data=s.data,
+        task=s.task, collided_with=None if s.collided_with is None else {"task": s.collided_with.task,
+                                                                         "i": s.collided_with.i})
 
 
 def _fault_row(f: Any) -> m.SequenceFaultRow:
     return m.SequenceFaultRow(
         category=f.cat, owner=f.owner, line=f.line, step=f.step, code=f.code, message=f.message, action=f.action,
-        monitor=f.monitor, guarantee_broken=f.guarantee_broken, max_misses_exceeded=f.max_misses_exceeded)
+        monitor=f.monitor, task=f.task, guarantee_broken=f.guarantee_broken,
+        max_misses_exceeded=f.max_misses_exceeded)
+
+
+def _task_row(t: Any) -> m.SequenceTaskRow:
+    return m.SequenceTaskRow(task=t.task, name=t.name, line=t.line, start_us=us(t.start), end_us=us(t.end),
+                             outcome=t.outcome)
 
 
 def _monitor_row(x: Any) -> m.SequenceMonitorRow:
@@ -112,6 +120,19 @@ def summary(result: Any) -> str:
         if f.action in ("fail", "") or f.action.startswith("retry"):
             where = f" at line {f.line}" if f.line else ""
             lines.append(f"fault {f.cat} ({f.owner}){where}: {f.message}".rstrip(": "))
+    for t in result.tasks:
+        if not t.done:
+            who = f"task {t.task} '{t.name}'" if t.name else f"task {t.task}"
+            if t.failed:
+                lines.append(f"{who} (line {t.line}) failed at {_t(t.end)}: its fault stopped the body and every "
+                             "other task")
+            else:
+                lines.append(f"{who} (line {t.line}) was cancelled at {_t(t.end)} before its last step")
+    for s in result.steps:
+        if s.collided_with is not None:
+            lines.append(f"step {s.i} (line {s.line}) waited for step {s.collided_with.i} of "
+                         + (f"task {s.collided_with.task}" if s.collided_with.task else "the body")
+                         + " (both needed the pod at once)")
     mons = {x.m: x for x in result.monitors}
     ss = result.safe_state
     if ss is not None:
@@ -165,7 +186,7 @@ def render_run(result: Any, notes: List[str], capture_row: Any, check_outcomes: 
             ok=result.trigger_out.ok, with_step=result.trigger_out.with_step),
         mark_steps=result.mark_steps, verdict_reason=result.verdict_reason,
         capture=capture_row, capture_checks=check_outcomes,
-        monitors=[_monitor_row(x) for x in result.monitors],
+        monitors=[_monitor_row(x) for x in result.monitors], tasks=[_task_row(t) for t in result.tasks],
         safe_state=None if ss is None else m.SequenceSafeStateRow(
             reason=ss.reason, monitor=ss.monitor, trigger_us=us(ss.trigger), first_effect_us=us(ss.first_effect),
             reaction_us=us(ss.reaction), ok=ss.ok, failed_steps=ss.failed_steps, ignored=ss.ignored),
@@ -188,13 +209,23 @@ def plan_step(s: Any) -> m.SequencePlanStep:
         i=s.i, line=s.line, section=s.section, command=s.cmd, planned_us=us(s.planned), request=s.request,
         refusal=s.refusal, level=s.level, resource=s.resource, effect_us=us(s.effect),
         conflict_with=s.conflict_with, chained=s.chained, loops=s.loops, after_edge=s.after_edge,
-        after_decision=s.after_decision, wait=s.wait or None, max_duration_us=us(s.max_duration))
+        after_decision=s.after_decision, wait=s.wait or None, max_duration_us=us(s.max_duration), task=s.task)
 
 
 def plan_monitors(tl: Any) -> List[m.SequencePlanMonitor]:
     return [m.SequencePlanMonitor(m=x.m, name=x.name, line=x.line, read=x.read, every_us=us(x.every),
                                   cost_us=us(x.cost), load_pct=x.load_pct, on_fail=x.on_fail,
                                   confirm=x.confirm, scope=x.scope) for x in tl.monitors]
+
+
+def plan_tasks(tl: Any) -> List[m.SequencePlanTask]:
+    return [m.SequencePlanTask(task=t.task, name=t.name, line=t.line, join=t.join, start_us=us(t.start),
+                               end_us=us(t.end), anchored=t.anchored) for t in tl.tasks]
+
+
+def plan_conflicts(tl: Any) -> List[m.SequencePossibleConflict]:
+    return [m.SequencePossibleConflict(i=c.i, task=c.task, other=c.other, other_task=c.other_task)
+            for c in tl.conflicts_possible]
 
 
 def plan_flow(tl: Any) -> List[m.SequenceFlowRow]:
