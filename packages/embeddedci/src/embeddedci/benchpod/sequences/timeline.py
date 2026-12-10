@@ -33,6 +33,7 @@ before anything is sent.
 
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import math
 import threading
@@ -49,7 +50,7 @@ from .faults import (CATEGORIES, BenchPodFaultWarning, Resolver, SequenceBenchEr
                      parse_faults)
 from .pinclaims import PinClaims, TimelineError, _call_site
 from .result import SequenceFault, SequenceResult, SequenceStep
-from .wire import (AUTO, LINK_TIMEOUT_CLOUD_MS, LINK_TIMEOUT_LOCAL_MS, TIMELINE_OPTION, TL_PUSH_BYTES, TL_STOPPED,
+from .wire import (AUTO, LINK_TIMEOUT_CLOUD_MS, LINK_TIMEOUT_LOCAL_MS, TIMELINE_OPTION, TL_GAP, TL_PUSH_BYTES, TL_STOPPED,
                    SequenceWire, TimelineWire, TimedReply, error_name, push_items_bytes, run_options)
 
 __all__ = ["TimelineSession", "TimelineError", "TimelineResult", "TimelineItem", "FEATURE", "pod_has_timeline", "current"]
@@ -68,6 +69,9 @@ SYNC_BURST_CLOUD = 4
 #: Commands in one push when the pod does not say (its ``batch_max``), and queued on the pod (``depth``).
 BATCH_MAX = 8
 DEPTH = 32
+#: Pushes on the wire at once over a connection that answers requests in order (TCP: LAN, USB network).
+#: The next push goes out while the pod plans the one before; the cloud relay takes one at a time.
+PIPELINE = 2
 #: How often the heartbeat thread looks at the pending batch, at most, seconds; it polls the pod when
 #: nothing was sent for a quarter of the link timeout (at most 0.5 s).
 HEARTBEAT_TICK_S = 0.002
@@ -96,6 +100,13 @@ def pod_has_timeline(bp: Any, feature: str = FEATURE) -> bool:
     except AttributeError:
         return False
     return bool(getattr(caps, "features_rev", 0)) and bool(caps.has(feature))
+
+
+def _pipelined(pod: Any) -> bool:
+    """Whether the pod's connection answers requests from several threads in order (TCP: LAN, USB network)."""
+    from ..transport.tcp import TcpTransport
+
+    return PIPELINE > 1 and isinstance(getattr(pod, "_transport", None), TcpTransport)
 
 
 def current() -> Optional["TimelineSession"]:
@@ -144,11 +155,27 @@ class _Direct:
         self._tl = tl
 
     def command(self, req: Dict[str, Any]) -> Any:
+        if threading.get_ident() != self._tl._owner:
+            return self._tl._pod.command(req)   # a pusher thread: never recording, and the owner may be
         self._tl._direct += 1
         try:
             return self._tl._pod.command(req)
         finally:
             self._tl._direct -= 1
+
+
+class _Transport:
+    """The pod's transport itself, for pipelined pushes: past BenchPod's one-command-at-a-time lock (the TCP
+    transport sends each thread's request at once and hands it its own reply)."""
+
+    def __init__(self, pod: Any) -> None:
+        self._t = pod._transport
+
+    def command(self, req: Dict[str, Any]) -> Any:
+        from ..client import _classified_errors
+
+        with _classified_errors():
+            return self._t.command(req)
 
 
 class TimelineSession(PinClaims):
@@ -214,6 +241,10 @@ class TimelineSession(PinClaims):
         self._n = 0
         self._items: Dict[int, TimelineItem] = {}
         self._pending: List[TimelineItem] = []
+        # Pushes sent and not answered yet (pipelined), oldest first: (reply, its items).
+        self._inflight: List[Tuple["concurrent.futures.Future[TimedReply]", List[TimelineItem]]] = []
+        self._pusher: Optional[concurrent.futures.ThreadPoolExecutor] = None
+        self._push_wire = self._wire
         self._sent_upto = 0                 # the last n the pod accepted
         self._done = 0                      # the last n the pod ran
         self._ack = 0
@@ -457,6 +488,9 @@ class TimelineSession(PinClaims):
             self._sample(TimedReply({"now_us": tl["now_us"]}, sent, recv))
         self._depth = int(tl.get("depth") or DEPTH)
         self._batch_max = max(1, int(tl.get("batch_max") or BATCH_MAX))
+        if _pipelined(self._pod):
+            self._pusher = concurrent.futures.ThreadPoolExecutor(max_workers=PIPELINE, thread_name_prefix="benchpod-tl-push")
+            self._push_wire = TimelineWire(_Transport(self._pod), clock=lambda: _clock())
         self._state = "open"
         self._restart()
         self._start_heartbeat()
@@ -514,8 +548,10 @@ class TimelineSession(PinClaims):
         return ahead_us / 1e6 < max(self.lead / 2, 2 * rtt)
 
     def _flush(self) -> None:
+        """Send what is pending. Over a pipelined connection up to :data:`PIPELINE` pushes are on the wire at
+        once and the last ones may still be in flight on return (:meth:`_drain` waits for them)."""
         with self._lock:
-            while self._pending:
+            while self._pending and self._state == "open":
                 batch: List[TimelineItem] = []
                 for it in self._pending:
                     if len(batch) >= self._batch_max:
@@ -524,26 +560,77 @@ class TimelineSession(PinClaims):
                         break
                     batch.append(it)
                 self._make_room(len(batch))
-                try:
-                    r = self._wire.push(self.run_id, [i.wire() for i in batch])
-                except FirmwareError as exc:
-                    if error_name(exc) == TL_STOPPED:
-                        self._state = "stopped"
-                        self._stop_reason = str(exc.values.get("reason") or "") if isinstance(exc.values, dict) else ""
-                        self._pending.clear()
-                        self._poll()
-                        return
-                    raise
+                if self._state != "open":
+                    break
+                if self._pending[:len(batch)] != batch:
+                    continue              # a reply in flight sent items back to pending: batch again
                 del self._pending[:len(batch)]
-                self._sample(r)
-                self._absorb_push(r, batch)
+                if self._pusher is None:
+                    self._absorb_result(self._send_push(batch), batch)
+                    continue
+                while len(self._inflight) >= PIPELINE:
+                    self._reap_one()
+                self._inflight.append((self._pusher.submit(self._send_push, batch), batch))
+            if self._state != "open":
+                self._pending.clear()     # the pod stopped the timeline: nothing more goes out
+
+    def _send_push(self, batch: List[TimelineItem]) -> Any:
+        """One push: its reply, or the firmware error it got (handled by :meth:`_absorb_result`)."""
+        try:
+            wire = self._push_wire if self._pusher is not None else self._wire
+            return wire.push(self.run_id, [i.wire() for i in batch])
+        except FirmwareError as exc:
+            return exc
+
+    def _reap_one(self) -> None:
+        fut, batch = self._inflight.pop(0)
+        self._absorb_result(fut.result(), batch)
+
+    def _drain(self) -> None:
+        """Wait for every push in flight and take in its reply."""
+        with self._lock:
+            while self._inflight:
+                self._reap_one()
+
+    def _absorb_result(self, r: Any, batch: List[TimelineItem]) -> None:
+        if isinstance(r, FirmwareError):
+            name = error_name(r)
+            if name == TL_STOPPED:
+                self._state = "stopped"
+                self._stop_reason = str(r.values.get("reason") or "") if isinstance(r.values, dict) else ""
+                self._pending.clear()
+                self._poll()
+                return
+            if name == TL_GAP and self._pusher is not None and self._inflight:
+                # Pipelined pushes can reach the pod out of order: the pod refused this one whole, so send it
+                # again after the ones before it.
+                self._requeue(batch)
+                return
+            raise r
+        self._sample(r)
+        self._absorb_push(r, batch)
+        if self._sent_upto < batch[0].n and self._state == "open":
+            raise TimelineError(f"the pod took none of the commands {batch[0].n} to {batch[-1].n} "
+                                f"(it answered acc {self._sent_upto})")
+        # The pod took the items up to acc; the rest of the batch goes again (a push the pod already has is
+        # ignored, so sending one twice is harmless).
+        self._requeue([i for i in batch if i.n > self._sent_upto])
+
+    def _requeue(self, items: List[TimelineItem]) -> None:
+        if not items:
+            return
+        have = {i.n for i in self._pending}
+        self._pending = sorted([i for i in items if i.n not in have] + self._pending, key=lambda i: i.n)
 
     def _make_room(self, count: int) -> None:
         """Wait until the pod's queue can take ``count`` more commands (they leave it when they run)."""
         while True:
             inflight = [n for n in range(self._done + 1, self._sent_upto + 1)]
-            if len(inflight) + count <= self._depth:
+            if len(inflight) + count + sum(len(b) for _, b in self._inflight) <= self._depth:
                 return
+            if self._inflight:
+                self._drain()             # their acc first, then count again
+                continue
             need = len(inflight) + count - self._depth
             target = self._items[inflight[need - 1]]
             self._sleep_until(self.clock.host_when_passed(self._epoch_us + target.t_ns / 1000))
@@ -551,7 +638,8 @@ class TimelineSession(PinClaims):
 
     def _absorb_push(self, r: TimedReply, batch: List[TimelineItem]) -> None:
         d = r.data
-        self._sent_upto = max(self._sent_upto, int(d.get("acc") or batch[-1].n))
+        acc = d.get("acc")
+        self._sent_upto = max(self._sent_upto, int(acc) if isinstance(acc, int) else batch[-1].n)
         for ref in d.get("refused") or []:
             if not isinstance(ref, Mapping):
                 continue
@@ -574,6 +662,7 @@ class TimelineSession(PinClaims):
 
     def _poll(self) -> None:
         with self._lock:
+            self._drain()
             while True:
                 r = self._wire.poll(self.run_id, self._ack)
                 self._sample(r)
@@ -699,6 +788,7 @@ class TimelineSession(PinClaims):
         """Apply the fault policy to the faults since the last sync point: warn, or stop and raise."""
         __tracebackhide__ = True
         with self._lock:
+            self._drain()
             faults, self._new_faults = self._new_faults, []
         failing: List[SequenceFault] = []
         for f in faults:
@@ -738,6 +828,8 @@ class TimelineSession(PinClaims):
         if self._state == "open":
             with self._lock:
                 self._flush()
+                self._drain()
+        self._stop_pusher()
         last = self._items.get(self._n)
         self._stop_heartbeat()
         doc: Dict[str, Any] = {}
@@ -791,6 +883,7 @@ class TimelineSession(PinClaims):
         self._stop_heartbeat()
         try:
             self._pending.clear()
+            self._stop_pusher()
             if self._state == "open":
                 self._wire.close(self.run_id, drain=False)
                 self._state = "stopped"
@@ -798,6 +891,14 @@ class TimelineSession(PinClaims):
             self._poll_quietly()
         except BaseException:
             pass
+
+    def _stop_pusher(self) -> None:
+        """Wait for the pushes in flight (their replies are dropped unless :meth:`_drain` took them) and end the
+        pusher threads."""
+        pusher, self._pusher = self._pusher, None
+        self._inflight = []
+        if pusher is not None:
+            pusher.shutdown(wait=True)
 
     def _build_result(self, *, status: str, doc: Optional[Mapping[str, Any]] = None) -> TimelineResult:
         steps: List[SequenceStep] = []

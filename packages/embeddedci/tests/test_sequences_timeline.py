@@ -134,6 +134,32 @@ def test_a_full_queue_waits_for_the_pod(monkeypatch):
     assert any(s > 0 for s in t.sleeps)                          # the SDK waited for room
 
 
+def test_a_push_the_pod_took_in_part_sends_the_rest_again(monkeypatch):
+    t, pod, bp = make(monkeypatch, batch_max=4)
+    pod.take_only = {1: 2}                                       # the first push: acc says 2 of its 4
+    with bp.timeline(lead=50 * ms):
+        for k in range(8):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(1 * ms)
+    assert [r["n"] for r in pod.ran] == list(range(1, 9))
+    sent = [i["n"] for i in pod.pushed()]
+    assert sent.count(3) == 2 and sent.count(4) == 2 and sent.count(1) == 1
+
+
+def test_pipelined_pushes_out_of_order_are_sent_again(monkeypatch):
+    t, pod, bp = make(monkeypatch, batch_max=2)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    pod.reorder_first_push = True                                # push 2 reaches the pod before push 1
+    with bp.timeline(lead=50 * ms):
+        for k in range(8):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(1 * ms)
+    assert [r["n"] for r in pod.ran] == list(range(1, 9))
+    pushes = [[i["n"] for i in q["items"]] for q in pod.requests if q.get("op") == "tl_push"]
+    assert pushes[0] == [3, 4] and pushes[1] == [1, 2]           # refused whole (a gap), then sent again
+    assert sum(p.count(3) for p in pushes) == 2
+
+
 def test_a_late_arrival_is_a_timing_warning_at_the_line_of_the_command(monkeypatch):
     t, pod, bp = make(monkeypatch)
     with warnings.catch_warnings(record=True) as caught:
