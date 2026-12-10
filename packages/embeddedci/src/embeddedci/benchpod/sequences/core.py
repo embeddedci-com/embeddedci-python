@@ -36,11 +36,11 @@ from .engine import load_engine
 from .faults import Resolver
 from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
 from .result import SequenceFault, SequenceResult, Timeline
-from .wire import (AUTO, LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
+from .wire import (AUTO, LEVEL_NOT_MET, NO_PROGRAM, RESOURCE_SHARED, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
                    wiring_used as wire_used, error_name, gate_refusal, program_failure, run_options, timing_failure, wiring_map)
 
 __all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceScheduleError",
-           "SequenceLevelError", "SequenceSourceError", "SequenceInfo"]
+           "SequenceLevelError", "SequenceResourceError", "SequenceSourceError", "SequenceInfo"]
 
 
 class SequenceCompileError(BenchPodError):
@@ -86,6 +86,25 @@ class SequenceLevelError(SequenceCompileError):
         self.step = step
         self.level = level
         self.required = required
+
+
+class SequenceResourceError(SequenceCompileError):
+    """Two cursors use one resource while both run (``BP0114``, pod firmware with ``sequence_tasks``): a task and
+    the body's later steps, or two tasks, write the same LA pin, or share a bus, a rail, the DAC path. Nothing
+    ran. A program error at the later step's line. ``task`` and ``other_task`` name the two cursors (a task's
+    ``name=``, or ``"body"``), ``step`` and ``other`` number the steps, ``other_line`` is the other step's line
+    and ``resource`` is what they share (``"LA5"``, ``"spi"``, ``"dac_path"``, ...). Move both steps into one
+    cursor, or end the task before the other one uses it."""
+
+    def __init__(self, message: str, *, step: int = -1, other: int = -1, resource: str = "", task: str = "",
+                 other_task: str = "", other_line: int = 0, **kw: Any) -> None:
+        super().__init__(message, **kw)
+        self.step = step
+        self.other = other
+        self.resource = resource
+        self.task = task
+        self.other_task = other_task
+        self.other_line = other_line
 
 
 class SequenceSourceError(BenchPodError, ValueError):
@@ -406,11 +425,15 @@ class OnPodFunction:
         shift = self._program.line_offset
         if doc.get("ok") is False and doc.get("line"):
             doc = {**doc, "line": int(doc["line"]) + shift}
+            if doc.get("other_line"):
+                doc["other_line"] = int(doc["other_line"]) + shift
         _raise_if_error(doc, self._program)
         doc = {**doc, "steps": [{**st, "line": int(st.get("line") or 0) + shift} if st.get("line") else st
                                 for st in doc.get("steps") or [] if isinstance(st, dict)],
                "flow": [{**fl, "line": int(fl.get("line") or 0) + shift} if fl.get("line") else fl
-                        for fl in doc.get("flow") or [] if isinstance(fl, dict)]}
+                        for fl in doc.get("flow") or [] if isinstance(fl, dict)],
+               "tasks": [{**tk, "line": int(tk.get("line") or 0) + shift} if tk.get("line") else tk
+                         for tk in doc.get("tasks") or [] if isinstance(tk, dict)]}
         return Timeline.from_json(doc)
 
     def simulate(self, *args: Any, inputs: Optional[Mapping[Any, Any]] = None,
@@ -444,6 +467,8 @@ class OnPodFunction:
         shift = self._program.line_offset
         if doc.get("ok") is False and doc.get("line"):
             doc = {**doc, "line": int(doc["line"]) + shift}
+            if doc.get("other_line"):
+                doc["other_line"] = int(doc["other_line"]) + shift
         _raise_if_error(doc, self._program)
         sim = Simulation(self._program.source, doc, arguments, wiring=w, inputs=inputs, replies=replies,
                          options=self.options, timeout=self.timeout, line_offset=shift)
@@ -513,8 +538,10 @@ def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
             failure = timing_failure(name, values, line=line)
         else:
             failure = WireCompileError(str(doc.get("message") or doc.get("error") or "compile error"),
-                                       code=name, line=line, col=int(doc.get("col") or 0),
-                                       fix=str(doc.get("fix") or ""))
+                                       code="BP0114" if name == RESOURCE_SHARED else name, line=line,
+                                       col=int(doc.get("col") or 0),
+                                       fix=str(doc.get("fix") or ""), name=name,
+                                       values={k: v for k, v in doc.items() if k not in ("ok", "code", "message", "fix")})
         raise_at(compile_error(failure, program), *program.where(line))
 
 
@@ -526,6 +553,12 @@ def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileErr
     if exc.name == SCHEDULE_CONFLICT:
         return SequenceScheduleError(exc.message, step=_int(v.get("step")), other=_int(v.get("other")),
                                      resource=str(v.get("resource") or ""), **kw)
+    if exc.name == RESOURCE_SHARED:
+        other_line = v.get("other_line")
+        return SequenceResourceError(
+            exc.message, step=_int(v.get("step")), other=_int(v.get("other")), resource=str(v.get("resource") or ""),
+            task=str(v.get("task") or ""), other_task=str(v.get("other_task") or ""),
+            other_line=other_line if isinstance(other_line, int) and not isinstance(other_line, bool) else 0, **kw)
     if exc.name == LEVEL_NOT_MET:
         return SequenceLevelError(exc.message, step=_int(v.get("step")), level=str(v.get("level") or ""),
                                   required=str(v.get("required") or ""), **kw)
@@ -773,6 +806,49 @@ def safety_features(source: str) -> List[str]:
             if any(k.arg == "max_duration" for k in node.keywords):
                 add("max_duration=")
     return found
+
+
+def task_features(source: str) -> List[str]:
+    """``with task(...)`` in a program (it needs the pod's ``sequence_tasks`` feature): one entry per block, like
+    ``'task "heartbeat"'``. Empty for a program without any (or one Python cannot parse: the pod reports the syntax
+    error)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    found: List[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.With):
+            continue
+        for item in node.items:
+            call = item.context_expr
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "task":
+                name = next((k.value for k in call.keywords if k.arg == "name"), call.args[0] if call.args else None)
+                label = name.value if isinstance(name, ast.Constant) and isinstance(name.value, str) else None
+                found.append(f'task "{label}"' if label else "task")
+    return found
+
+
+def _require_tasks(bp: Any, program: "Program") -> None:
+    """Refuse ahead when the program has a ``with task(...)`` and the pod's features table says its firmware has no
+    ``sequence_tasks`` (rev 37): its compiler would answer with an unknown name, or run the block as plain code."""
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if not getattr(caps, "features_rev", 0) or caps.has("sequence_tasks"):
+        return
+    used = task_features(program.source)
+    if not used:
+        return
+    from ..errors import UnsupportedFeatureError
+
+    fw = getattr(caps, "firmware_version", "") or "unknown"
+    raise UnsupportedFeatureError(
+        f"this sequence uses `with task(...)` ({', '.join(used)}), which needs newer pod firmware with "
+        f"`sequence_tasks` (this pod runs {fw}): update it with `benchpod flash-self`, or write the sequence "
+        f"without tasks",
+        cmd="sequence", feature="sequence_tasks", firmware_version=fw)
 
 
 def _has_safety(bp: Any) -> Optional[bool]:
@@ -1160,6 +1236,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     _require_safety(bp, program, opts)
     _require_waits(bp, program)
     _require_flow(bp, program)
+    _require_tasks(bp, program)
     plan: List[Dict[str, Any]] = []
     if capture is not None:
         _require_capture(bp)

@@ -3,7 +3,7 @@ fault policy. See the user guide, "Timed sequences"."""
 
 from __future__ import annotations
 
-from .core import (OnPodFunction, SequenceCompileError, SequenceInfo, SequenceLevelError, SequenceScheduleError,
+from .core import (OnPodFunction, SequenceCompileError, SequenceInfo, SequenceLevelError, SequenceResourceError, SequenceScheduleError,
                    SequenceSourceError, on_pod, on_pod_source)
 from .engine import EngineUnavailableError, SequenceEngine, load_engine
 from .checks import CheckResult, falling, line, rising, step
@@ -12,7 +12,7 @@ from .faults import (Action, BenchPodFaultWarning, FaultPolicy, SequenceBenchErr
 from .measure import CaptureSpec, SequenceCapture
 from .simulate import SequenceSimulationError
 from .recorder import RecordedReply, SequenceRecorder, SequenceRecordError
-from .result import (LinkReport, MaxDurationEntry, MonitorStats, PlannedMonitor, SafeStateReport, PlannedStep, SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
+from .result import (LinkReport, MaxDurationEntry, MonitorStats, PlannedMonitor, SafeStateReport, PlannedStep, PlannedTask, PossibleConflict, SequenceTask, StepRef, SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
                      FpgaTiming, FlowStep, SequenceTimingError, StartOn, StepStats, StepsTruncated, Timeline, TriggerOut)
 
 __all__ = [
@@ -20,7 +20,8 @@ __all__ = [
     "SequenceFault", "SequenceCheck", "SequenceTimingError", "SequenceCompileError", "SequenceSourceError",
     "SequenceScheduleError", "SequenceLevelError", "SequenceTiming", "FpgaTiming", "TriggerOut", "StartOn",
     "StepStats", "StepsTruncated", "FlowStep", "MonitorStats", "SafeStateReport", "LinkReport",
-    "MaxDurationEntry", "PlannedMonitor",
+    "MaxDurationEntry", "PlannedMonitor", "PlannedTask", "PossibleConflict", "SequenceTask", "StepRef",
+    "SequenceResourceError",
     "SequenceFaultError", "SequenceBenchError", "BenchPodFaultWarning", "FaultPolicy", "Action", "retry",
     "SequenceRecorder", "SequenceRecordError", "SequenceSimulationError", "RecordedReply", "Timeline", "PlannedStep",
     "EngineUnavailableError", "SequenceEngine", "load_engine",

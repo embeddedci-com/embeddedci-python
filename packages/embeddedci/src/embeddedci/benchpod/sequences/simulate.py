@@ -13,11 +13,14 @@ condition runs as a step before the decision), the timeline rules (``sleep``/``a
 after a decision or a wait as the plan has them, 20 us after a decision, 60 us or 2.06 ms after a wait), waits on
 edges, UART bytes, CAN frames and polled conditions, deadlines, monitors (paused during an edge wait, as on the
 pod), ``max_duration`` timers, the run's timeout, the fault categories and messages, the occurrence list of a
-flow program (the first 128, then each step's last) and the checks.
+flow program (the first 128, then each step's last) and the checks, and tasks (``with task(...)``): each task is
+a second cursor on its own times, the body and the tasks run in time order (ties: the body, then the tasks in source
+order), a waiting cursor lets the others run, the body's end waits for ``join=True`` tasks and cancels the others, and
+a fault in any cursor stops all of them.
 
-What it does not model: how long a command takes (every step takes no time), lateness and the bounded/hard
-machinery (no ``late``, ``effect`` or ``timing`` in the result), refusals by a command's handler, the capture,
-``trigger_out`` and ``mark_steps`` pins, the link and aborts.
+What it does not model: how long a command takes (every step takes no time, so two cursors never wait for each
+other: no ``collided_with``), lateness and the bounded/hard machinery (no ``late``, ``effect`` or ``timing`` in the
+result), refusals by a command's handler, the capture, ``trigger_out`` and ``mark_steps`` pins, the link and aborts.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import ast
 import base64
 import bisect
 import math
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -363,6 +367,35 @@ class _EvalError(Exception):
     pass
 
 
+class _Cancel(Exception):
+    """A task's thread is told to end (another cursor faulted, or the run is over): unwinds it silently."""
+
+
+#: The fields of the simulation that belong to one cursor (the body or a task); swapped when the run changes cursor,
+#: like the pod's ``cur_xchg``.
+_CURSOR_FIELDS = ("t", "at_base", "last", "jumped", "decided", "now", "loops", "deadlines")
+
+
+class _Cursor:
+    """The body (index 0) or a task (1 to 3, source order). ``next_t`` is the time of the cursor's next step (a lower
+    bound until it has computed it); ``status`` is ``ready``, ``joining`` (the body waiting for its joined tasks),
+    ``done``, ``cancelled`` or ``failed``."""
+
+    def __init__(self, idx: int, name: Optional[str] = None, line: int = 0, join: bool = False,
+                 stmts: Optional[List[ast.stmt]] = None, start: float = 0.0) -> None:
+        self.idx = idx
+        self.name = name
+        self.line = line
+        self.join = join
+        self.stmts = stmts or []
+        self.start = start
+        self.end: Optional[float] = None
+        self.status = "ready"
+        self.next_t = start
+        self.thread: Optional[threading.Thread] = None
+        self.saved: Dict[str, Any] = {}
+
+
 @dataclass
 class _Last:
     """The body's last call: its static index, planned time and (a wait) the time of its edge."""
@@ -475,9 +508,9 @@ class Simulation:
         self.plan_steps = {int(s["i"]): s for s in steps}
         # the call before each call of its section, in program order (the plan's linear path)
         self.plan_prev: Dict[int, Optional[int]] = {}
-        prev: Dict[str, Optional[int]] = {}
+        prev: Dict[Tuple[str, int], Optional[int]] = {}
         for s in steps:
-            sec = str(s.get("section") or "body")
+            sec = (str(s.get("section") or "body"), int(s.get("task") or 0))     # a task is a lane of its own
             self.plan_prev[int(s["i"])] = prev.get(sec)
             prev[sec] = int(s["i"])
         # run state
@@ -511,6 +544,15 @@ class Simulation:
         self.t0_input = 0.0                # inputs' time of t0 (start_on: the edge)
         self.monitors: List[_Monitor] = []
         self.timers: Dict[Tuple[str, str], _Timer] = {}
+        # tasks: the body is cursor 0, each ``with task`` adds one; only one cursor runs at a time (a baton)
+        self.cursors: List[_Cursor] = [_Cursor(0)]
+        self.active = 0
+        self.plan_tasks = {int(t.get("line") or 0): t for t in plan.get("tasks") or [] if isinstance(t, dict)}
+        self._cv = threading.Condition()
+        self.halt = False
+        self.halt_why = "fault"
+        self.halt_time = 0.0
+        self.error: Optional[BaseException] = None
         self._setup_monitors()
         self._setup_timers()
 
@@ -669,6 +711,8 @@ class Simulation:
             e["iter"] = list(self.loops[-int(ps["loops"]):]) if self.loops else [0] * int(ps["loops"])
         e["cmd"] = str(ps.get("cmd") or "")
         e["sec"] = self.sec
+        if self.active:
+            e["task"] = self.active
         if self.sec != "setup" and planned is not None:
             e["planned_us"] = _us(planned + self.base)
         e["ok"] = True
@@ -1060,6 +1104,8 @@ class Simulation:
         if isinstance(st, ast.Continue):
             raise _Continue()
         if isinstance(st, ast.Return):
+            if self.active:                                 # `return` in a task ends the task only
+                raise _Stop("return")
             if st.value is not None:
                 v = self._value_of(st.value, "set_eval", st.lineno)
                 self.value = v if isinstance(v, float) else None
@@ -1070,6 +1116,10 @@ class Simulation:
             dl = _is_with(st, "deadline")
             if dl is not None:
                 self._deadline(st, dl)
+                return
+            tk = _is_with(st, "task")
+            if tk is not None:
+                self._task_start(st)
                 return
             mon = _is_with(st, "monitor")
             if mon is not None:
@@ -1231,6 +1281,8 @@ class Simulation:
         e: Dict[str, Any] = {"i": i, "line": line + self.offset}
         if self.loops:
             e["iter"] = list(self.loops)
+        if self.active:
+            e["task"] = self.active
         e.update({"cmd": cmd, "sec": "body", "ok": ok, "waited_us": _us(max(0.0, waited)), "expired": expired})
         if measured is not None:
             e["measured_us"] = _us(measured)
@@ -1253,6 +1305,7 @@ class Simulation:
         else:
             planned, flags = self._when(i)
             if self.sec == "body":
+                self._yield(planned)
                 self._background(planned)
                 self.now = max(self.now, planned)
                 self._deadline_check()
@@ -1425,6 +1478,8 @@ class Simulation:
         if int(ps.get("loops") or 0):
             entry["iter"] = list(self.loops[-int(ps["loops"]):])
         entry.update({"cmd": cmd, "sec": "body", "planned_us": _us(W)})
+        if self.active:
+            entry["task"] = self.active
         entry.update(extra)
         entry["timeout_us"] = int(round(T * 1e6))
         for k, v in flags.items():
@@ -1446,6 +1501,7 @@ class Simulation:
             entry.update({"measured_us": _us(edge_t), "waited_us": _us(edge_t - W)})
         self._enter(i, entry)
         self.now = max(self.now, end)
+        self._yield(end)                            # parked until its edge (or its timeout): the others run meanwhile
         if edge_t is None:
             self._stop_fault("wait_timeout", msg, i, int(ps.get("line") or 0))
         self.last = _Last(i, W, edge_t, react)
@@ -1495,6 +1551,7 @@ class Simulation:
             change = self.inputs.next_change(t_read + self.t0_input) - self.t0_input
             bg = min([m.due for m in self.monitors if m.on and m.due <= m.end] + [math.inf])
             limit = min(change, deadline, bg) if self.sec == "body" else min(change, deadline)
+            limit = min(limit, self._others_next())
             n_skip = int(math.floor((limit - nxt) / step - 1e-9)) if limit > nxt and limit < math.inf else 0
             if n_skip > 0 and reads:
                 t_last = nxt + (n_skip - 1) * step
@@ -1530,6 +1587,162 @@ class Simulation:
         self.t = end
         return 1.0
 
+    # -- tasks -----------------------------------------------------------------------------------------------------
+    #
+    # Each cursor runs the same tree-walking code on its own thread, but only one at a time: the baton (``active``)
+    # passes at every step to the cursor whose next step is due first (ties: the body, then the tasks in source
+    # order), as the pod's executor picks the item due first. The cursor's own fields are swapped on a switch.
+
+    def _task_start(self, st: ast.With) -> None:
+        pt = self.plan_tasks.get(st.lineno)
+        call = st.items[0].context_expr
+        name_node = _kw(call, "name") if isinstance(call, ast.Call) else None          # type: ignore[arg-type]
+        join_node = _kw(call, "join") if isinstance(call, ast.Call) else None          # type: ignore[arg-type]
+        name = pt.get("name") if pt is not None else (name_node.value if isinstance(name_node, ast.Constant) else None)
+        join = bool(pt.get("join")) if pt is not None else (isinstance(join_node, ast.Constant) and bool(join_node.value))
+        c = _Cursor(len(self.cursors), name if isinstance(name, str) else None, st.lineno + self.offset, join,
+                    st.body, start=self.t)
+        c.saved = {"t": self.t, "at_base": self.t, "last": None, "jumped": False, "decided": None, "now": self.t,
+                   "loops": [], "deadlines": []}
+        self.cursors.append(c)
+        c.thread = threading.Thread(target=self._task_main, args=(c,), daemon=True)
+        c.thread.start()
+
+    def _pick(self) -> _Cursor:
+        """The cursor due first among those that can run: a joining body counts as due last."""
+        best: Optional[Tuple[Tuple[float, int], _Cursor]] = None
+        for c in self.cursors:
+            if c.status == "ready":
+                key = (c.next_t, c.idx)
+            elif c.status == "joining":
+                key = (math.inf, c.idx)
+            else:
+                continue
+            if best is None or key < best[0]:
+                best = (key, c)
+        assert best is not None
+        return best[1]
+
+    def _others_next(self) -> float:
+        """The earliest time another cursor's next step may run (``inf`` without tasks)."""
+        return min((c.next_t for c in self.cursors if c.idx != self.active and c.status == "ready"), default=math.inf)
+
+    def _yield(self, t: float) -> None:
+        """The running cursor's next step is due at ``t``: let a cursor that is due first run before it."""
+        if len(self.cursors) == 1 or self.sec != "body":
+            return
+        me = self.cursors[self.active]
+        me.next_t = t
+        target = self._pick()
+        if target is not me:
+            self._switch(me, target)
+
+    def _switch(self, me: _Cursor, target: _Cursor) -> None:
+        me.saved = {f: getattr(self, f) for f in _CURSOR_FIELDS}
+        with self._cv:
+            self.active = target.idx
+            self._cv.notify_all()
+            while self.active != me.idx and not self.halt:
+                self._cv.wait()
+        self._resume(me)
+
+    def _resume(self, me: _Cursor) -> None:
+        for f, v in me.saved.items():
+            setattr(self, f, v)
+        if self.halt:
+            if self.error is not None and me.idx == 0:
+                raise self.error
+            if me.idx == 0:
+                self.active = 0
+                self.now = max(self.now, self.halt_time)
+                raise _Stop(self.halt_why)
+            raise _Cancel()
+
+    def _hand_over(self) -> None:
+        """A task ended: the baton goes to the cursor due next."""
+        with self._cv:
+            self.active = self._pick().idx
+            self._cv.notify_all()
+
+    def _halt_all(self, why: str, failed: Optional[_Cursor] = None) -> None:
+        """A fault (or a trip) in a cursor stops every cursor; the one that faulted is ``failed``, the others are cancelled
+        at the time of the fault."""
+        at = self.now
+        for c in self.cursors:
+            if c is failed:
+                c.status = "failed"
+            elif c.status in ("ready", "joining"):
+                c.status = "cancelled"
+            else:
+                continue
+            c.end = at if c.end is None else c.end
+        with self._cv:
+            self.halt, self.halt_why, self.halt_time = True, why, at
+            self._cv.notify_all()
+
+    def _task_main(self, c: _Cursor) -> None:
+        with self._cv:
+            while self.active != c.idx and not self.halt:
+                self._cv.wait()
+        try:
+            self._resume(c)
+            try:
+                self._block(c.stmts)
+            except _Stop as exc:
+                if exc.why != "return":
+                    raise
+            self._yield(max(self.t, self.now))      # the task ends there (its last sleep counts): the body may end first
+            why = None
+        except _Cancel:
+            return
+        except _Stop as exc:
+            why = exc.why
+        except (_Break, _Continue):
+            self.error = SequenceSimulationError("break or continue outside a loop")
+            why = "error"
+        except _Expired:
+            self.error = SequenceSimulationError("a deadline expired outside its block (please report this)")
+            why = "error"
+        except BaseException as exc:            # an input the program needs and inputs lacks, ...
+            self.error = exc
+            why = "error"
+        if why in (None, "return"):
+            c.status, c.end = "done", max(self.t, self.now)
+            self._hand_over()
+        elif why == "error":
+            self._halt_all("fault", failed=c)
+        else:
+            self._halt_all(why, failed=c if why == "fault" else None)
+
+    def _end_body(self) -> None:
+        """The body ended without a fault: tasks due before its end run, tasks without ``join=True`` are cancelled
+        there, and the end waits for the ones with it."""
+        if len(self.cursors) == 1:
+            return
+        me = self.cursors[0]
+        end = max(self.t, self.now)
+        self._yield(end)
+        for c in self.cursors[1:]:
+            if c.status == "ready" and not c.join:
+                c.status, c.end = "cancelled", end
+        me.status = "joining"
+        try:
+            self._yield(math.inf)
+        finally:
+            me.status = "ready"
+        done = [c.end for c in self.cursors[1:] if c.end is not None and c.status == "done"]
+        self.t = max([end] + done)
+        self.now = max(self.now, self.t)
+
+    def _shutdown(self) -> None:
+        """Release the tasks' threads (cancelled ones wait for the baton) and wait for them."""
+        with self._cv:
+            self.halt = True
+            self._cv.notify_all()
+        for c in self.cursors[1:]:
+            if c.thread is not None:
+                c.thread.join(timeout=5.0)
+
     # -- monitors --------------------------------------------------------------------------------------------------
 
     def _monitor_start(self, line: int) -> None:
@@ -1546,8 +1759,18 @@ class Simulation:
         self.last, self.jumped, self.decided = None, False, None
         self.loops, self.deadlines = [], []
         try:
-            self._block(stmts)
+            try:
+                self._block(stmts)
+                if sec == "body":
+                    self._end_body()
+            except _Stop as exc:
+                if sec == "body" and exc.why == "return":
+                    self._end_body()
+                else:
+                    raise
         except _Stop as exc:
+            if sec == "body" and exc.why in ("fault", "trip") and len(self.cursors) > 1 and not self.halt:
+                self._halt_all(exc.why)
             return exc.why
         except (_Break, _Continue):
             raise SequenceSimulationError("break or continue outside a loop")
@@ -1556,6 +1779,12 @@ class Simulation:
         return None
 
     def run(self) -> Dict[str, Any]:
+        try:
+            return self._run()
+        finally:
+            self._shutdown()
+
+    def _run(self) -> Dict[str, Any]:
         stop = self._section("setup", self.prog.setup, 0.0)
         body_ran = False
         if stop != "fault":
@@ -1631,6 +1860,8 @@ class Simulation:
                                      "sec": sec}
                 if sec != "setup":
                     e["planned_us"] = ps.get("planned_us", 0)
+                if ps.get("task"):
+                    e["task"] = int(ps["task"])
                 e.update({"ok": False, "ran": False})
                 steps.append(e)
         failed = self.fault is not None
@@ -1657,6 +1888,8 @@ class Simulation:
                                           f"{_jnum(round(m.max_gap * 1e6, 1))} us)"})
         doc["faults"] = faults
         doc["checks"] = [self.checks[k] for k in sorted(self.checks)]
+        if len(self.cursors) > 1:
+            doc["tasks"] = [self._task_json(c) for c in self.cursors[1:]]
         if self.monitors:
             doc["monitors"] = [self._mon_json(m) for m in self.monitors]
         if self.prog.safe:
@@ -1676,6 +1909,11 @@ class Simulation:
         if self.timers:
             doc["max_duration"] = [self._md_json(tm) for tm in self.timers.values() if tm.ever]
         return doc
+
+    def _task_json(self, c: _Cursor) -> Dict[str, Any]:
+        end = {"done": "done", "failed": "failed"}.get(c.status, "cancelled")
+        return {"task": c.idx, "name": c.name, "line": c.line, "start_us": _us(c.start),
+                "end_us": _us(c.end if c.end is not None else self.body_end), "end": end}
 
     def _mon_json(self, m: _Monitor) -> Dict[str, Any]:
         d: Dict[str, Any] = {"m": m.m, "name": m.name, "line": m.line + self.offset, "every_us": _us(m.every),
