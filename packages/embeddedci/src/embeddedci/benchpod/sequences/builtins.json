@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "table_hash": "0x551CB7E0",
+ "table_hash": "0xDF4E9A05",
  "builtins": [
   {
    "name": "gpio.high",
@@ -9,6 +9,11 @@
     {
      "name": "pin",
      "kind": "pin"
+    },
+    {
+     "name": "max_duration",
+     "kind": "seq",
+     "optional": true
     }
    ],
    "request": {
@@ -27,6 +32,11 @@
     {
      "name": "pin",
      "kind": "pin"
+    },
+    {
+     "name": "max_duration",
+     "kind": "seq",
+     "optional": true
     }
    ],
    "request": {
@@ -49,6 +59,11 @@
     {
      "name": "level",
      "kind": "int"
+    },
+    {
+     "name": "max_duration",
+     "kind": "seq",
+     "optional": true
     }
    ],
    "request": {
@@ -72,6 +87,11 @@
      "name": "level",
      "kind": "int",
      "default": 1
+    },
+    {
+     "name": "max_duration",
+     "kind": "seq",
+     "optional": true
     }
    ],
    "request": {
@@ -435,6 +455,11 @@
      "name": "delay",
      "kind": "seconds",
      "optional": true
+    },
+    {
+     "name": "max_duration",
+     "kind": "seq",
+     "optional": true
     }
    ],
    "request": {
@@ -587,6 +612,11 @@
      "name": "volts",
      "kind": "number",
      "optional": true
+    },
+    {
+     "name": "max_duration",
+     "kind": "seq",
+     "optional": true
     }
    ],
    "request": {
@@ -614,6 +644,11 @@
      "name": "current",
      "kind": "number",
      "scale": 1000000
+    },
+    {
+     "name": "max_duration",
+     "kind": "seq",
+     "optional": true
     }
    ],
    "request": {

@@ -139,8 +139,8 @@ def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
     import re
 
     text = (Path(__file__).parent.parent / "docs" / "sequences.md").read_text()
-    wiring = Wiring.coerce({"version": 2, "supply": "3v3", "uart_rx": 5, "uart_tx": 6, "signals": [
-        {"name": n, "la": i, "direction": "output"} for i, n in enumerate(("WAKE", "BOOT0", "NRST", "READY"), 1)]})
+    wiring = Wiring.coerce({"version": 2, "supply": "3v3", "uart_rx": 7, "uart_tx": 8, "signals": [
+        {"name": n, "la": i, "direction": "output"} for i, n in enumerate(("WAKE", "BOOT0", "NRST", "READY", "CHG_EN", "ESTOP"), 1)]})
     seen = 0
     for block in re.findall(r"```python\n(.*?)```", text, re.S):
         tree = ast.parse(block)

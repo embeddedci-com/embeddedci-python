@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple, NoReturn, Optional
 
-__all__ = ["sleep", "at", "check", "fail", "setup", "deadline", "rising", "falling", "edge", "EdgeSpec",
+__all__ = ["sleep", "at", "check", "fail", "setup", "deadline", "safe_state", "monitor", "rising", "falling", "edge", "EdgeSpec",
            "s", "ms", "us", "ns", "V", "mV", "A", "mA", "uA", "Hz", "kHz", "MHz", "UNITS"]
 
 #: Seconds.
@@ -127,3 +127,29 @@ def deadline(timeout: float, fault: bool = False) -> Any:
     ``fault=True`` it is a ``deadline`` fault instead (the body stops, ``finally`` runs). ``timeout``
     counts from the block's place on the timeline and is known before the run (a number, a parameter)."""
     _only_on_the_pod("deadline")
+
+
+def safe_state() -> Any:
+    """``with safe_state():`` declares what the pod does when a run trips: a monitor with
+    ``on_fail="safe_state"``, a lost link, an abort, the run's timeout, a ``max_duration`` that ran out
+    or more than ``max_misses`` timing misses. It goes after ``with setup():`` and before the body, and
+    does not run in place: at most 16 calls (``gpio`` high, low, set, open_drain, input and release,
+    ``trigger_out``, ``dac_output`` with a level, ``dac_stop``, ``power_off``, ``current_out``,
+    ``set_reset``, ``can.write``, the ``sensor`` fault and stop calls) and ``sleep()``s (100 ms in all),
+    no reads, checks or flow. ``finally`` runs after it. Needs pod firmware with ``sequence_safety``."""
+    _only_on_the_pod("safe_state")
+
+
+def monitor(condition: Any, every: Optional[float] = None, on_fail: str = "fault", confirm: int = 1,
+            name: Optional[str] = None) -> Any:
+    """``monitor(bp.gpio("ESTOP").read() == 1, every=100 * us, on_fail="safe_state")`` checks ``condition``
+    on the pod's own schedule while the body runs (``condition`` is what must hold: at most two reads,
+    each ``bp.gpio(pin).read()`` or ``bp.adc_read(source)``, with constants, comparisons and ``and``,
+    ``or``, ``not``; ``lambda: condition`` is accepted too). As the body's first statement it watches
+    the whole body; ``with monitor(...):`` at the top level of the body watches only that block.
+    ``every`` is 50 us to 10 s for a GPIO read (default 100 us), 500 us to 10 s for an ADC read (default
+    1 ms). After ``confirm`` violations in a row (1 to 16) it acts on ``on_fail``: ``"fault"`` (a
+    ``monitor`` fault, the body goes on), ``"abort"`` (the body stops, ``finally`` runs) or
+    ``"safe_state"`` (the body stops, ``safe_state`` then ``finally`` run). At most 4 monitors. Needs pod
+    firmware with ``sequence_safety``."""
+    _only_on_the_pod("monitor")

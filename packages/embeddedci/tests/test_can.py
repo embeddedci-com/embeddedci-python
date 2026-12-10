@@ -21,7 +21,7 @@ import wire
 
 
 class FakeCanPod:
-    """Minimal CAN pod: one connection per command (matches the firmware)."""
+    """Minimal CAN pod: any number of commands per connection."""
 
     def __init__(self):
         self.requests = []
@@ -131,18 +131,29 @@ class FakeCanPod:
                 conn, _ = self._sock.accept()
             except OSError:
                 return
-            with conn:
-                buf = b""
+            threading.Thread(target=self._conn, args=(conn,), daemon=True).start()
+
+    def _conn(self, conn):
+        """The transport keeps one connection and sends every command on it (a reused connection that
+        drops is not resent for a command that may have run), so serve many lines per connection."""
+        with conn:
+            buf = b""
+            while True:
                 while b"\n" not in buf:
-                    c = conn.recv(4096)
+                    try:
+                        c = conn.recv(4096)
+                    except OSError:
+                        return
                     if not c:
-                        break
+                        return
                     buf += c
-                if not buf:
-                    continue
-                req = wire.request(buf.split(b"\n", 1)[0])
+                line, buf = buf.split(b"\n", 1)
+                req = wire.request(line)
                 self.requests.append(req)
-                conn.sendall(json.dumps(self._reply(req)).encode() + b"\n")
+                try:
+                    conn.sendall(json.dumps(self._reply(req)).encode() + b"\n")
+                except OSError:
+                    return
 
     def close(self):
         self._stop = True

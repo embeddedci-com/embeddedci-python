@@ -19,8 +19,8 @@ from typing import Any, Dict, List, Mapping
 from ..errors import BenchPodError
 from .checks import CheckResult
 from .measure import SequenceCapture
-from .result import (SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming, FpgaTiming, StartOn,
-                     StepsTruncated, TriggerOut)
+from .result import (LinkReport, MaxDurationEntry, MonitorStats, SafeStateReport, SequenceCheck, SequenceFault,
+                     SequenceResult, SequenceStep, SequenceTiming, FpgaTiming, FpgaBroken, YieldInfo, StartOn, StepsTruncated, TriggerOut)
 
 __all__ = ["save_result", "load_result", "dump_result", "FORMAT", "VERSION"]
 
@@ -46,6 +46,8 @@ def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]
         "t0_edge_fpga_ts": r.t0_edge_fpga_ts, "steps_cut": r.steps_cut,
         "steps_truncated": r.steps_truncated.to_saved() if r.steps_truncated is not None else None,
         "capture": r.capture.to_saved() if r.capture is not None else None,
+        "monitors": [_plain(m) for m in r.monitors], "safe_state": _plain(r.safe_state) if r.safe_state else None,
+        "link": _plain(r.link) if r.link else None, "max_duration": [_plain(m) for m in r.max_duration],
     }
     if with_attempts:
         doc["attempts"] = [_result_doc(a, False) for a in r.attempts]
@@ -90,11 +92,19 @@ def save_result(r: SequenceResult, path: Any) -> str:
 
 def _build_timing(d: Mapping[str, Any]) -> SequenceTiming:
     names = {f.name for f in dataclasses.fields(SequenceTiming) if f.init}
-    t = SequenceTiming(**{k: v for k, v in d.items() if k in names and k != "fpga"})
+    t = SequenceTiming(**{k: v for k, v in d.items() if k in names and k not in ("fpga", "yield_info")})
+    yi = d.get("yield_info")
+    if isinstance(yi, Mapping):
+        yn = {f.name for f in dataclasses.fields(YieldInfo) if f.init}
+        t.yield_info = YieldInfo(**{k: v for k, v in yi.items() if k in yn})
     fpga = d.get("fpga")
     if isinstance(fpga, Mapping):                    # older files have none
         fn = {f.name for f in dataclasses.fields(FpgaTiming) if f.init}
-        t.fpga = FpgaTiming(**{k: v for k, v in fpga.items() if k in fn})
+        t.fpga = FpgaTiming(**{k: v for k, v in fpga.items() if k in fn and k != "broken"})
+        br = fpga.get("broken")
+        if isinstance(br, Mapping):
+            bn = {f.name for f in dataclasses.fields(FpgaBroken) if f.init}
+            t.fpga.broken = FpgaBroken(**{k: v for k, v in br.items() if k in bn})
     return t
 
 
@@ -118,6 +128,10 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
         steps_truncated=(StepsTruncated.from_saved(doc["steps_truncated"])
                          if isinstance(doc.get("steps_truncated"), Mapping) else None),
         capture=SequenceCapture.from_saved(doc["capture"]) if doc.get("capture") else None,
+        monitors=[build(MonitorStats, m) for m in doc.get("monitors") or []],
+        safe_state=build(SafeStateReport, doc["safe_state"]) if doc.get("safe_state") else None,
+        link=build(LinkReport, doc["link"]) if doc.get("link") else None,
+        max_duration=[build(MaxDurationEntry, m) for m in doc.get("max_duration") or []],
         check_results=[build(CheckResult, c) for c in doc.get("check_results") or []])
     return r._with_clock()           # a file saved before the capture kept its ppm
 

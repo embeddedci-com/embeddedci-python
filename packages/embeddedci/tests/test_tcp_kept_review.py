@@ -209,11 +209,13 @@ def test_dropping_the_connection_wakes_a_reader_as_a_lost_connection(pod):
     t._break_cmd_sock(t._cmd_gen)
     th.join(3)
     assert not th.is_alive()
-    # Woken as a lost connection with no reply byte, so the reused-connection retry sent the
-    # command again on a new connection (a plain error would have been raised instead).
-    assert "exc" not in out, repr(out.get("exc"))
-    assert out["reply"] == "slow"
-    assert p.on_conn("slow") == [1, 2]
+    # Woken as a lost connection with no reply byte. "slow" is not a read-only command, so it is not
+    # sent again (it may have run): a clear ConnectionClosedError, not a plain error and no resend.
+    from embeddedci.benchpod.errors import ConnectionClosedError
+
+    assert isinstance(out.get("exc"), ConnectionClosedError), repr(out)
+    assert "may have run" in str(out["exc"])
+    assert p.on_conn("slow") == [1]
 
 
 def test_a_dead_descriptor_in_the_reader_is_a_lost_connection(pod):

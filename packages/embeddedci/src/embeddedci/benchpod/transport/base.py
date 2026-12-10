@@ -14,6 +14,27 @@ from abc import ABC, abstractmethod
 from typing import Any, Mapping, Optional, Protocol, runtime_checkable
 
 
+#: Commands that only read (or whose repeat changes nothing), so a transport may send one again
+#: when the connection dropped before any reply byte: the pod may or may not have seen the first
+#: copy. Everything else (every command that drives hardware, uploads, starts or stops something)
+#: is sent once; a lost connection then raises an error that says the command may have run.
+RESEND_SAFE_CMDS = frozenset({
+    "status", "ping", "identity_public", "diag", "target_status", "power_status", "sensor_status",
+    "can_status", "i2c_status", "cloud_status", "wiring_list", "wiring_get", "capture_read",
+    "lan_clients"})
+#: The ``sequence`` ops that are safe to repeat: ``run``, ``abort`` and anything new are not.
+#: ``compile`` is an upload by offset (it drives no hardware and a repeated chunk is the same chunk).
+RESEND_SAFE_SEQUENCE_OPS = frozenset({"status", "result", "compile"})
+
+
+def resend_safe(req: Mapping[str, Any]) -> bool:
+    """True when sending ``req`` twice is harmless (see :data:`RESEND_SAFE_CMDS`)."""
+    cmd = req.get("cmd")
+    if cmd == "sequence":
+        return req.get("op") in RESEND_SAFE_SEQUENCE_OPS
+    return cmd in RESEND_SAFE_CMDS
+
+
 def request_timeout(req: Mapping[str, Any], base: float) -> float:
     """How long to wait for the reply to ``req``: ``base`` plus the time the pod spends on
     purpose before it answers (a blocking power profile's duration, a trigger's timeout or

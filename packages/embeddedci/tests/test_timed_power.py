@@ -28,16 +28,23 @@ class FakePod:
                 conn, _ = self._sock.accept()
             except OSError:
                 return
-            with conn:
-                buf = b""
+            threading.Thread(target=self._conn, args=(conn,), daemon=True).start()
+
+    def _conn(self, conn):
+        with conn:
+            buf = b""
+            while True:
                 while b"\n" not in buf:
-                    c = conn.recv(4096)
+                    try:
+                        c = conn.recv(4096)
+                    except OSError:
+                        return
                     if not c:
-                        break
+                        return
                     buf += c
-                if buf:
-                    self.requests.append(wire.request(buf.split(b"\n", 1)[0]))
-                    conn.sendall(b'{"status":"ok","data":{"efuse":1,"enabled":1,"delay_ms":0}}\n')
+                line, buf = buf.split(b"\n", 1)
+                self.requests.append(wire.request(line))
+                conn.sendall(b'{"status":"ok","data":{"efuse":1,"enabled":1,"delay_ms":0}}\n')
 
     def close(self):
         self._stop = True

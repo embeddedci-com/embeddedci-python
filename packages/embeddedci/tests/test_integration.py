@@ -47,33 +47,35 @@ class FakePod:
     def _handle(self, conn):
         with conn:
             buf = b""
-            while b"\n" not in buf:
-                chunk = conn.recv(4096)
-                if not chunk:
+            while True:
+                while b"\n" not in buf:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        return
+                    buf += chunk
+                line, _, buf = buf.partition(b"\n")
+                req = json.loads(line)
+                cmd = req.get("cmd")
+                if cmd == "ping":
+                    conn.sendall(b'{"status":"ok","data":"pong"}\n')
+                elif cmd == "target_power":
+                    self.power_calls.append(req)
+                    conn.sendall(b'{"status":"ok","data":null}\n')
+                elif cmd == "dap_start":
+                    conn.sendall(b'{"status":"ok","data":"dap ready"}\n')
+                    # Now act as the raw CMSIS-DAP link: drain bytes until closed.
+                    conn.settimeout(5)
+                    try:
+                        while True:
+                            data = conn.recv(4096)
+                            if not data:
+                                break
+                            self.raw_received.extend(data)
+                    except OSError:
+                        pass
                     return
-                buf += chunk
-            line, _, rest = buf.partition(b"\n")
-            req = json.loads(line)
-            cmd = req.get("cmd")
-            if cmd == "ping":
-                conn.sendall(b'{"status":"ok","data":"pong"}\n')
-            elif cmd == "target_power":
-                self.power_calls.append(req)
-                conn.sendall(b'{"status":"ok","data":null}\n')
-            elif cmd == "dap_start":
-                conn.sendall(b'{"status":"ok","data":"dap ready"}\n')
-                # Now act as the raw CMSIS-DAP link: drain bytes until closed.
-                conn.settimeout(5)
-                try:
-                    while True:
-                        data = conn.recv(4096)
-                        if not data:
-                            break
-                        self.raw_received.extend(data)
-                except OSError:
-                    pass
-            else:
-                conn.sendall(b'{"status":"error","message":"unknown cmd"}\n')
+                else:
+                    conn.sendall(b'{"status":"error","message":"unknown cmd"}\n')
 
     def close(self):
         self._stop = True

@@ -31,6 +31,12 @@ device under test, so it is DUT-owned like ``wait_timeout`` and fails by default
 when the test wrote ``fault=True``; a deadline without it just ends the loop). ``wait_timeout`` also covers
 a polled ``bp.wait_for(condition, ...)``, ``bp.uart.wait_for`` and ``bp.can.wait_for`` that ran out.
 
+Safety (pod firmware with ``sequence_safety``): ``monitor`` is a ``monitor(...)`` whose condition failed
+(``on_fail="fault"``; DUT-owned, fails by default); ``max_duration`` is an output held past its
+``max_duration=`` (DUT-owned, fails by default); ``safe_state`` is a step of the safe state that failed (bench,
+fails by default); ``connection`` is also reported by the pod when the run's link was lost. A run that tripped
+``safe_state`` for a lost link, an abort or a timeout with no failing fault is ``inconclusive``.
+
 ``timing`` is a bounded step that started more than 2 us after its planned time. It is a bench
 fault whose default action is ``warn`` (the step ran; the run's status does not change): set
 ``timing="fail"`` to make a late bounded step fail the test. A ``timing`` fault with
@@ -84,6 +90,7 @@ class SequenceBenchError(SequenceFaultError):
 DEFAULTS: Dict[str, str] = {
     "step_error": "fail", "expect": "fail", "bus": "fail", "power": "fail", "connection": "fail",
     "wait_timeout": "fail", "deadline": "fail", "start_timeout": "fail", "timing": "warn", "unsplit": "ignore", "capture": "warn",
+    "monitor": "fail", "safe_state": "fail", "max_duration": "fail",
 }
 #: The categories you can set, in the order the docs list them.
 CATEGORIES: Tuple[str, ...] = tuple(DEFAULTS)
@@ -274,6 +281,32 @@ class Resolver:
         if f.cat == "timing" and f.guarantee_broken:     # a hard step missed its guarantee: fails by default
             yield _Layer("guarantee", {"timing": Action("fail")})
         yield self._defaults
+
+    def timing_budget(self) -> Optional[int]:
+        """The N of a ``timing(max_misses=N)`` action that governs the ``timing`` category at the function, test,
+        session or project level (the first level that names ``timing``, ``bench`` or a timing BP code), else
+        None. The run sends it to the pod as ``max_misses``."""
+        probe = SequenceFault(cat="timing")
+        layers: List[_Layer] = []
+        if self._function is not None:
+            layers.append(self._function)
+        marker = _marker.get()
+        if marker is not None:
+            layers.append(marker)
+        if self._session is not None:
+            layers.append(self._session)
+        layers.extend(_project)
+        for layer in layers:
+            action = layer.lookup(probe)
+            if action is not None:
+                return action.max_misses
+        return None
+
+    def own_timing_lines(self) -> List[int]:
+        """The source lines whose call has its own step-level policy for ``timing``: the pod does not count
+        their misses against ``max_misses``."""
+        probe = SequenceFault(cat="timing")
+        return sorted(line for line, layer in self._step.items() if layer.lookup(probe) is not None)
 
     def resolve(self, f: SequenceFault) -> Action:
         for layer in self._layers_for(f):

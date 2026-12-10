@@ -36,7 +36,7 @@ from .engine import load_engine
 from .faults import Resolver
 from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
 from .result import SequenceFault, SequenceResult, Timeline
-from .wire import (LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
+from .wire import (AUTO, LEVEL_NOT_MET, NO_PROGRAM, SCHEDULE_CONFLICT, WAIT_UNAVAILABLE, SequenceWire, WireCompileError, default_wiring,
                    wiring_used as wire_used, error_name, gate_refusal, program_failure, run_options, timing_failure, wiring_map)
 
 __all__ = ["on_pod", "on_pod_source", "OnPodFunction", "SequenceCompileError", "SequenceScheduleError",
@@ -326,7 +326,8 @@ class OnPodFunction:
                  timeout: Optional[float] = None, async_: Optional[bool] = None,
                  require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
                  allow_overlap: Optional[bool] = None, capture: Any = None, start_on: Any = None,
-                 start_timeout: Optional[float] = None, wrapped: Optional[Callable[..., Any]] = None) -> None:
+                 start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
+                 link_timeout: Any = AUTO, wrapped: Optional[Callable[..., Any]] = None) -> None:
         self._program = program
         #: The run's capture (``capture=``): a :class:`~embeddedci.benchpod.sequences.measure.CaptureSpec`
         #: or None.
@@ -334,7 +335,8 @@ class OnPodFunction:
         #: The timing options sent with every run (``require``, ``trigger_out``, ``mark_steps``,
         #: ``allow_overlap``, ``start_on``, ``start_timeout_ms``), as the pod takes them; empty when none is set.
         self.options = run_options(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
-                                   allow_overlap=allow_overlap, start_on=start_on, start_timeout=start_timeout)
+                                   allow_overlap=allow_overlap, start_on=start_on, start_timeout=start_timeout,
+                                   safe_state_on=safe_state_on, link_timeout=link_timeout)
         self.faults = dict(faults or {})
         _faults.parse_faults(self.faults)               # a bad policy fails at import, not mid-test
         if timeout is not None and not 0 < timeout <= 600:
@@ -488,14 +490,15 @@ def on_pod(fn: Callable[..., Any]) -> OnPodFunction: ...
 def on_pod(*, faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
            async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
            mark_steps: Any = None, allow_overlap: Optional[bool] = None, capture: Any = None,
-           start_on: Any = None, start_timeout: Optional[float] = None
-           ) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
+           start_on: Any = None, start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
+           link_timeout: Any = AUTO) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
 
 
 def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[str, Any]] = None,
            timeout: Optional[float] = None, async_: Optional[bool] = None, require: Optional[str] = None,
            trigger_out: Any = None, mark_steps: Any = None, allow_overlap: Optional[bool] = None,
-           capture: Any = None, start_on: Any = None, start_timeout: Optional[float] = None) -> Any:
+           capture: Any = None, start_on: Any = None, start_timeout: Optional[float] = None,
+           safe_state_on: Optional[str] = None, link_timeout: Any = AUTO) -> Any:
     """Make a function run on the pod. The first parameter is the pod (``bp``); calling the
     function runs it and returns a :class:`~embeddedci.benchpod.SequenceResult`.
 
@@ -525,6 +528,14 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
       ``sequence_wait``. See "Waiting for an edge" in the user guide
     * ``start_timeout``: how long ``start_on`` waits, seconds (default 10, at most 600). No edge in time is a
       ``start_timeout`` fault (owner bench, fails by default) and nothing ran
+    * ``safe_state_on``: ``"emergency"`` (default) runs the function's ``with safe_state():`` block when a
+      monitor trips, the link is lost, the run is aborted or times out, a ``max_duration`` runs out or there
+      are more timing misses than ``max_misses``; ``"any_fault"`` also on every other fault that stops the
+      body (a failed ``check``, ``fail()``, a step error, a wait timeout). Needs firmware with ``sequence_safety``
+    * ``link_timeout``: seconds without a command from this connection after which the pod trips (``safe_state``,
+      then ``finally``) and records a ``connection`` fault. The SDK's status polls are the commands, so it applies
+      to async runs: the default is 2 s on the LAN and USB and 10 s over the cloud; ``None`` or 0 turns it off.
+      A closed connection trips the run at once, whatever this says. Needs firmware with ``sequence_safety``
 
     Inside the function ``bp.wait_for(rising("ACK"), timeout=10 * ms)`` waits for an edge on the pod, and the
     steps after it keep their offsets from that edge. ``bp.uart.wait_for(b"OK", timeout=...)``,
@@ -584,7 +595,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
         return _build(f.__name__, text, filename, first - 1, inspect.signature(f), faults, timeout, async_, f,
                       dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
                            allow_overlap=allow_overlap, capture=capture, start_on=start_on,
-                           start_timeout=start_timeout))
+                           start_timeout=start_timeout, safe_state_on=safe_state_on, link_timeout=link_timeout))
 
     return wrap(fn) if fn is not None else wrap
 
@@ -594,7 +605,8 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
                   async_: Optional[bool] = None, require: Optional[str] = None, trigger_out: Any = None,
                   mark_steps: Any = None, allow_overlap: Optional[bool] = None,
                   capture: Any = None, start_on: Any = None,
-                  start_timeout: Optional[float] = None) -> OnPodFunction:
+                  start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
+                  link_timeout: Any = AUTO) -> OnPodFunction:
     """The same as :func:`on_pod` for source text: a string, or a file the web app or CLI saved.
     ``filename`` and ``line_offset`` say where the text lives, so errors point there."""
     text = textwrap.dedent(source)
@@ -605,7 +617,7 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
     return _build(fn.name, text, filename, line_offset, _signature_of_source(text), faults, timeout, async_, None,
                   dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
                        allow_overlap=allow_overlap, capture=capture, start_on=start_on,
-                       start_timeout=start_timeout))
+                       start_timeout=start_timeout, safe_state_on=safe_state_on, link_timeout=link_timeout))
 
 
 def _build(name: str, text: str, filename: str, line_offset: int, signature: inspect.Signature,
@@ -684,6 +696,60 @@ def _require_timing(bp: Any, options: Mapping[str, Any]) -> None:
             f"the sequence options {', '.join(sorted(options))} need newer pod firmware (this pod runs "
             f"{fw}): update it with `benchpod flash-self`, or leave the options out",
             cmd="sequence", feature="sequence_timing", firmware_version=fw)
+
+
+def safety_features(source: str) -> List[str]:
+    """What a program uses that needs the pod's ``sequence_safety`` feature: ``with safe_state()``, ``monitor(...)``
+    (a statement or ``with monitor(...)``) and ``max_duration=`` on a call. Empty for a program without any (or one
+    Python cannot parse: the pod reports the syntax error)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    found: List[str] = []
+
+    def add(name: str) -> None:
+        if name not in found:
+            found.append(name)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "monitor":
+                add("monitor()")
+            if isinstance(node.func, ast.Name) and node.func.id == "safe_state":
+                add("with safe_state()")
+            if any(k.arg == "max_duration" for k in node.keywords):
+                add("max_duration=")
+    return found
+
+
+def _has_safety(bp: Any) -> Optional[bool]:
+    """True when the pod's features table says its firmware has ``sequence_safety``, False when it says not,
+    None when the pod reports no table (nothing is known: the pod's own refusal will say)."""
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return None
+    if not getattr(caps, "features_rev", 0):
+        return None
+    return bool(caps.has("sequence_safety"))
+
+
+def _require_safety(bp: Any, program: "Program", options: Mapping[str, Any]) -> None:
+    """Refuse ahead when the program or the options use phase 5b safety (safe_state, monitors, max_duration,
+    link_timeout, safe_state_on) and the pod's features table says its firmware has no ``sequence_safety`` (rev 36):
+    its compiler would answer with a confusing "unknown name", or its run would ignore the options."""
+    used = safety_features(program.source)
+    used += [f"the option {k}" for k in sorted(options) if k in ("link_timeout_ms", "safe_state_on")]
+    if not used or _has_safety(bp) is not False:
+        return
+    from ..errors import UnsupportedFeatureError
+
+    fw = getattr(bp.capabilities, "firmware_version", "") or "unknown"
+    raise UnsupportedFeatureError(
+        f"this sequence uses {', '.join(used)}, which needs newer pod firmware with `sequence_safety` (this pod "
+        f"runs {fw}): update it with `benchpod flash-self`, or leave them out",
+        cmd="sequence", feature="sequence_safety", firmware_version=fw)
 
 
 def _require_capture(bp: Any) -> None:
@@ -972,14 +1038,14 @@ def _fmt_us(t: Optional[float]) -> str:
     return "-" if t is None else f"{t * 1e6:.1f} us"
 
 
-def _compile(bp: Any, wire: SequenceWire, program: Program) -> None:
-    """Compile on the pod. Done before every run: the pod holds one program for every client and ``run``
-    names none, so a program this connection loaded earlier may have been replaced by the web app, an
-    MCP session or a second connection since. (Narrow window left: a compile between ours and our
-    ``run``. Closing it needs a program hash in the firmware's ``compile`` and ``run``.)"""
+def _compile(bp: Any, wire: SequenceWire, program: Program) -> str:
+    """Compile on the pod; returns the program's ``prog_hash`` ("" when the pod sends none). The pod holds one
+    program for every client and ``run`` names none unless it is given the hash, so a program this connection
+    loaded earlier may have been replaced by the web app, an MCP session or a second connection since: a pod with
+    ``prog_hash`` says so (``BP0106``) and the run compiles again; a pod without it is compiled before every run."""
     _require_sequences(bp)
     try:
-        wire.compile(program.source, line_offset=program.line_offset)
+        reply = wire.compile(program.source, line_offset=program.line_offset)
     except FirmwareError as exc:
         if exc.__class__.__name__ == "UnsupportedFeatureError" or error_name(exc) == "unknown_command":
             from ..errors import UnsupportedFeatureError
@@ -988,6 +1054,39 @@ def _compile(bp: Any, wire: SequenceWire, program: Program) -> None:
                 "this pod's firmware has no sequence command (timed sequences need a newer firmware: "
                 "update the pod with `benchpod flash-self`)", cmd="sequence", feature="sequence") from None
         raise
+    return reply.prog_hash
+
+
+def _hash_cache(bp: Any) -> Dict[str, str]:
+    """The ``prog_hash`` of each program this connection compiled (program key to hash), kept on the connection.
+    Empty and not kept for an object that cannot hold attributes."""
+    try:
+        cache = bp.__dict__.setdefault("_seq_prog_hashes", {})
+    except AttributeError:
+        return {}
+    return cache
+
+
+def _miss_options(program: Program, args: Mapping[str, Any], names: Mapping[str, str],
+                  options: Mapping[str, Any], resolver: Resolver) -> Dict[str, Any]:
+    """The pod's ``max_misses`` and ``miss_ignore`` for this run, from the fault policy: ``max_misses`` is the N of
+    the ``timing(max_misses=N)`` action in force at the function, test, session or project level, and
+    ``miss_ignore`` lists the steps that have a policy of their own for ``timing`` (the pod does not count
+    their misses). An option the caller set itself stays. The host-side count of :func:`faults.apply` is
+    unchanged, so the two agree."""
+    out: Dict[str, Any] = {}
+    n = resolver.timing_budget()
+    if n is None or "max_misses" in options:
+        return out
+    out["max_misses"] = n
+    lines = set(resolver.own_timing_lines())
+    if lines and "miss_ignore" not in options:
+        plan = _plan_steps(program, args, names, dict(options))
+        ignore = sorted({int(st["i"]) for st in plan if st.get("line") in lines and isinstance(st.get("i"), int)
+                         and st.get("section") == "body"})
+        if ignore:
+            out["miss_ignore"] = ignore
+    return out
 
 
 def _failed(program: Program, status: str, fault: SequenceFault) -> SequenceResult:
@@ -997,14 +1096,16 @@ def _failed(program: Program, status: str, fault: SequenceFault) -> SequenceResu
 def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, Any],
              timeout: Optional[float], async_: Optional[bool],
              options: Optional[Mapping[str, Any]] = None,
-             capture: Optional[CaptureSpec] = None) -> SequenceResult:
+             capture: Optional[CaptureSpec] = None, resolver: Optional[Resolver] = None) -> SequenceResult:
     """Compile if needed, run, read the result. A lost link or a refusal of the program becomes a
     fault in the result; anything else raises. With ``capture`` the run records its pins and the
-    result carries the capture's report (:func:`_read_capture` reads the samples)."""
+    result carries the capture's report (:func:`_read_capture` reads the samples). ``resolver`` is the fault policy:
+    a ``timing(max_misses=N)`` action in it is sent to the pod as ``max_misses`` (with ``miss_ignore``)."""
     __tracebackhide__ = True
     names = _wiring_of(bp)
     opts = dict(options or {})
     _require_timing(bp, opts)
+    _require_safety(bp, program, opts)
     _require_waits(bp, program)
     _require_flow(bp, program)
     plan: List[Dict[str, Any]] = []
@@ -1014,18 +1115,29 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     planned = _planned_seconds(program, args, names, opts)
     if capture is not None:
         opts["capture"] = _capture_option(capture, plan, names, opts)
+    safety = _has_safety(bp) is True
+    if safety and resolver is not None:
+        opts.update(_miss_options(program, args, names, opts, resolver))
     sent = wire_used(names, program.source, json.dumps(dict(args), default=str), json.dumps(opts, default=str))
+    hashes = _hash_cache(bp)
     try:
         try:
-            _compile(bp, wire, program)
+            h = hashes.get(program.key, "")
+            if not h:
+                h = _compile(bp, wire, program)
+                if h:
+                    hashes[program.key] = h
             doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=sent,
-                           planned_s=planned, options=opts)
+                           planned_s=planned, options=opts, prog_hash=h, auto_link=safety)
         except FirmwareError as exc:
             if error_name(exc) != NO_PROGRAM:
                 raise
-            _compile(bp, wire, program)                  # the pod dropped it: send it again
+            hashes.pop(program.key, None)
+            h = _compile(bp, wire, program)              # the pod dropped it or holds another: send it again
+            if h:
+                hashes[program.key] = h
             doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=sent,
-                           planned_s=planned, options=opts)
+                           planned_s=planned, options=opts, prog_hash=h, auto_link=safety)
     except WireCompileError as exc:
         raise_at(compile_error(exc, program), *program.where(exc.line))
         raise
@@ -1034,8 +1146,11 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     except (PodBusyError, DeviceBusyError):
         raise
     except TransportError as exc:
+        tried = getattr(exc, "recovery_tried", False)
+        more = ("; the SDK reconnected for up to 10 s and could not read the run's result back (the pod keeps it: "
+                "read it with `sequence result` once it is reachable)" if tried else "")
         return _failed(program, "failed", SequenceFault(
-            cat="connection", message=f"lost the pod during the run ({exc}); the pod runs `finally` itself"))
+            cat="connection", message=f"lost the pod during the run ({exc}); the pod runs `finally` itself{more}"))
     except FirmwareError as exc:
         # The pod checks every step before anything moves. A step the program gets wrong (a bad
         # argument, an unknown name) is a compile error at its line; a step a gate would refuse (a
@@ -1121,7 +1236,7 @@ def execute(bp: Any, program: Program, args: Mapping[str, Any], *, faults: Optio
     attempt = 0
     while True:
         attempt += 1
-        result = run_once(bp, wire, program, args, timeout, async_, options, capture)
+        result = run_once(bp, wire, program, args, timeout, async_, options, capture, resolver)
         result.attempt = attempt
         result._resolver = resolver
         _evaluate(bp, result, program)

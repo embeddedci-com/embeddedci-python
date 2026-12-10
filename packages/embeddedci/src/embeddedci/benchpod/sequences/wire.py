@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
-from ..errors import BenchPodError, FirmwareError
+from ..errors import BenchPodError, FirmwareError, TransportError
 from ..sensors.emulation import chunk_size
 
 #: The verb.
@@ -44,6 +44,10 @@ POLL_FIRST_S = 0.02
 POLL_MAX_S = 0.5
 #: Extra time an async run may take beyond its ``timeout_s`` before the SDK gives up, seconds.
 POLL_GRACE_S = 15.0
+#: After a lost link: how long the SDK keeps reconnecting to read the run's stored result, seconds, and the pause
+#: between tries.
+RECOVER_BUDGET_S = 10.0
+RECOVER_PAUSE_S = 0.25
 #: After an abort, how long to wait for the pod to finish (`finally` runs), seconds.
 ABORT_WAIT_S = 3.0
 
@@ -95,6 +99,10 @@ class CompileReply:
     prog_bytes: int = 0
     params: List[Dict[str, Any]] = field(default_factory=list)
     steps: int = 0
+    #: The program's identity on the pod (16 hex digits: the built-in table's hash and a CRC-32 of the program),
+    #: which ``run`` can name as ``prog_hash``; "" for a pod that does not send one (it then compiles before
+    #: every run, as the SDK always did).
+    prog_hash: str = ""
     raw: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -173,6 +181,17 @@ def _pin_option(name: str, value: Any) -> str:
     return f"LA{int(value)}" if isinstance(value, int) else value
 
 
+#: The ``safe_state_on`` values of a run (pod firmware with ``sequence_safety``).
+SAFE_STATE_ON = ("emergency", "any_fault")
+#: The run option ``link_timeout_ms``: off, or this many milliseconds at least and at most.
+LINK_TIMEOUT_MIN_MS = 200
+LINK_TIMEOUT_MAX_MS = 600000
+#: The heartbeat an async run gets when ``link_timeout`` is left at its default, milliseconds: 4 status polls at the
+#: poll interval's cap on the LAN and USB, longer over the cloud (a WebSocket drop is not a closed connection).
+LINK_TIMEOUT_LOCAL_MS = 2000
+LINK_TIMEOUT_CLOUD_MS = 10000
+#: Run options only a pod with the ``sequence_safety`` feature takes.
+SAFETY_OPTIONS = ("link_timeout_ms", "max_misses", "miss_ignore", "safe_state_on")
 #: The edges ``start_on`` takes.
 START_EDGES = ("rising", "falling", "edge")
 #: Longest ``start_timeout``, seconds (the pod takes up to 600000 ms).
@@ -203,14 +222,42 @@ def start_on_option(value: Any) -> Dict[str, Any]:
                          f"channel number, 'LA6' or a wiring name, got {value!r}") from None
 
 
+def link_timeout_option(value: Any) -> Optional[int]:
+    """``link_timeout`` (seconds, or None / 0 for off) as the pod's ``link_timeout_ms``: 0 or 200 to 600000."""
+    if value is None or value == 0:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"link_timeout is a time in seconds (2 * s), 0 or None for off, got {value!r}")
+    ms = int(round(value * 1000))
+    if not LINK_TIMEOUT_MIN_MS <= ms <= LINK_TIMEOUT_MAX_MS:
+        raise ValueError(f"link_timeout is 0.2 to 600 seconds (or 0 / None for off), got {value!r}")
+    return ms
+
+
+#: ``link_timeout``'s default: 2 s on the LAN and USB, 10 s over the cloud, async runs only.
+AUTO = "auto"
+
+
 def run_options(*, require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
                 allow_overlap: Optional[bool] = None, start_on: Any = None,
-                start_timeout: Optional[float] = None) -> Dict[str, Any]:
+                start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
+                link_timeout: Any = AUTO) -> Dict[str, Any]:
     """The timing options of a ``run`` as the pod takes them (``{"require": "bounded",
     "trigger_out": "LA9"}``); an option left out (None, or ``allow_overlap`` False) is not in the
     dict. ``start_on`` (an edge: ``rising("TRIG")``) and ``start_timeout`` (seconds) become ``start_on``
-    and ``start_timeout_ms``. Raises :class:`ValueError` for a value the pod would not take."""
+    and ``start_timeout_ms``. ``safe_state_on`` (``"emergency"`` or ``"any_fault"``) and ``link_timeout`` (seconds;
+    0 or None for off; left at the default ``"auto"`` the run sends 2 s on the LAN and USB and 10 s over the cloud
+    for an async run, see :meth:`SequenceWire.run`) need pod firmware with ``sequence_safety``. Raises
+    :class:`ValueError` for a value the pod would not take."""
     out: Dict[str, Any] = {}
+    if safe_state_on is not None:
+        if safe_state_on not in SAFE_STATE_ON:
+            raise ValueError(f"safe_state_on is 'emergency' (safe_state runs on a monitor, a lost link, an abort, the "
+                             f"timeout, max_duration or max_misses) or 'any_fault' (on every fault that stops the "
+                             f"body), got {safe_state_on!r}")
+        out["safe_state_on"] = safe_state_on
+    if link_timeout != AUTO:
+        out["link_timeout_ms"] = link_timeout_option(link_timeout)
     if require is not None:
         if require not in REQUIRE_LEVELS:
             raise ValueError(f"require must be 'bounded' (the pod refuses a step that would run best "
@@ -351,6 +398,7 @@ class SequenceWire:
 
     def __init__(self, pod: Any) -> None:
         self._pod = pod
+        self._abort_sent = False
 
     # -- ops --------------------------------------------------------------------------
 
@@ -383,20 +431,24 @@ class SequenceWire:
         d = reply if isinstance(reply, dict) else {}
         return CompileReply(prog_bytes=int(d.get("prog_bytes") or 0),
                             params=[p for p in d.get("params") or [] if isinstance(p, dict)],
-                            steps=int(d.get("steps") or 0), raw=d)
+                            steps=int(d.get("steps") or 0), prog_hash=str(d.get("prog_hash") or ""), raw=d)
 
     def start(self, args: Mapping[str, Any], *, timeout_s: Optional[float], async_: bool,
               wiring: Optional[Mapping[str, str]] = None,
-              options: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+              options: Optional[Mapping[str, Any]] = None, prog_hash: str = "") -> Dict[str, Any]:
         """``run``: sync returns the first slice of the result, async ``{started, run_id}``.
         ``wiring`` is the :func:`wiring_map` the pod resolves names with, ``options`` the
         :func:`run_options` (``require``, ``trigger_out``, ``mark_steps``, ``allow_overlap``). Without
-        ``wiring`` the run sends the connection's own profile (:func:`default_wiring`); pass ``{}`` to send none."""
+        ``wiring`` the run sends the connection's own profile (:func:`default_wiring`); pass ``{}`` to send none.
+        ``prog_hash`` (from :attr:`CompileReply.prog_hash`) names the program this client compiled: a pod that holds
+        another one answers ``BP0106`` (``seq_no_program``) instead of running it."""
         if wiring is None:
             wiring = default_wiring(self._pod)
         _check_size("arguments", args)
         _check_size("wiring", wiring)
         req: Dict[str, Any] = {"args": dict(args), "async": bool(async_)}
+        if prog_hash:
+            req["prog_hash"] = prog_hash
         if options:
             req.update(options)
         if wiring:
@@ -480,7 +532,8 @@ class SequenceWire:
     def run(self, args: Mapping[str, Any], *, timeout_s: Optional[float] = None,
             async_: Optional[bool] = None, cloud: bool = False, wiring: Optional[Mapping[str, str]] = None,
             planned_s: Optional[float] = None, on_poll: Optional[Callable[[Dict[str, Any]], None]] = None,
-            options: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+            options: Optional[Mapping[str, Any]] = None, prog_hash: str = "",
+            auto_link: bool = False) -> Dict[str, Any]:
         """Run the loaded program and return its result JSON.
 
         ``async_`` None decides: async when the body is planned (``planned_s``, from the offline
@@ -488,7 +541,12 @@ class SequenceWire:
         (:data:`SYNC_LIMIT_CLOUD_S` on the cloud, where an unset ``timeout_s`` counts as the pod's
         default, which is over). A sync run cannot be aborted on its own connection until it ends; an
         async run is polled until it is done and ``KeyboardInterrupt`` aborts it on the pod
-        (``finally`` runs there)."""
+        (``finally`` runs there).
+
+        ``auto_link`` (a pod with ``sequence_safety``): an async run whose options do not set ``link_timeout_ms``
+        gets the default heartbeat, 2 s (10 s over the cloud): the pod trips (``safe_state``, then ``finally``)
+        when no command arrives on this connection for that long, and the status polls below are the commands that
+        feed it. The poll interval stays under a quarter of the heartbeat."""
         if timeout_s is not None and not 0 < timeout_s <= MAX_TIMEOUT_S:
             raise ValueError(f"timeout must be 0..{MAX_TIMEOUT_S:g} s, got {timeout_s!r}")
         start_ms = (options or {}).get("start_timeout_ms")
@@ -505,15 +563,47 @@ class SequenceWire:
             else:
                 length = DEFAULT_TIMEOUT_S if cloud else 0.0
             async_ = length > limit
+        poll_max = POLL_MAX_S
+        if auto_link and async_ and "link_timeout_ms" not in (options or {}):
+            options = {**(options or {}), "link_timeout_ms": LINK_TIMEOUT_CLOUD_MS if cloud else LINK_TIMEOUT_LOCAL_MS}
+        if not async_ and (options or {}).get("link_timeout_ms"):
+            # A sync run sends no commands on its connection while it runs, so a heartbeat would only trip it:
+            # a closed connection is what ends a sync run early (the pod sees it at once).
+            _log.debug("sequence: link_timeout applies to async runs only; this run is sync, so it is not sent")
+            options = {k: v for k, v in (options or {}).items() if k != "link_timeout_ms"}
+        link_ms = (options or {}).get("link_timeout_ms")
+        if async_ and isinstance(link_ms, int) and link_ms > 0:
+            poll_max = min(POLL_MAX_S, max(POLL_FIRST_S, link_ms / 4000.0))
+        # A pod that supports the safety feature trips a run whose link is lost and keeps the result: the SDK
+        # reconnects and reads it. A sync run does not know its run_id, so the last one the pod reports before the
+        # run is the baseline: a newer id after the loss is this run.
+        baseline: Optional[int] = None
+        if auto_link and not async_:
+            try:
+                baseline = int(self.status(0).get("run_id") or 0)
+            except (TransportError, BenchPodError, ValueError):
+                baseline = None
         try:
-            reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring, options=options)
-        except KeyboardInterrupt:
+            reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring, options=options,
+                               prog_hash=prog_hash)
+        except KeyboardInterrupt as kb:
             # A sync run is still going on the pod and holds its worker: an abort on this connection
-            # would wait behind it. Close the connection (the pod sees the link go; firmware with
-            # link-loss handling stops the run and runs `finally`, older firmware ignores it) and
-            # clean up on a fresh one. The id is unknown here; the pod aborts its one run.
+            # would wait behind it. Close the connection (the pod sees the link go: firmware with link-loss
+            # handling stops the run, runs `safe_state` and `finally`; older firmware ignores it), reconnect, abort
+            # whatever still runs and read the result (kept on the exception as ``result_doc``).
             self._drop_link()
-            self.abort_and_settle(0)
+            self._abort_sent = False
+            doc = self._recover(None, baseline, abort=True) if baseline is not None else None
+            if doc is None and not self._abort_sent:
+                self.abort_and_settle(0)
+            kb.result_doc = doc  # type: ignore[attr-defined]
+            raise
+        except TransportError as exc:
+            doc = self._recover(None, baseline) if baseline is not None else None
+            if doc is not None:
+                return doc
+            if baseline is not None:
+                exc.recovery_tried = True  # type: ignore[attr-defined]
             raise
         run_id = int(reply.get("run_id") or 0)
         if "data" in reply and "total" in reply:          # a sync result, first chunk
@@ -521,6 +611,12 @@ class SequenceWire:
                 return self.read_result(run_id, reply)
             except KeyboardInterrupt:
                 self.abort_and_settle(run_id)
+                raise
+            except TransportError as exc:
+                doc = self._recover(run_id, None)
+                if doc is not None:
+                    return doc
+                exc.recovery_tried = True  # type: ignore[attr-defined]
                 raise
         if "steps" in reply:
             reply.setdefault("run_id", run_id)
@@ -540,8 +636,59 @@ class SequenceWire:
                     raise BenchPodError(f"sequence run {run_id} did not finish within "
                                         f"{(timeout_s or DEFAULT_TIMEOUT_S) + POLL_GRACE_S:g} s")
                 _sleep(wait)
-                wait = min(wait * 2, POLL_MAX_S)
+                wait = min(wait * 2, poll_max)
+        except TransportError as exc:
+            # The link broke while polling: the pod tripped the run itself (safe_state, finally).
+            doc = self._recover(run_id, None)
+            if doc is not None:
+                return doc
+            exc.recovery_tried = True  # type: ignore[attr-defined]
+            raise
         except BaseException:
             self.abort_and_settle(run_id)
             raise
-        return self.read_result(run_id)
+        try:
+            return self.read_result(run_id)
+        except TransportError as exc:
+            doc = self._recover(run_id, None)
+            if doc is not None:
+                return doc
+            exc.recovery_tried = True  # type: ignore[attr-defined]
+            raise
+
+    def _recover(self, run_id: Optional[int], baseline: Optional[int], *, abort: bool = False,
+                 budget: float = RECOVER_BUDGET_S) -> Optional[Dict[str, Any]]:
+        """After a lost link: reconnect (the next command dials again; bounded retries, ``budget`` seconds in
+        all), wait until the pod is done with the run and read its stored result. ``run_id`` None is a sync
+        run: the pod's newest run counts when it is newer than ``baseline`` (the run that was there before
+        ours); with none it never started and nothing is read. ``abort`` also sends ``abort`` first (Ctrl-C).
+        Returns None when the result cannot be read: the caller then reports a connection fault. Never raises
+        (it can run while an interrupt is on its way up)."""
+        end = _clock() + budget
+        self._drop_link()
+        aborted = False
+        try:
+            while True:
+                try:
+                    st = self.status(run_id or 0)
+                    rid = int(st.get("run_id") or 0)
+                    if run_id is None:
+                        if rid <= (baseline or 0):
+                            return None                     # the run never reached the pod
+                        run_id = rid
+                    if abort and not aborted:
+                        self.abort(run_id)
+                        aborted = self._abort_sent = True
+                    if st.get("done"):
+                        return self.read_result(run_id)
+                except FirmwareError as exc:
+                    if error_name(exc) == RESULT_GONE:
+                        return None
+                    return None
+                except (TransportError, BenchPodError):
+                    pass                                    # not reachable yet: try again
+                if _clock() + RECOVER_PAUSE_S > end:
+                    return None
+                _sleep(RECOVER_PAUSE_S)
+        except BaseException:
+            return None

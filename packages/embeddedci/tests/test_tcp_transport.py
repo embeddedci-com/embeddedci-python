@@ -11,8 +11,22 @@ from embeddedci.benchpod.transport.tcp import TcpTransport
 import wire
 
 
+class _Spy:
+    """The connection a handler sees: it notes whether the handler sent a reply."""
+
+    def __init__(self, conn, replied):
+        self._conn, self._replied = conn, replied
+
+    def sendall(self, data):
+        self._replied.append(len(data))
+        return self._conn.sendall(data)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
 class FakePod:
-    """A minimal JSON/TCP server that mimics the pod, one connection at a time."""
+    """A minimal JSON/TCP server that mimics the pod: any number of commands per connection."""
 
     def __init__(self, handler):
         self._handler = handler
@@ -31,16 +45,28 @@ class FakePod:
                 conn, _ = self._sock.accept()
             except OSError:
                 return
-            with conn:
-                buf = b""
+            threading.Thread(target=self._conn, args=(conn,), daemon=True).start()
+
+    def _conn(self, conn):
+        """The transport keeps one connection and sends every command on it: answer each line."""
+        with conn:
+            buf = b""
+            while True:
                 while b"\n" not in buf:
-                    chunk = conn.recv(4096)
+                    try:
+                        chunk = conn.recv(4096)
+                    except OSError:
+                        return
                     if not chunk:
-                        break
+                        return
                     buf += chunk
-                line, _, _ = buf.partition(b"\n")
+                line, _, buf = buf.partition(b"\n")
                 if line:
-                    self._handler(conn, line)
+                    replied = []
+                    spy = _Spy(conn, replied)
+                    self._handler(spy, line)
+                    if not replied:          # a handler that says nothing closes the connection
+                        return
 
     def close(self):
         self._stop = True

@@ -182,7 +182,7 @@
     "save_capture_as_recording": "(self, capture: 'Capture', name: 'str', *, full_scale_v: 'Optional[float]' = None) -> \"'Waveform'\"",
     "save_wiring": "(self, wiring: 'Union[Wiring, Mapping[str, Any], str, None]' = None, *, name: 'Optional[str]' = None) -> 'Wiring'",
     "sensors": "property",
-    "sequence": "(self, *, faults: 'Optional[Dict[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Union[Pin, int, str, None]' = None, mark_steps: 'Union[Pin, int, str, None]' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None) -> \"'SequenceRecorder'\"",
+    "sequence": "(self, *, faults: 'Optional[Dict[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Union[Pin, int, str, None]' = None, mark_steps: 'Union[Pin, int, str, None]' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None, safe_state_on: 'Optional[str]' = None, link_timeout: 'Any' = 'auto') -> \"'SequenceRecorder'\"",
     "server_api": "property",
     "set_default_wiring": "(self, name: 'str') -> 'str'",
     "set_gpio": "(self, la: 'Union[Pin, int, str, Sequence[Union[Pin, int, str]]]', level: 'Union[int, Sequence[int]]') -> 'None'",
@@ -733,6 +733,9 @@
       "prep_ns",
       "check_ns",
       "gap_ns",
+      "lead_min_ns",
+      "lead_min_step",
+      "broken",
       "raw"
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'FpgaTiming'\""
@@ -937,6 +940,16 @@
     ],
     "to_dict": "(self) -> 'Dict[str, str]'"
   },
+  "LinkReport": {
+    "__fields__": [
+      "timeout",
+      "last_seen",
+      "lost",
+      "lost_at",
+      "raw"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'LinkReport'\""
+  },
   "LoaderUpdate": {
     "__fields__": [
       "result",
@@ -998,6 +1011,22 @@
       "source"
     ]
   },
+  "MaxDurationEntry": {
+    "__fields__": [
+      "i",
+      "line",
+      "output",
+      "limit",
+      "set",
+      "reset",
+      "late",
+      "expired",
+      "at_run_end",
+      "reset_ok",
+      "raw"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'MaxDurationEntry'\""
+  },
   "ModuleInfo": {
     "__fields__": [
       "present",
@@ -1040,6 +1069,32 @@
     "errors": "(self, prefix: 'str' = 'monitors[0]') -> 'List[str]'",
     "from_dict": "(cls, data: 'Any', prefix: 'str' = 'monitors[0]') -> \"'MonitorSpec'\"",
     "to_dict": "(self) -> 'Dict[str, Any]'"
+  },
+  "MonitorStats": {
+    "__fields__": [
+      "m",
+      "line",
+      "name",
+      "every",
+      "on_fail",
+      "confirm",
+      "start",
+      "end",
+      "samples",
+      "violations",
+      "read_errors",
+      "first_violation",
+      "first_value",
+      "min",
+      "max",
+      "max_gap",
+      "slipped",
+      "max_slip",
+      "tripped",
+      "reaction",
+      "raw"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'MonitorStats'\""
   },
   "MonitorStatus": {
     "__fields__": [
@@ -1130,6 +1185,21 @@
   },
   "PinConflictError": {
     "__init__": "(self, message: 'str', *, cmd: 'Optional[str]' = None, la: 'int' = 0, function: 'str' = '', owner: 'str' = '', instance: 'str' = '') -> 'None'"
+  },
+  "PlannedMonitor": {
+    "__fields__": [
+      "m",
+      "line",
+      "name",
+      "read",
+      "every",
+      "cost",
+      "load_pct",
+      "on_fail",
+      "confirm",
+      "scope"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'PlannedMonitor'\""
   },
   "PodBusyError": {},
   "PodLeaseLostError": {
@@ -1241,6 +1311,20 @@
   "SENSOR_LIBRARY_VERSION": "0.1.0",
   "SIG_LOCK_KINDS": "('ed25519', 'lms', 'lms-release')",
   "SUPPLIES": "('5v', 'external', '3v3', '1v8')",
+  "SafeStateReport": {
+    "__fields__": [
+      "reason",
+      "monitor",
+      "trigger",
+      "first_effect",
+      "reaction",
+      "ok",
+      "failed_steps",
+      "ignored",
+      "raw"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SafeStateReport'\""
+  },
   "Segment": {
     "__fields__": [
       "shape",
@@ -1377,6 +1461,8 @@
       "raw"
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceFault'\"",
+    "max_misses_exceeded": "property",
+    "monitor": "property",
     "owner": "property"
   },
   "SequenceFaultError": {
@@ -1394,7 +1480,7 @@
   },
   "SequenceRecordError": {},
   "SequenceRecorder": {
-    "__init__": "(self, pod: 'Any', *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None) -> 'None'",
+    "__init__": "(self, pod: 'Any', *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None, safe_state_on: 'Optional[str]' = None, link_timeout: 'Any' = 'auto') -> 'None'",
     "at": "(self, seconds: 'float') -> 'None'",
     "finally_": "(self) -> 'Iterator[None]'",
     "record": "(self, req: 'Mapping[str, Any]') -> 'Any'",
@@ -1423,6 +1509,10 @@
       "start_on",
       "steps_truncated",
       "steps_cut",
+      "monitors",
+      "safe_state",
+      "link",
+      "max_duration",
       "t0_edge_fpga_ts",
       "capture",
       "verdict_reason",
@@ -1522,6 +1612,12 @@
       "max_post",
       "late_decisions",
       "late_decision_max",
+      "misses",
+      "max_misses",
+      "load_pct",
+      "monitor_ns",
+      "yields",
+      "yield_info",
       "raw"
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceTiming'\""
@@ -1698,6 +1794,8 @@
       "refusals",
       "flow",
       "total",
+      "monitors",
+      "monitor_load_pct",
       "raw"
     ],
     "duration": "property",
@@ -2204,6 +2302,7 @@
     "LanClients",
     "LanTls",
     "LibraryEntry",
+    "LinkReport",
     "LoaderUpdate",
     "LocalLease",
     "LoopInputMap",
@@ -2211,9 +2310,11 @@
     "LoopState",
     "LowLevel",
     "MacAddresses",
+    "MaxDurationEntry",
     "ModuleInfo",
     "MonitorProfileSession",
     "MonitorSpec",
+    "MonitorStats",
     "MonitorStatus",
     "MotorEmulator",
     "NoopBuildReporter",
@@ -2234,6 +2335,7 @@
     "PermissionDeniedError",
     "Pin",
     "PinConflictError",
+    "PlannedMonitor",
     "PodBusyError",
     "PodLeaseLostError",
     "PodLeasedError",
@@ -2259,6 +2361,7 @@
     "SENSOR_LIBRARY_VERSION",
     "SIG_LOCK_KINDS",
     "SUPPLIES",
+    "SafeStateReport",
     "Segment",
     "SendResult",
     "Sensor",
@@ -2395,8 +2498,8 @@
   "load_stimulus": "(source: 'DefinitionSource', *, library: \"Optional['SensorLibrary']\" = None, base_dir: \"Union[str, 'os.PathLike[str]', None]\" = None) -> 'Dict[str, Any]'",
   "make_build_reporter": "(*, api_base: 'Optional[str]' = None, audience: 'Optional[str]' = None, target: 'str' = '', name: 'str' = '') -> 'Any'",
   "motor_emulator": "module",
-  "on_pod": "(fn: 'Optional[Callable[..., Any]]' = None, *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None) -> 'Any'",
-  "on_pod_source": "(source: 'str', *, filename: 'str' = '<sequence>', line_offset: 'int' = 0, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None) -> 'OnPodFunction'",
+  "on_pod": "(fn: 'Optional[Callable[..., Any]]' = None, *, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None, safe_state_on: 'Optional[str]' = None, link_timeout: 'Any' = 'auto') -> 'Any'",
+  "on_pod_source": "(source: 'str', *, filename: 'str' = '<sequence>', line_offset: 'int' = 0, faults: 'Optional[Mapping[str, Any]]' = None, timeout: 'Optional[float]' = None, async_: 'Optional[bool]' = None, require: 'Optional[str]' = None, trigger_out: 'Any' = None, mark_steps: 'Any' = None, allow_overlap: 'Optional[bool]' = None, capture: 'Any' = None, start_on: 'Any' = None, start_timeout: 'Optional[float]' = None, safe_state_on: 'Optional[str]' = None, link_timeout: 'Any' = 'auto') -> 'OnPodFunction'",
   "parse_connection": "(raw: 'str') -> 'ConnSpec'",
   "pod": "module",
   "resolve_connection": "(connection: \"'str | None'\" = None) -> 'ConnSpec'",

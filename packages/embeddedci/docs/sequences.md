@@ -78,8 +78,7 @@ Waiting for an edge on a pin is [`bp.wait_for`](#waiting-for-an-edge). Branching
 
 ## Calling a function
 
-`fn(benchpod, *args, **kwargs)` compiles the function on the pod (before every run: the pod keeps one program for all
-clients, so a program this connection sent earlier may have been replaced since), runs it, applies the fault policy and returns a `SequenceResult`.
+`fn(benchpod, *args, **kwargs)` compiles the function on the pod, runs it, applies the fault policy and returns a `SequenceResult`.
 Arguments after `benchpod` are numbers, strings, bytes or lists of those. Pin and supply names
 (`"WAKE"`, `"uart_rx"`, `"supply"`) are resolved on the pod from the connection's wiring profile,
 of which the SDK sends the roles (`uart_rx`, `supply`, ...) and the signals the sequence, its arguments and its options name (the pod refuses more than 511 bytes); a pin can also be a number (`bp.gpio(5)`) or `"LA5"`.
@@ -102,6 +101,12 @@ def f(bp): ...
 * `require`, `trigger_out`, `mark_steps`, `allow_overlap`: the timing options, see
   [Timing levels](#timing-levels).
 * `capture`: record the pins during the run and measure the steps, see [Measured runs](#measured-runs).
+* `safe_state_on`, `link_timeout`: see [Safety](#safety).
+
+The pod keeps one program for all clients. A pod with `prog_hash` (the `compile` reply names the program) is compiled
+once per program on a connection, and every run names the program it expects: when another client loaded something else
+meanwhile, the pod answers `BP0106` (`seq_no_program`) and the SDK compiles again and retries. A pod without `prog_hash`
+is compiled before every run.
 
 `fn.source` is the text sent to the pod. For text you build at run time, or read from a file, use
 `on_pod_source(text, filename="seq.py")`; it returns the same kind of function. The decorator
@@ -125,9 +130,11 @@ A sequence is a strict subset of Python: one function whose body has
 * `with setup():` and `try` / `finally`
 * control flow (pod firmware with `sequence_flow`): `if` / `elif` / `else`, `for i in range(...)`, `while` inside
   `with deadline(T):`, `break`, `continue`, variables and bit operators: see [Control flow](#control-flow)
+* safety (pod firmware with `sequence_safety`): `with safe_state():`, `monitor(...)` and `max_duration=` on output
+  calls: see [Safety](#safety)
 * units: `s ms us ns V mV A mA uA Hz kHz MHz`, plain numbers in seconds, volts, amps and hertz
 
-The names `sleep`, `at`, `check`, `fail`, `setup`, `deadline` and the units live in `embeddedci.benchpod.pod`
+The names `sleep`, `at`, `check`, `fail`, `setup`, `deadline`, `safe_state`, `monitor` and the units live in `embeddedci.benchpod.pod`
 and can be imported from `embeddedci.benchpod`. They exist so editors and linters are happy;
 calling one outside a sequence raises an error that points to `@on_pod`. (`import *` does not
 import them, so it does not shadow your own `s`, `V` or `check`.)
@@ -245,7 +252,7 @@ step.chained                            # moved after the previous step (no slee
 step.fpga_ts, step.ran_bounded         # hard steps: the effect on the FPGA counter; arm failed, ran bounded
 step.guarantee_broken                   # a hard step off its plan by more than one FPGA clock
 t = r.timing                            # bounded_steps, hard_steps, max_late, max_late_step, max_masked, max_post
-t.fpga                                  # clk_hz, t0_ts, ppm, arm_ns, status_ns, slack_ns, prep_ns, check_ns, gap_ns
+t.fpga                                  # clk_hz, t0_ts, ppm, arm_ns, status_ns, slack_ns, prep_ns, check_ns, gap_ns, lead_min_ns, lead_min_step, broken
 p = r.trigger_out                       # the trigger_out option's pulse: la, issued, effect, late_ns, with_step
 ```
 
@@ -269,7 +276,8 @@ long body.
 
 **Spacing.** The arm (about 8.3 us plus 2 us per frame byte) and the status read after it (about 15 us)
 need the FPGA link free. `gpio` steps about 41 us or more apart all run hard; closer steps alternate
-hard and bounded or stay bounded. Steps on I2C (power) or CAN, `setup()` and `finally` steps never
+hard and bounded or stay bounded. Inside a loop keep hard steps **45 us or more** apart: at 41 us an
+iteration's second step now and then misses its edge. Steps on I2C (power) or CAN, `setup()` and `finally` steps never
 run hard. On older gateware every step stays bounded. `require="hard"` refuses a run with a step
 that would not run hard, and names the step; `fn.timeline()` and `fn.check()` show the levels offline.
 
@@ -294,7 +302,9 @@ against the plan), `effect` (the plan plus `late_ns`), `fpga_ts` (the effect on 
 `t0_ts`, `ppm` and the executor's own times over the hard steps, in nanoseconds: the longest arm
 (`arm_ns`) and status read (`status_ns`), the least time left between an arm's end and its edge
 (`slack_ns`), the longest preparation of a step (`prep_ns`) and its checks (`check_ns`), and the
-least time between a status read and the next arm (`gap_ns`). `timing.fpga` is `None` when the sync
+least time between a status read and the next arm (`gap_ns`), and the least time from reaching a hard step to its edge (`lead_min_ns`, at step `lead_min_step`).
+`timing.fpga.broken` (`FpgaBroken`: `off_plan`, `flags`, `not_applied`, `failed`, `off_max_ns`) is set only when a
+hard step did not hold its plan. `timing.fpga` is `None` when the sync
 edges failed; the hard steps then ran bounded.
 
 **The guarantee.** A hard step whose timestamp is off its plan by more than 84 ns (one FPGA clock plus
@@ -565,6 +575,173 @@ def boot_and_react(bp):
   (the rx pin); a CAN wait has no `la`. A timeout is a `wait_timeout` fault (owner DUT, fails by default).
 * A default capture around a UART wait records the wiring's UART pins.
 
+## Safety
+
+A sequence can watch the device under test while its body runs and put the bench into a safe state when something
+goes wrong, without waiting for the PC. This needs pod firmware with the `sequence_safety` feature (features table
+revision 36); a program that uses it on older firmware raises `UnsupportedFeatureError` before anything is sent.
+
+```python
+from embeddedci.benchpod import on_pod
+from embeddedci.benchpod.pod import monitor, safe_state, setup, sleep, ms, us
+
+@on_pod(timeout=5)
+def charge(bp):
+    with setup():
+        bp.power_on("5v")
+    with safe_state():                  # runs on an emergency, before finally
+        bp.gpio("CHG_EN").low()
+        bp.power_off("5v")
+    try:
+        monitor(bp.gpio("ESTOP").read() == 0, every=100 * us, on_fail="safe_state", name="estop")
+        bp.gpio("CHG_EN").high(max_duration=50 * ms)
+        sleep(40 * ms)
+        bp.gpio("CHG_EN").low()
+    finally:
+        bp.power_off("5v")
+```
+
+`safe_state` and `monitor` are language words like `setup` and `deadline` (importable from `embeddedci.benchpod.pod`
+and `embeddedci.benchpod`; calling one outside a sequence raises an error that points to `@on_pod`). The pod's
+compiler parses them, the SDK only checks that the pod has the feature.
+
+### `with safe_state():`
+
+Comes after `with setup():` and before the body, and does not run in place. It holds at most 16 calls and `sleep()`s
+(at most 100 ms of sleep in all), straight-line: `gpio` high, low, set, open_drain, input and release, `trigger_out`,
+`dac_output` with a level, `dac_stop`, `power_off`, `current_out`, `set_reset`, `can.write` and the `sensor` fault and
+stop calls; no reads, checks, flow or `max_duration`. It runs when the body is tripped, then `finally` runs:
+
+| `result.safe_state.reason` | Trigger |
+|---|---|
+| `monitor` | a monitor with `on_fail="safe_state"` |
+| `link` | the run's connection closed, or `link_timeout` passed without a command on it |
+| `abort` | Ctrl-C (the SDK's abort) |
+| `timeout` | the run's `timeout` |
+| `max_duration` | an output held past its `max_duration` |
+| `max_misses` | more timing misses than `max_misses` |
+| `fault` | any other fault that stops the body, with `safe_state_on="any_fault"` |
+
+By default (`safe_state_on="emergency"`) a failed `check()`, `fail()`, a step error or a wait timeout stops the body and
+runs `finally` only. The steps start as soon as possible, one after the other: a step runs `bounded` when the body never
+changes its pin, else best effort (`safe_state` steps are in `r.steps` with `section == "safe_state"`). A step that
+fails does not stop the others; the result has a `safe_state` fault (owner bench). A second trip during `safe_state` or
+`finally` is only counted (`ignored`). Without a `safe_state` block, a trip stops the body and runs `finally`.
+
+### `monitor(condition, every=, on_fail=, confirm=, name=)`
+
+Checks `condition` (what must hold) on its own schedule while the body runs. As one of the first statements of the
+body it watches the whole body; `with monitor(...):` at the top level of the body watches that block. The condition
+reads at most two values, each `bp.gpio(pin).read()` or `bp.adc_read(source)`, with numbers, parameters, comparisons
+and `and`, `or`, `not` around them; `lambda: condition` means the same. At most 4 monitors a run.
+
+| Read | `every` | Default | Pod time per sample |
+|---|---|---|---|
+| GPIO | 50 us to 10 s | 100 us | 15 us |
+| ADC | 500 us to 10 s | 1 ms | 100 us |
+
+The pod refuses an ADC monitor with an `every` under 500 us (`BP0115`, `reason` `period`).
+
+While a monitor runs, the pod answers `ping`, and a `sequence` `status` or `abort` line of up to 159 characters, between
+samples, so an `abort` stops a monitor run. It answers only where an answer (about 330 us) fits before the next
+sample, so with `every` under about 400 us (use 400 us or more) the answers wait for a gap of 1.5 ms with no sample
+or for the run's end. `r.timing.yield_info` (`YieldInfo`) says how it went: `tick`, `mon_sleep`, `served`, `busy`,
+`busy_kind` (12: commands held aside; 13: more pings than one answer; 14: a command on a sync run's own connection;
+15: a command other than ping), `serve_max_ns`, `serve_parts_ns` and `head`.
+
+The monitors together may take at most 40 % of the pod's time. Timed steps come first: a sample due during a step's
+window runs right after it (`slipped`, `max_slip` in the result). A sample violates when the condition is false or its
+read fails; after `confirm` violations in a row (1 to 16, default 1) the monitor acts on `on_fail`: `"fault"` (default:
+a `monitor` fault, the body goes on and the test fails), `"abort"` (the body stops, `finally` runs) or `"safe_state"`
+(the body stops, `safe_state` then `finally`; needs a `safe_state` block). A gap between two samples longer than twice
+`every` is a `timing` fault (a warning; it does not count for `max_misses`). The ADC source of a monitor must be routed
+in `setup()` (20 ms before the monitor starts), and a run with an ADC monitor cannot also have `capture=`.
+
+The pod refuses a monitor it cannot run with `BP0115` (`reason`: `kind`, `period`, `load`, `adc_route`, `adc_source`
+or `count`; the error's fix says what to change). `fn.timeline()` lists each monitor with its cost and share of the
+pod (`Timeline.monitors`, a list of `PlannedMonitor` with `read`, `every`, `cost`, `load_pct`; and `monitor_load_pct`) before you run it.
+
+### `max_duration=`
+
+On `gpio` high, low, set and open_drain, `dac_output` with a level, `power_on` and `current_out` in the body (a time known
+before the run): the output may stay away from its default (a pin's state before the run, 0 V, off, 0 A) for at most that
+long. A step with `max_duration` starts or restarts the output's timer; a later write of the default stops it. When the
+timer runs out the pod puts the output back at once, records a `max_duration` fault (owner DUT) and trips (`safe_state`,
+then `finally`). An output still timed when the run ends is put back too (`at_run_end`). At most 8 outputs. A body's last
+`sleep()` holds the run, so the timer keeps running during it.
+
+### Link loss
+
+A run whose connection closes trips at once (reason `link`, a `connection` fault), sync or async: a Ctrl-C during a
+one-request run closes the connection and the pod runs `safe_state` and `finally` itself. For a connection that
+is still open but dead (a cable pulled, a WebSocket that dropped without a close) the run has a heartbeat: any command
+that arrives on the run's connection keeps it alive, and the SDK's `status` polls are those commands. After
+`link_timeout` seconds without one the pod trips.
+
+| Run option | Value | Effect |
+|---|---|---|
+| `link_timeout` | seconds (0.2 to 600), `None` or 0 for off; default 2 s on the LAN and USB, 10 s over the cloud | the heartbeat; applies to async runs (a sync run sends no commands while it runs, so the SDK does not send it) |
+| `safe_state_on` | `"emergency"` (default) or `"any_fault"` | which faults run `safe_state` |
+| `max_misses`, `miss_ignore` | from the fault policy | see below |
+
+The poll interval of the SDK stays under a quarter of `link_timeout`. `link_timeout` and `safe_state_on` go on
+`@on_pod(...)`, `on_pod_source(...)` and `benchpod.sequence(...)`.
+
+When the link breaks during a run (sync or async), the pod trips and keeps the result. The SDK reconnects (retrying for
+up to 10 s in all) and reads that result by its `run_id`, so the test gets the real result, with its `link`,
+`safe_state` and faults, and the policy applies to it as usual. If the result cannot be read, the run has a `connection`
+fault that says so. After Ctrl-C in a one-request run the SDK drops the connection, reconnects, aborts and reads the
+result. Without `sequence_safety` the SDK does not reconnect (a sync run's id is unknown there) and reports the
+`connection` fault as before.
+
+### `timing(max_misses=N)` on the pod
+
+A `timing(max_misses=N)` action for `timing` at the function, test, session or project level (see
+[Fault policy](#fault-policy)) is also sent to the pod as `max_misses=N`: on miss N + 1 (a bounded step late past its
+bound, or a hard step off its plan) the pod stops the body and trips (`max_misses`, `safe_state`, then `finally`). A
+step with its own policy for `timing` (`bp.gpio("A").high(faults={"timing": "ignore"})`) is sent in `miss_ignore`
+and not counted. The SDK's own count of timing faults stays, so a pod without the feature behaves as before and the
+two agree. The fault of the miss after `max_misses` has `max_misses_exceeded` set. `monitor_gap` faults, late decisions and best-effort lateness are not misses.
+
+### Numbers
+
+Measured on a bench pod with a logic analyzer (the pod's firmware docs have the method):
+
+| What | Time |
+|---|---|
+| GPIO monitor: from the violating sample to the first bounded GPIO write of `safe_state` | about 44 us (the bound is 50 us) |
+| from the pin's edge: at most `every` plus `max_slip` more | for `every=100 * us` about 210 us |
+| ADC monitor | the same plus the read (about 100 us) |
+| link loss: from the pod's detection to `safe_state`'s first effect | about 12 us |
+| `max_duration` expiry to a bounded GPIO reset (a pin the body only writes levels to) | about 13 us |
+| `max_duration` of a DAC level (when no other body step uses the analog path) | bounded, within about 10 to 100 us |
+| `max_duration` of a rail (`power_on`), `current_out`, or a pin whose mode changes in the body | best effort, through the command: about 0.1 to 1.3 ms late (`late`) |
+| a safe state that starts with a power step | adds the I2C write, about 0.3 ms |
+
+A rail's `reset_ok` says the switch turned off; the rail itself takes milliseconds to fall, and the pod's current monitor
+converts about every 3 ms, so a `power_status` right after the reset can still read the old voltage: wait 10 ms first.
+DAC, rail and current outputs are best effort in the sense that the effect time is the command's, not a guarantee.
+
+### What the result says
+
+```python
+r.monitors                  # MonitorStats per monitor: m, name, line, every, on_fail, confirm, start, end, samples,
+                            # violations, read_errors, first_violation, first_value, min, max, max_gap, slipped,
+                            # max_slip, tripped, reaction
+r.safe_state                # SafeStateReport or None: reason, monitor, trigger, first_effect, reaction, ok,
+                            # failed_steps, ignored
+r.link                      # LinkReport or None: timeout, last_seen, lost (None, "closed" or "timeout"), lost_at
+r.max_duration              # MaxDurationEntry per timed output: i, line, output ("LA13", "dac:cal1", "rail:5v",
+                            # "current_out"), limit, set, reset, late, expired, at_run_end, reset_ok
+r.timing.misses, r.timing.max_misses, r.timing.load_pct, r.timing.monitor_ns, r.timing.yields, r.timing.yield_info
+```
+
+`r.timing.load_pct` is the pod's busy share of the body (masked windows, arms, posts and monitor samples),
+`monitor_ns` the monitors' CPU time and `yields` how often the pod gave the network and its watchdog a tick in a
+stretch of steps closer than 1.5 ms. All of it is saved with `r.save()` and read back by `SequenceResult.load()`.
+A tripped run has the verdict `failed` (a DUT fault: a monitor or `max_duration`), `error` (a bench fault: a
+`safe_state` step or the connection) or `inconclusive` (an abort or a timeout with nothing failing).
+
 ## Checking without a pod
 
 ```python
@@ -634,8 +811,8 @@ back into the sequence call that makes it. On leaving the block the sequence is 
 like an `@on_pod` function. `seq.sleep(t)` and `seq.at(t)` add timing; `with seq.setup():` and
 `with seq.finally_():` pick the section; `with seq.step_faults(bus="ignore"):` sets the fault
 policy for the calls inside. `benchpod.sequence(...)` takes the same options as `@on_pod` (`faults`,
-`timeout`, `async_` and the timing options `require`, `trigger_out`, `mark_steps`, `allow_overlap`)
-and returns a `SequenceRecorder`; its `recording()` says whether the current thread is inside the
+`timeout`, `async_`, the timing options `require`, `trigger_out`, `mark_steps`, `allow_overlap` and the safety options
+`safe_state_on`, `link_timeout`) and returns a `SequenceRecorder`; its `recording()` says whether the current thread is inside the
 block (calls from other threads are sent as usual).
 
 Do your setup (a bus, wiring) before the block. A call that has no sequence command, or needs a
@@ -658,7 +835,10 @@ The pod reports every fault of a run; the SDK decides what each one means for th
 | Category | Example | Owner | Default |
 |---|---|---|---|
 | `step_error` | the pod refused a step before it ran, or failed one (carries the code) | bench | fail |
-| `connection` | the link dropped mid-run (`finally` ran on the pod) | bench | fail |
+| `connection` | the link dropped mid-run (`finally` ran on the pod); the pod reports it itself when the run's connection closed or its heartbeat ran out | bench | fail |
+| `safe_state` | a step of the `safe_state` block failed (the others still ran) | bench | fail |
+| `monitor` | a `monitor(...)` with `on_fail="fault"` saw its condition fail | DUT | fail |
+| `max_duration` | an output was held past its `max_duration=` | DUT | fail |
 | `start_timeout` | a start trigger never came | bench | fail |
 | `timing` | a bounded step started more than 2 us after its planned time; a step outside a tolerance you gave; a hard step that broke its guarantee | bench | warn (fail for a tolerance you gave, and for a broken hard guarantee) |
 | `capture` | the run's capture failed or could not be read back | bench | warn |
@@ -885,10 +1065,12 @@ them in the case's `sequence_runs`; the upload sends them with the run, for pass
 
 * At most 16 KB of source and 512 steps; the body may run up to 60 s (`timeout` up to 600 s).
 * Only the commands in [Timing levels](#timing-levels) run bounded, and the ones that write the FPGA run
-  hard when the steps are about 41 us or more apart ([Hard timing](#hard-timing)). Every other command runs whole
+  hard when the steps are about 41 us or more apart, 45 us or more inside a loop ([Hard timing](#hard-timing)). Every other command runs whole
   at its step's deadline, so its effect lands a few microseconds to a few hundred microseconds
   after its planned time, depending on the command. Read `late` and `level` in the result.
-* While a sequence runs, the pod answers other commands with `busy`; `status` still answers.
+* While a sequence runs, the pod answers other commands with `busy`; `status` and `ping` still answer.
+* Safety: at most 4 monitors (40 % of the pod together), 16 `safe_state` steps and 100 ms of sleep in them, 8 outputs
+  with a `max_duration`; see [Safety](#safety).
 * Control flow has the limits in [Control flow](#control-flow): loop bounds known before the run, at most 10000
   iterations and 4 nested loops, `while` only inside a deadline, 16 variables, `at()` not after or inside a
   block. The result lists the first 128 step occurrences.

@@ -28,6 +28,8 @@ from ..errors import BenchPodError
 
 #: The install hint every missing-engine error carries.
 INSTALL_HINT = "pip install 'embeddedci[offline]'"
+#: Run options the offline plan does not take (phase 5b: the pod's executor acts on them while it runs).
+_EXECUTOR_OPTIONS = frozenset({"link_timeout_ms", "max_misses", "miss_ignore", "safe_state_on"})
 #: File names tried in the package, in order.
 WASM_NAMES = ("sensor_def.wasm",)
 
@@ -123,7 +125,9 @@ class SequenceEngine:
         effect time) and the refusals that need no live pod, among them the schedule check. ``options``
         are the run options (``trigger_out``, ``mark_steps``, ``require``, ``allow_overlap``), the
         same JSON a ``run`` takes."""
-        opts = json.dumps(dict(options)).encode("utf-8") if options else b""
+        # The run options that only act on the pod's executor (the heartbeat, max_misses, ...) change no plan.
+        planned = {k: v for k, v in (options or {}).items() if k not in _EXECUTOR_OPTIONS}
+        opts = json.dumps(planned).encode("utf-8") if planned else b""
         return self._call("seq_plan", [source.encode("utf-8"), json.dumps(dict(args or {})).encode("utf-8"),
                                        json.dumps(dict(wiring or {})).encode("utf-8"), opts])
 

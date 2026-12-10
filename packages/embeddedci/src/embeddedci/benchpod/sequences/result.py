@@ -9,8 +9,9 @@ from .measure import SequenceCapture
 from .checks import CheckResult
 
 __all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
-           "SequenceTiming", "FpgaTiming", "TriggerOut", "StartOn", "Timeline", "PlannedStep", "FlowStep",
-           "StepStats", "StepsTruncated"]
+           "SequenceTiming", "FpgaTiming", "FpgaBroken", "YieldInfo", "TriggerOut", "StartOn", "Timeline", "PlannedStep", "FlowStep",
+           "StepStats", "StepsTruncated", "MonitorStats", "SafeStateReport", "LinkReport", "MaxDurationEntry",
+           "PlannedMonitor"]
 
 #: The timing levels a body step runs at (``level`` on a step), best timing first.
 LEVELS = ("hard", "bounded", "best_effort")
@@ -241,6 +242,9 @@ FAULT_OWNERS = {
     # a `with deadline(T, fault=True)` that ran out: the test's own limit on the DUT (the pod reports it
     # only when the test asked for the fault, so it fails by default like wait_timeout)
     "deadline": "dut",
+    # phase 5b (safety): a monitor's condition failed, an output stayed on past its max_duration (both are the
+    # test's own limits on the DUT); a safe_state step that failed is the bench's
+    "monitor": "dut", "max_duration": "dut", "safe_state": "bench",
 }
 
 
@@ -271,6 +275,16 @@ class SequenceFault:
     def owner(self) -> str:
         """``"bench"`` or ``"dut"``."""
         return FAULT_OWNERS.get(self.cat, "bench")
+
+    @property
+    def monitor(self) -> Optional[int]:
+        """A ``monitor`` fault: the index of the monitor (``result.monitors[i].m``) that tripped."""
+        return _opt_int(self.raw.get("monitor", self.raw.get("m")))
+
+    @property
+    def max_misses_exceeded(self) -> bool:
+        """A ``timing`` fault that is the miss after ``max_misses`` (the pod stopped the body for it)."""
+        return self.raw.get("max_misses_exceeded") is True
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceFault":
@@ -310,6 +324,57 @@ class SequenceTimingError(AssertionError):
 
 
 @dataclass
+class FpgaBroken:
+    """``result.timing.fpga.broken``: the hard steps that did not hold their plan (only present when one
+    did not). ``off_plan`` counts steps whose edge was off the plan, ``flags`` steps whose check flags
+    were raised, ``not_applied`` steps whose outputs the FPGA did not apply, ``failed`` steps that
+    failed, and ``off_max_ns`` is the largest miss in nanoseconds."""
+
+    off_plan: int = 0
+    flags: int = 0
+    not_applied: int = 0
+    failed: int = 0
+    off_max_ns: int = 0
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "FpgaBroken":
+        return cls(off_plan=int(d.get("off_plan", 0) or 0), flags=int(d.get("flags", 0) or 0),
+                   not_applied=int(d.get("not_applied", 0) or 0), failed=int(d.get("failed", 0) or 0),
+                   off_max_ns=int(d.get("off_max_ns", 0) or 0))
+
+
+@dataclass
+class YieldInfo:
+    """``result.timing.yield_info``: how the pod's own work went between the steps of a run (the pod's
+    ``timing.yield``). ``tick`` ticks given to the network and watchdog, ``mon_sleep`` sleeps to the next
+    monitor sample, ``served`` pings and ``sequence`` ``status``/``abort`` lines answered during the run,
+    ``busy`` other commands that had to wait (they are answered after the run), ``busy_kind`` the last
+    waiting command's kind (15 a command other than ping, 14 one on a sync run's own connection, 13 more
+    pings than one answer, 12 commands held aside, 1 a console line, 2 a cloud command, 3 a connection's
+    close, 4 to 10 a tunnel reset or an update step). ``serve_max_ns`` is the longest answer,
+    ``serve_parts_ns`` its parts (diagnostics: before it, taking it off the queue, handling it) and
+    ``head`` the first bytes of the last waiting command (diagnostics)."""
+
+    tick: int = 0
+    mon_sleep: int = 0
+    served: int = 0
+    busy: int = 0
+    busy_kind: int = 0
+    serve_max_ns: Optional[int] = None
+    serve_parts_ns: Optional[List[int]] = None
+    head: str = ""
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "YieldInfo":
+        parts = d.get("serve_parts_ns")
+        return cls(tick=int(d.get("tick", 0) or 0), mon_sleep=int(d.get("mon_sleep", 0) or 0),
+                   served=int(d.get("served", 0) or 0), busy=int(d.get("busy", 0) or 0),
+                   busy_kind=int(d.get("busy_kind", 0) or 0), serve_max_ns=_opt_int(d.get("serve_max_ns")),
+                   serve_parts_ns=[int(x) for x in parts] if isinstance(parts, list) else None,
+                   head=str(d.get("head", "") or ""))
+
+
+@dataclass
 class FpgaTiming:
     """``result.timing.fpga``: the FPGA clock of a run with hard steps. ``clk_hz`` is its rate (24 MHz),
     ``t0_ts`` where t0 falls on its counter (the scale of a step's ``fpga_ts``), ``ppm`` its rate
@@ -317,7 +382,9 @@ class FpgaTiming:
     in nanoseconds: the longest arm (``arm_ns``) and status read (``status_ns``), the least time left
     between an arm's end and its edge (``slack_ns``), the longest preparation of a step (``prep_ns``)
     and its checks alone (``check_ns``), and the least time between a hard step's status read and the
-    next hard step's arm (``gap_ns``). None when the pod did not report one."""
+    next hard step's arm (``gap_ns``). ``lead_min_ns`` is the least time from reaching a hard step to its
+    edge, at step ``lead_min_step``. ``broken`` (:class:`FpgaBroken`) is set only when a hard step did
+    not hold its plan. None when the pod did not report one."""
 
     clk_hz: int = 24_000_000
     t0_ts: Optional[int] = None
@@ -328,16 +395,22 @@ class FpgaTiming:
     prep_ns: Optional[int] = None
     check_ns: Optional[int] = None
     gap_ns: Optional[int] = None
+    lead_min_ns: Optional[int] = None
+    lead_min_step: Optional[int] = None
+    broken: Optional[FpgaBroken] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "FpgaTiming":
+        br = d.get("broken")
         ppm = d.get("ppm")
         return cls(clk_hz=int(d.get("clk_hz", 24_000_000) or 24_000_000), t0_ts=_opt_int(d.get("t0_ts")),
                    ppm=None if ppm is None or isinstance(ppm, bool) else float(ppm),
                    arm_ns=_opt_int(d.get("arm_ns")), status_ns=_opt_int(d.get("status_ns")),
                    slack_ns=_opt_int(d.get("slack_ns")), prep_ns=_opt_int(d.get("prep_ns")),
-                   check_ns=_opt_int(d.get("check_ns")), gap_ns=_opt_int(d.get("gap_ns")), raw=dict(d))
+                   check_ns=_opt_int(d.get("check_ns")), gap_ns=_opt_int(d.get("gap_ns")),
+                   lead_min_ns=_opt_int(d.get("lead_min_ns")), lead_min_step=_opt_int(d.get("lead_min_step")),
+                   broken=FpgaBroken.from_json(br) if isinstance(br, dict) else None, raw=dict(d))
 
 
 @dataclass
@@ -364,12 +437,28 @@ class SequenceTiming:
     #: its time from the decision instead of running late (its ``anchor`` says where the timeline was).
     late_decisions: int = 0
     late_decision_max: Optional[float] = None
+    #: Phase 5b: the timing misses that count for ``max_misses`` (a bounded step late past its bound, a hard
+    #: step off its plan), the run option's value when set, the executor's busy share of the body (percent),
+    #: the monitors total CPU time (ns) and how often the pod gave the network and the watchdog a tick
+    #: in a stretch of steps closer than 1.5 ms. None when the pod does not report one.
+    misses: Optional[int] = None
+    max_misses: Optional[int] = None
+    load_pct: Optional[float] = None
+    monitor_ns: Optional[int] = None
+    yields: Optional[int] = None
+    #: The pod's ``timing.yield`` (:class:`YieldInfo`); None when the pod does not report one.
+    yield_info: Optional[YieldInfo] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceTiming":
         fpga = d.get("fpga")
-        return cls(late_decisions=int(d.get("late_decisions", 0) or 0),
+        load = d.get("load_pct")
+        yi = d.get("yield")
+        return cls(yield_info=YieldInfo.from_json(yi) if isinstance(yi, dict) else None, misses=_opt_int(d.get("misses")), max_misses=_opt_int(d.get("max_misses")),
+                   load_pct=None if load is None or isinstance(load, bool) else float(load),
+                   monitor_ns=_opt_int(d.get("monitor_ns")), yields=_opt_int(d.get("yields")),
+                   late_decisions=int(d.get("late_decisions", 0) or 0),
                    late_decision_max=_sec(d.get("late_decision_max_us")), bounded_steps=int(d.get("bounded_steps", 0) or 0), hard_steps=int(d.get("hard_steps", 0) or 0),
                    fpga=FpgaTiming.from_json(fpga) if isinstance(fpga, dict) else None,
                    max_late=_sec(d.get("max_late_us")),
@@ -477,6 +566,178 @@ class StepsTruncated:
             for x in d.get("per_step") or [] if isinstance(x, dict)])
 
 
+def _fl(v: Any) -> Optional[float]:
+    return None if v is None or isinstance(v, bool) else float(v)
+
+
+def _floats(v: Any) -> List[float]:
+    return [float(x) for x in v or [] if isinstance(x, (int, float)) and not isinstance(x, bool)]
+
+
+@dataclass
+class MonitorStats:
+    """One ``monitor(...)`` of the run (``result.monitors``), as the pod counted it. Times are seconds since the
+    start of the body (t0). ``m`` is the monitor's index, ``on_fail`` is ``"fault"``, ``"abort"`` or
+    ``"safe_state"``. ``samples`` were taken between ``start`` and ``end``; ``violations`` of them found the
+    condition false (or a read failed: ``read_errors``). ``first_value``, ``min`` and ``max`` hold each read of the
+    condition (a GPIO read is 0 or 1, an ADC read volts). ``slipped`` samples ran after a timed step they fell
+    inside (``max_slip`` is the largest delay, ``max_gap`` the longest time between two samples). ``reaction`` is
+    the time from the violating sample to the first effect of ``safe_state`` when this monitor tripped it."""
+
+    m: int
+    line: int = 0
+    name: Optional[str] = None
+    every: Optional[float] = None
+    on_fail: str = "fault"
+    confirm: int = 1
+    start: Optional[float] = None
+    end: Optional[float] = None
+    samples: int = 0
+    violations: int = 0
+    read_errors: int = 0
+    first_violation: Optional[float] = None
+    first_value: List[float] = field(default_factory=list)
+    min: List[float] = field(default_factory=list)
+    max: List[float] = field(default_factory=list)
+    max_gap: Optional[float] = None
+    slipped: int = 0
+    max_slip: Optional[float] = None
+    tripped: bool = False
+    reaction: Optional[float] = None
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "MonitorStats":
+        name = d.get("name")
+        return cls(m=int(d.get("m", 0) or 0), line=int(d.get("line", 0) or 0),
+                   name=name if isinstance(name, str) else None, every=_sec(d.get("every_us")),
+                   on_fail=str(d.get("on_fail", "fault") or "fault"), confirm=int(d.get("confirm", 1) or 1),
+                   start=_sec(d.get("start_us")), end=_sec(d.get("end_us")), samples=int(d.get("samples", 0) or 0),
+                   violations=int(d.get("violations", 0) or 0), read_errors=int(d.get("read_errors", 0) or 0),
+                   first_violation=_sec(d.get("first_violation_us")), first_value=_floats(d.get("first_value")),
+                   min=_floats(d.get("min")), max=_floats(d.get("max")), max_gap=_sec(d.get("max_gap_us")),
+                   slipped=int(d.get("slipped", 0) or 0), max_slip=_sec(d.get("max_slip_us")),
+                   tripped=d.get("tripped") is True, reaction=_sec(d.get("reaction_us")), raw=dict(d))
+
+    def __str__(self) -> str:
+        label = f'"{self.name}" ' if self.name else ""
+        every = _fmt_time(self.every)
+        return (f"monitor {self.m} {label}(line {self.line}, every {every}, on_fail {self.on_fail}): "
+                f"{self.samples} samples, {self.violations} violations" + (", tripped" if self.tripped else ""))
+
+
+@dataclass
+class SafeStateReport:
+    """What ``safe_state`` did (``result.safe_state``; None when the run did not need it). ``reason`` is
+    ``"monitor"`` (``monitor`` says which), ``"link"``, ``"abort"``, ``"timeout"``, ``"max_duration"``,
+    ``"max_misses"`` or ``"fault"`` (``safe_state_on="any_fault"``). Times are seconds since t0: the
+    ``trigger`` that caused the trip, the ``first_effect`` of the safe state and the ``reaction`` between them.
+    ``ok`` is False when a step failed (``failed_steps``; the others still ran); ``ignored`` counts the
+    second and later trips, which only add to the count."""
+
+    reason: str = ""
+    monitor: Optional[int] = None
+    trigger: Optional[float] = None
+    first_effect: Optional[float] = None
+    reaction: Optional[float] = None
+    ok: bool = True
+    failed_steps: int = 0
+    ignored: int = 0
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "SafeStateReport":
+        return cls(reason=str(d.get("reason", "") or ""), monitor=_opt_int(d.get("monitor")),
+                   trigger=_sec(d.get("trigger_us")), first_effect=_sec(d.get("first_effect_us")),
+                   reaction=_sec(d.get("reaction_us")), ok=d.get("ok", True) is not False,
+                   failed_steps=int(d.get("failed_steps", 0) or 0), ignored=int(d.get("ignored", 0) or 0),
+                   raw=dict(d))
+
+    def __str__(self) -> str:
+        r = f"safe_state ran ({self.reason}"
+        if self.monitor is not None:
+            r += f" {self.monitor}"
+        r += f"), reaction {_fmt_time(self.reaction)}"
+        return r + ("" if self.ok else f", {self.failed_steps} step(s) failed")
+
+
+@dataclass
+class LinkReport:
+    """The run's link supervision (``result.link``). ``timeout`` is the heartbeat, seconds (None: off, only a
+    closed connection counts); ``last_seen`` when the last command arrived on the run's connection. ``lost`` is
+    None, ``"closed"`` (the connection closed) or ``"timeout"`` (no command for ``timeout`` seconds), ``lost_at``
+    when the pod noticed. A lost link trips ``safe_state`` (reason ``link``) and is a ``connection`` fault."""
+
+    timeout: Optional[float] = None
+    last_seen: Optional[float] = None
+    lost: Optional[str] = None
+    lost_at: Optional[float] = None
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "LinkReport":
+        ms = _fl(d.get("timeout_ms"))
+        lost = d.get("lost")
+        return cls(timeout=ms / 1000.0 if ms else None, last_seen=_sec(d.get("last_seen_us")),
+                   lost=lost if isinstance(lost, str) else None, lost_at=_sec(d.get("lost_us")), raw=dict(d))
+
+
+@dataclass
+class MaxDurationEntry:
+    """One output with a ``max_duration`` that was set during the run (``result.max_duration``). ``output`` is
+    ``"LA13"``, ``"dac:cal1"``, ``"rail:5v"`` or ``"current_out"``; ``limit`` the allowed time, ``set`` when the
+    timer started and ``reset`` when the pod put the output back (seconds since t0). ``expired`` is True when
+    the limit ran out (a ``max_duration`` fault, then ``safe_state``), ``at_run_end`` when the run ended with the
+    output still timed and the pod put it back; ``late`` how long after the expiry the reset took effect and
+    ``reset_ok`` whether it worked."""
+
+    i: int
+    line: int = 0
+    output: str = ""
+    limit: Optional[float] = None
+    set: Optional[float] = None
+    reset: Optional[float] = None
+    late: Optional[float] = None
+    expired: bool = False
+    at_run_end: bool = False
+    reset_ok: bool = True
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "MaxDurationEntry":
+        return cls(i=int(d.get("i", 0) or 0), line=int(d.get("line", 0) or 0), output=str(d.get("output", "") or ""),
+                   limit=_sec(d.get("limit_us")), set=_sec(d.get("set_us")), reset=_sec(d.get("reset_us")),
+                   late=_sec(d.get("late_us")), expired=d.get("expired") is True, at_run_end=d.get("at_run_end") is True,
+                   reset_ok=d.get("reset_ok", True) is not False, raw=dict(d))
+
+
+@dataclass
+class PlannedMonitor:
+    """A monitor in the offline plan (``Timeline.monitors``): its read (``"gpio"`` or ``"adc"``), ``every``, the
+    pod time one sample costs (``cost``), its share of the executor (``load_pct``), ``on_fail``, ``confirm`` and
+    its ``scope`` (``"body"`` or ``"block"``)."""
+
+    m: int
+    line: int = 0
+    name: Optional[str] = None
+    read: str = "gpio"
+    every: Optional[float] = None
+    cost: Optional[float] = None
+    load_pct: Optional[float] = None
+    on_fail: str = "fault"
+    confirm: int = 1
+    scope: str = "body"
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "PlannedMonitor":
+        name = d.get("name")
+        return cls(m=int(d.get("m", 0) or 0), line=int(d.get("line", 0) or 0),
+                   name=name if isinstance(name, str) else None, read=str(d.get("read", "gpio") or "gpio"),
+                   every=_sec(d.get("every_us")), cost=_sec(d.get("cost_us")), load_pct=_fl(d.get("load_pct")),
+                   on_fail=str(d.get("on_fail", "fault") or "fault"), confirm=int(d.get("confirm", 1) or 1),
+                   scope=str(d.get("scope", "body") or "body"))
+
+
 @dataclass
 class SequenceResult:
     """The outcome of calling an ``@on_pod`` function or leaving a ``with bp.sequence()`` block.
@@ -518,6 +779,13 @@ class SequenceResult:
     steps_truncated: Optional["StepsTruncated"] = None
     #: Control flow: how many occurrences at the end of the list did not fit in the pod's reply (0 normally).
     steps_cut: int = 0
+    #: Phase 5b (pod firmware with ``sequence_safety``): each ``monitor``'s counts and times, what ``safe_state`` did
+    #: (None when it did not run), the link supervision, and the outputs that had a ``max_duration``. Empty or None
+    #: for a program without them.
+    monitors: List["MonitorStats"] = field(default_factory=list)
+    safe_state: Optional["SafeStateReport"] = None
+    link: Optional["LinkReport"] = None
+    max_duration: List["MaxDurationEntry"] = field(default_factory=list)
     #: Where t0's edge falls on the FPGA's counter (the scale of a step's ``fpga_ts``), for a ``start_on`` run that saw it.
     t0_edge_fpga_ts: Optional[int] = None
     #: Measured runs: the capture the pod took during the run (traces with t0), None without ``capture=``.
@@ -550,7 +818,13 @@ class SequenceResult:
         timing, trig, mark = doc.get("timing"), doc.get("trigger_out"), doc.get("mark_steps")
         cap, so = doc.get("capture"), doc.get("start_on")
         trunc = doc.get("steps_truncated")
-        return cls(steps_truncated=StepsTruncated.from_json(trunc) if isinstance(trunc, dict) else None,
+        ss, lk = doc.get("safe_state"), doc.get("link")
+        return cls(monitors=[MonitorStats.from_json(x) for x in doc.get("monitors") or [] if isinstance(x, dict)],
+                   safe_state=SafeStateReport.from_json(ss) if isinstance(ss, dict) else None,
+                   link=LinkReport.from_json(lk) if isinstance(lk, dict) else None,
+                   max_duration=[MaxDurationEntry.from_json(x) for x in doc.get("max_duration") or []
+                                 if isinstance(x, dict)],
+                   steps_truncated=StepsTruncated.from_json(trunc) if isinstance(trunc, dict) else None,
                    steps_cut=int(doc.get("steps_cut", 0) or 0), t0_source=str(doc.get("t0_source", "timer") or "timer"),
                    start_on=StartOn.from_json(so) if isinstance(so, dict) else None,
                    t0_edge_fpga_ts=_opt_int(doc.get("t0_edge_fpga_ts")), capture=SequenceCapture.from_json(cap) if isinstance(cap, dict) else None,
@@ -621,7 +895,7 @@ class SequenceResult:
             rows.append(row)
         right = tuple(n for n, h in enumerate(head) if h in _RIGHT_COLUMNS)
         text = _table(rows, right=right)
-        text += self._flow_notes()
+        text += self._flow_notes() + self._safety_notes()
         return (self._t0_line() + "\n" + text) if self.start_on is not None else text
 
     def _flow_notes(self) -> str:
@@ -644,6 +918,22 @@ class SequenceResult:
         if tm is not None and tm.late_decisions:
             out += (f"\n{tm.late_decisions} decisions came late and moved the timeline (the largest by "
                     f"{_fmt_time(tm.late_decision_max)}); the next step kept its time from the decision.")
+        return out
+
+    def _safety_notes(self) -> str:
+        """The lines under the table about monitors, ``safe_state``, the link and ``max_duration`` outputs."""
+        out = ""
+        for mon in self.monitors:
+            out += f"\n{mon}"
+            if mon.tripped and mon.first_violation is not None:
+                out += f"; first violation at {_fmt_time(mon.first_violation)}"
+        if self.safe_state is not None:
+            out += f"\n{self.safe_state}"
+        if self.link is not None and self.link.lost:
+            out += f"\nlink lost ({self.link.lost}) at {_fmt_time(self.link.lost_at)}"
+        for md in self.max_duration:
+            what = "expired" if md.expired else ("put back at the run's end" if md.at_run_end else "cleared in time")
+            out += f"\nmax_duration {md.output} (line {md.line}, {_fmt_time(md.limit)}): {what}"
         return out
 
     def _t0_line(self) -> str:
@@ -804,6 +1094,10 @@ def _plan_note(s: "PlannedStep") -> str:
         notes.append("after the edge, at its reaction time")
     if s.after_decision:
         notes.append("after the decision (at least 20 us, moved later)")
+    if s.max_duration:
+        notes.append(f"max_duration {_fmt_time(s.max_duration)}")
+    if s.section == "safe_state":
+        notes.append("runs from the trip")
     if s.loops:
         notes.append(f"in {s.loops} loop{'s' if s.loops != 1 else ''}")
     return "; ".join(notes)
@@ -913,6 +1207,9 @@ class PlannedStep:
     #: Control flow: how many loops (``for`` or ``while``) are around the step. A planned step is one entry
     #: however often the loops run it; its time is that of the first pass.
     loops: int = 0
+    #: A step with ``max_duration=``: the limit, seconds. A ``safe_state`` step (``section == "safe_state"``)
+    #: has ``level`` and ``resource`` as it would run from the trip.
+    max_duration: Optional[float] = None
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "PlannedStep":
@@ -924,7 +1221,7 @@ class PlannedStep:
                    refusal=str(d.get("refusal", "") or ""), request=dict(req) if isinstance(req, dict) else {},
                    level=str(d.get("level", "") or ""), resource=str(d.get("resource", "") or ""),
                    effect=_sec(d.get("effect_us")), conflict_with=_opt_int(d.get("conflict_with")),
-                   chained=bool(d.get("chained", False)),
+                   chained=bool(d.get("chained", False)), max_duration=_sec(d.get("max_duration_us")),
                    wait=_plan_wait(d.get("wait")), loops=_opt_int(d.get("loops")) or 0,
                    after_edge=d.get("after_edge") is True, after_decision=d.get("after_decision") is True)
 
@@ -939,11 +1236,16 @@ class Timeline:
     flow: List["FlowStep"] = field(default_factory=list)
     #: Where the body ends, seconds (a trailing ``sleep`` counts); None when the engine did not say.
     total: Optional[float] = None
+    #: The program's monitors (what each costs, its share of the pod) and their total load, percent of the
+    #: executor (the pod refuses more than 40).
+    monitors: List["PlannedMonitor"] = field(default_factory=list)
+    monitor_load_pct: Optional[float] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, doc: Mapping[str, Any]) -> "Timeline":
-        return cls(steps=[PlannedStep.from_json(s) for s in doc.get("steps") or [] if isinstance(s, dict)],
+        return cls(monitors=[PlannedMonitor.from_json(m) for m in doc.get("monitors") or [] if isinstance(m, dict)],
+                   monitor_load_pct=_fl(doc.get("monitor_load_pct")), steps=[PlannedStep.from_json(s) for s in doc.get("steps") or [] if isinstance(s, dict)],
                    refusals=[r for r in doc.get("refusals") or [] if isinstance(r, dict)],
                    flow=[FlowStep.from_json(f) for f in doc.get("flow") or [] if isinstance(f, dict)],
                    total=_sec(doc.get("total_us")), raw=dict(doc))
@@ -957,7 +1259,8 @@ class Timeline:
 
     def __str__(self) -> str:
         rows = [("step", "line", "section", "command", "level", "resource", "planned", "effect")]
-        noted = any(s.wait or s.after_edge or s.after_decision or s.loops for s in self.steps)
+        noted = any(s.wait or s.after_edge or s.after_decision or s.loops or s.max_duration or s.section == "safe_state"
+                    for s in self.steps)
         if noted:
             rows[0] += ("note",)
         for s in self.steps:
@@ -970,6 +1273,13 @@ class Timeline:
         shown = [f for f in self.flow if f.kind in ("loop", "deadline", "branch")]
         if shown:
             text += "\nflow (a planned step is listed once, at its first pass):\n" + "\n".join(f"  {f}" for f in shown)
+        for m in self.monitors:
+            who = f' "{m.name}"' if m.name else ""
+            text += (f"\nmonitor {m.m}{who} (line {m.line}): {m.read} read every {_fmt_time(m.every)}, "
+                     f"{m.load_pct:g} % of the pod, on_fail {m.on_fail}" if m.load_pct is not None else
+                     f"\nmonitor {m.m}{who} (line {m.line}): {m.read} read every {_fmt_time(m.every)}, on_fail {m.on_fail}")
+        if self.monitors and self.monitor_load_pct is not None:
+            text += f"\nmonitors together: {self.monitor_load_pct:g} % of the pod (at most 40)"
         for r in self.refusals:
             text += f"\nrefused: line {r.get('line', '?')}: {r.get('message', '')}"
         return text

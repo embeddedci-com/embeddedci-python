@@ -56,7 +56,7 @@ from ..errors import (
     firmware_error,
 )
 from ..protocol import encode_request, parse_reply, raise_for_status
-from .base import RawLink, Transport, request_timeout
+from .base import RawLink, Transport, request_timeout, resend_safe
 from . import tls as _tls
 
 _log = logging.getLogger(__name__)
@@ -638,7 +638,9 @@ class TcpTransport(Transport):
         Pipelined: a thread sends under the send lock, takes the next ticket, and waits only for
         its own reply (the pod answers a connection's requests in order). A connection the pod
         closed is dialed again before a send when nothing is in flight; a reused connection lost
-        before any reply byte, with no other request in flight, is dialed again once."""
+        before any reply byte, with no other request in flight, is dialed again once, but only
+        a command that is safe to repeat (:func:`resend_safe`) is sent again: a request line the
+        send failed on never reached the pod whole, so that case is retried for every command."""
         line = self._encode(req)
         try:
             return self._command_kept_pipelined(req, timeout, line)
@@ -720,7 +722,14 @@ class TcpTransport(Transport):
             except ConnectionClosedError as exc:
                 self._break_cmd_sock(gen)
                 if attempt == 0 and reused and alone and getattr(exc, "_bp_reply_bytes", 0) == 0:
-                    continue
+                    if resend_safe(req):
+                        continue
+                    # The pod may have run it (a `sequence` run ran twice on the bench): never
+                    # send it again, and say so.
+                    raise ConnectionClosedError(
+                        f"{req.get('cmd')}: the connection was lost before the reply, and the "
+                        f"command may have run on the pod. It was not sent again; check the pod "
+                        f"state, then repeat it if needed ({exc})") from exc
                 raise
             except BaseException:
                 self._break_cmd_sock(gen)   # a timeout or a bad reply leaves it out of step

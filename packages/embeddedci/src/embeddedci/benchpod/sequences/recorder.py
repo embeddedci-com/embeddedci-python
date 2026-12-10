@@ -76,20 +76,22 @@ class SequenceRecorder:
     """The object ``bp.sequence()`` returns (a context manager). Options as on
     :func:`~embeddedci.benchpod.on_pod`: ``faults``, ``timeout`` (seconds), ``async_``, and the
     timing options ``require``, ``trigger_out``, ``mark_steps``, ``allow_overlap``, ``start_on`` and
-    ``start_timeout``."""
+    ``start_timeout``, and the safety options ``safe_state_on`` and ``link_timeout``."""
 
     def __init__(self, pod: Any, *, faults: Optional[Mapping[str, Any]] = None,
                  timeout: Optional[float] = None, async_: Optional[bool] = None,
                  require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
                  allow_overlap: Optional[bool] = None, capture: Any = None, start_on: Any = None,
-                 start_timeout: Optional[float] = None) -> None:
+                 start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
+                 link_timeout: Any = "auto") -> None:
         from . import faults as _f
 
         _f.parse_faults(faults)
         #: The timing options sent with the run, as the pod takes them.
         self.options = run_options(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
                                    allow_overlap=allow_overlap, start_on=start_on,
-                                   start_timeout=start_timeout)
+                                   start_timeout=start_timeout, safe_state_on=safe_state_on,
+                                   link_timeout=link_timeout)
         #: The run's capture (``capture=``), a CaptureSpec or None.
         self.capture = parse_capture(capture)
         self._pod = pod
