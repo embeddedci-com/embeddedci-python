@@ -4,6 +4,10 @@
 
 Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
 
+- A reused connection that the pod drops before any reply byte is no longer resent for commands that
+  drive hardware (a `sequence` run ran twice on the bench). Only read-only commands (`status`,
+  `ping`, `sequence` `status`/`result`/`compile`, ...) are sent again; any other command raises
+  `ConnectionClosedError` saying it may have run.
 - `@on_pod`: a Python function that runs on the pod, on the pod's own clock. Calling it compiles it
   on the pod (cached per connection), runs it, applies the fault policy and returns a
   `SequenceResult` with the steps (`planned`, `issued`, `late`), faults, checks and a text
