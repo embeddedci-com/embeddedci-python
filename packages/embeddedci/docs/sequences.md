@@ -139,7 +139,7 @@ and can be imported from `embeddedci.benchpod`. They exist so editors and linter
 calling one outside a sequence raises an error that points to `@on_pod`. (`import *` does not
 import them, so it does not shadow your own `s`, `V` or `check`.)
 
-`import`, `class`, `lambda`, `time.sleep`, a `while` outside `with deadline(...)` and a name that is not a
+`import`, `class`, `lambda`, `time.sleep`, two statements on one line (`a(); b()`: "expected the end of the line, found `;`"), a `while` outside `with deadline(...)` and a name that is not a
 parameter or assigned are compile errors. A few commands run at the `bounded` timing level (see
 [Timing levels](#timing-levels)); every other command runs whole at its deadline. Before anything
 moves the pod checks every step against the same gates a single command meets (tier, leases,

@@ -25,6 +25,7 @@ import base64
 import hashlib
 import inspect
 import json
+import re
 import textwrap
 import warnings
 from dataclasses import dataclass, field
@@ -399,13 +400,32 @@ class OnPodFunction:
 
     def check(self) -> SequenceInfo:
         """Compile with the sequence engine, without a pod: raises :class:`SequenceCompileError` at
-        the bad line, returns the parameters and step count. Needs ``pip install
+        the bad line, returns the parameters and step count. A program with tasks is also planned with its default
+        arguments, so two cursors sharing a pin raise :class:`SequenceResourceError` (BP0114) as on the pod (pins named in the wiring profile need ``timeline(wiring=...)``). Needs ``pip install
         'embeddedci[sequences]'``."""
         __tracebackhide__ = True
         doc = load_engine().compile(self._program.source, self._program.line_offset)
         _raise_if_error(doc, self._program)
+        if re.search(r"\bwith\s+task\(", self._program.source):
+            self._check_resources()
         return SequenceInfo(params=[p for p in doc.get("params") or [] if isinstance(p, dict)],
                             steps=int(doc.get("steps") or 0), prog_bytes=int(doc.get("prog_bytes") or 0))
+
+    def _check_resources(self) -> None:
+        """Two cursors sharing a pin, bus or rail (BP0114) is found by the planner, so ``check()`` plans the
+        program with its default arguments (a required parameter or a name only the wiring knows skips this)."""
+        __tracebackhide__ = True
+        try:
+            arguments = self._program.bind((), {})
+            doc = load_engine().plan(self._program.source, arguments, {}, {})
+        except Exception:
+            return
+        if doc.get("ok") is False and doc.get("code") == RESOURCE_SHARED:
+            shift = self._program.line_offset
+            doc = {**doc, "line": int(doc.get("line") or 0) + shift}
+            if doc.get("other_line"):
+                doc["other_line"] = int(doc["other_line"]) + shift
+            _raise_if_error(doc, self._program)
 
     def timeline(self, *args: Any, wiring: Any = None, **kwargs: Any) -> Timeline:
         """The planned steps and times for these arguments, without a pod (the arguments are those
