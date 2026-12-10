@@ -140,19 +140,6 @@ def safe_state() -> Any:
     _only_on_the_pod("safe_state")
 
 
-def task(name: Optional[str] = None, join: bool = False) -> Any:
-    """``with task(name="heartbeat", join=True):`` runs a block of the body on its own cursor, next to the
-    body, with its own times: the body goes on after the block at once, and ``at()`` inside counts from the
-    task's start. It goes at the top level of the body (not in a loop, a branch or another block; at most 3 a
-    sequence); ``name`` (1 to 23 characters) names it in the result and in errors. A task ends at its last
-    step, or when the body ends: ``join=True`` makes the body wait for it, otherwise it is cancelled. A fault
-    in the body or in a task (a failed check, a wait timeout, a step error) stops every cursor. Two cursors
-    may not use the same resource while both run (``BP0114``): one writer per LA pin, one cursor a bus, a
-    rail, the DAC path. ``monitor()`` inside a task and ``mark_steps`` with tasks are not supported yet. Needs
-    pod firmware with ``sequence_tasks``."""
-    _only_on_the_pod("task")
-
-
 def monitor(condition: Any, every: Optional[float] = None, on_fail: str = "fault", confirm: int = 1,
             name: Optional[str] = None) -> Any:
     """``monitor(bp.gpio("ESTOP").read() == 1, every=100 * us, on_fail="safe_state")`` checks ``condition``
@@ -166,3 +153,16 @@ def monitor(condition: Any, every: Optional[float] = None, on_fail: str = "fault
     ``"safe_state"`` (the body stops, ``safe_state`` then ``finally`` run). At most 4 monitors. Needs pod
     firmware with ``sequence_safety``."""
     _only_on_the_pod("monitor")
+
+
+def task(name: Optional[str] = None, join: bool = False) -> Any:
+    """``with task(name="heartbeat", join=True):`` runs a block of the body on its own cursor, next to the
+    body, with its own times: the body goes on after the block at once, and ``at()`` inside counts from the
+    task's start. It goes at the top level of the body (not in a loop, a branch or another block; at most 3 a
+    sequence); ``name`` (1 to 23 characters) names it in the result and in errors. A task ends at its last
+    step, or when the body ends: ``join=True`` makes the body wait for it, otherwise it is cancelled. A fault
+    in the body or in a task (a failed check, a wait timeout, a step error) stops every cursor. Two cursors
+    may not use the same resource while both run (``BP0114``): one writer per LA pin, one cursor a bus, a
+    rail, the DAC path. ``monitor()`` inside a task and ``mark_steps`` with tasks are not supported yet. Needs
+    pod firmware with ``sequence_tasks``."""
+    _only_on_the_pod("task")
