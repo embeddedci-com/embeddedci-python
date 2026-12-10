@@ -3922,12 +3922,29 @@ def _capture_row(cap: Any) -> "m.SequenceCaptureRow":
         read_error=cap.read_error)
 
 
+_ERROR_TITLES = {"SequenceScheduleError": "schedule conflict", "SequenceLevelError": "timing level not met",
+                 "SequenceResourceError": "shared resource", "SequenceCompileError": "compile error"}
+
+
 def _sequence_error(message: str, line: int = 0, col: int = 0, fix: str = "",
-                    kind: str = "SequenceCompileError") -> ToolError:
-    """A compile error as a tool error: where it is in `source`, what is wrong and what to do.
+                    kind: str = "SequenceCompileError", code: str = "") -> ToolError:
+    """A compile error as a tool error: the BP code when there is one, where it is in `source`, what is wrong and
+    what to do (the catalog's MCP fix for the code beats a generic one).
     `kind` is the SDK class: SequenceScheduleError and SequenceLevelError are program errors at a step's line too."""
     where = (f"line {line}" + (f", column {col}" if col else "")) if line else "source"
-    text = f"{kind}: {where}: {message}"
+    bp = code if code[:2].upper() == "BP" else ""
+    if bp:
+        try:
+            from embeddedci.benchpod.errors import error_catalog
+            mcp_fix = ((error_catalog().get("codes", {}).get(bp.upper()) or {}).get("fix") or {}).get("mcp")
+            if mcp_fix and not fix:
+                fix = str(mcp_fix)
+        except Exception:  # pragma: no cover - a catalog that cannot be read adds no fix
+            pass
+        head = f"{bp.upper()} {_ERROR_TITLES.get(kind, kind)}, {where}"
+    else:
+        head = f"{kind}: {where}"
+    text = f"{head}: {message}"
     return ToolError(f"{text}. Fix: {fix}" if fix else text)
 
 
@@ -3944,7 +3961,7 @@ def _sequence_function(source: str, **options: Any) -> Any:
         raise _sequence_error(exc.msg or "invalid syntax", exc.lineno or 0, exc.offset or 0,
                               "write one def, optionally with @on_pod above it") from exc
     except SequenceCompileError as exc:
-        raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
+        raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__, getattr(exc, "code", "")) from exc
 
 
 async def _call_abortable(ctx: Optional[Context], label: str, fn: Callable[[], T]) -> T:
@@ -4041,13 +4058,15 @@ async def run_sequence(
         "for over 60 us is always refused."))] = False,
     capture: CaptureArg = None,
     safe_state_on: SafeStateOn = None,
-    link_timeout: LinkTimeout = None,
+    link_timeout_s: LinkTimeout = None,
     start_on: StartOn = None,
     start_timeout_s: StartTimeout = None,
     steps: Annotated[Literal["problems", "all", "none"], Field(description=(
         "Which steps come back in `steps`: problems (default: a failed or faulted step, a wait, a step late past its "
         "level's bound), all, or none. The text `table` always lists every step."))] = "problems",
-    checks: Annotated[Optional[List[m.SequenceCheckSpec]], Field(description=(
+    detail: Annotated[Literal["normal", "debug"], Field(description=(
+        "debug adds the executor's own numbers (FPGA lead and slack, yield counters); the default leaves them out."))] = "normal",
+    capture_checks: Annotated[Optional[List[m.SequenceCheckSpec]], Field(description=(
         "Checks evaluated on the capture after the run (needs `capture`): assert_timing (tol), stays_in "
         "(signal, lo, hi, during, strictness), settles_within (signal, target, tol, within, after), "
         "responds_within (signal, edge, within, after) and cycle_time (signal, period, tol, during). "
@@ -4079,14 +4098,14 @@ async def run_sequence(
         from embeddedci.benchpod.sequences import SequenceCompileError, SequenceFaultError
 
         pod = SESSION.require()
-        if checks and not capture:
-            raise ToolError("invalid argument: checks need capture (true or an object): they are evaluated on "
+        if capture_checks and not capture:
+            raise ToolError("invalid argument: capture_checks need capture (true or an object): they are evaluated on "
                             "the capture the pod takes during the run")
         run_options: Dict[str, Any] = {}
         if safe_state_on is not None:
             run_options["safe_state_on"] = safe_state_on
-        if link_timeout is not None:
-            run_options["link_timeout"] = link_timeout
+        if link_timeout_s is not None:
+            run_options["link_timeout"] = link_timeout_s
         if start_on is not None:
             run_options["start_on"] = start_on
         if start_timeout_s is not None:
@@ -4103,18 +4122,42 @@ async def run_sequence(
                     result = fn(pod, **(args or {}))
                 except SequenceFaultError as exc:  # fail or retry exhausted: the result is still the answer
                     result = exc.result
-                for spec in checks or []:
+                for spec in capture_checks or []:
                     _evaluate_check(result, spec)
         except SequenceCompileError as exc:
-            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
+            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__, getattr(exc, "code", "")) from exc
         notes = [str(w.message) for w in caught if type(w.message).__name__ == "BenchPodFaultWarning"]
-        return seq_render.render_run(
+        rendered = seq_render.render_run(
             result, notes, None if result.capture is None else _capture_row(result.capture),
             [m.SequenceCheckOutcome(check=c.name, signal=c.signal, status=c.status, measured=c.measured,
                                     expected=c.expected, message=c.message, at_us=_us(c.at))
              for c in result.capture_checks], steps=steps)
+        if detail != "debug":
+            seq_render.drop_debug(rendered)
+        return rendered
 
     return await _call_abortable(ctx, "running the sequence", op)
+
+
+def _simulate_for_check(fn: Any, pod: Any, wiring: Any, plan_args: Dict[str, Any], simulate: Dict[str, Any]) -> Dict[str, Any]:
+    """The program run on the SDK's model of the pod, rendered like a run result (a dict)."""
+    import warnings
+
+    from embeddedci.benchpod.sequences import SequenceFaultError, SequenceSimulationError
+
+    unknown = sorted(set(simulate) - {"inputs", "replies"})
+    if unknown:
+        raise ToolError(f"invalid argument: simulate takes inputs and replies, not {', '.join(unknown)}")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            result = fn.simulate(wiring=wiring, inputs=simulate.get("inputs"), replies=simulate.get("replies"),
+                                 **plan_args)
+        except SequenceFaultError as exc:
+            result = exc.result
+        except SequenceSimulationError as exc:
+            raise _sequence_error(str(exc), getattr(exc, "line", 0) or 0, 0, "", "SequenceSimulationError") from exc
+    return seq_render.render_run(result, [], None, [], steps="problems").model_dump(mode="json")
 
 
 def _capture_window(fn: Any, tl: Any, wiring: Any, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -4148,6 +4191,13 @@ async def check_sequence(
     capture: CaptureArg = None,
     start_on: StartOn = None,
     start_timeout_s: StartTimeout = None,
+    simulate: Annotated[Optional[Dict[str, Any]], Field(description=(
+        "Also run the program on a model of the pod, without a pod: {'inputs': {...}, 'replies': {...}} as for the "
+        "SDK's fn.simulate(): pin and ADC values over time, UART bytes, CAN frames. The result is `simulated`, a "
+        "run result. Use it to try the branches and waits of a program before it touches the bench. A missing input "
+        "comes back as a tool error naming it."))] = None,
+    detail: Annotated[Literal["normal", "debug"], Field(description=(
+        "debug adds the JSON command of every planned step and the program size; the default leaves them out."))] = "normal",
 ) -> m.SequenceCheckResult:
     """Compile a timed sequence without running it: the check to make before run_sequence. It moves nothing and
     needs no pod when the sequence engine is installed (it comes with embeddedci-mcp).
@@ -4196,14 +4246,18 @@ async def check_sequence(
                 wiring = getattr(pod, "_wiring", None)
                 tl = fn.plan(wiring=wiring, **plan_args)
                 window = _capture_window(fn, tl, wiring, plan_args) if capture else None
+                simulated = None
+                if simulate is not None:
+                    simulated = _simulate_for_check(fn, pod, wiring, plan_args, simulate)
                 return m.SequenceCheckResult(
                     ok=True, engine="offline", planned=True, params=info.params, steps=info.steps,
-                    prog_bytes=info.prog_bytes, duration_us=_us(tl.duration), refusals=tl.refusals,
+                    prog_bytes=info.prog_bytes if detail == "debug" else 0, duration_us=_us(tl.duration),
+                    refusals=tl.refusals, simulated=simulated,
                     table=str(tl), capture_window=window,
                     monitors=seq_render.plan_monitors(tl), monitor_load_pct=tl.monitor_load_pct,
                     flow=seq_render.plan_flow(tl), tasks=seq_render.plan_tasks(tl),
                     possible_conflicts=seq_render.plan_conflicts(tl),
-                    plan=[seq_render.plan_step(s) for s in tl.steps])
+                    plan=[seq_render.plan_step(s, detail == "debug") for s in tl.steps])
             if not SESSION.connected:
                 raise ToolError(f"EngineUnavailableError: {engine_error} Or connect to a pod and call "
                                 "check_sequence again: the pod compiles it with a dry run.")
@@ -4216,14 +4270,14 @@ async def check_sequence(
                     _require_sequences(pod)
                     reply = SequenceWire(pod).compile(fn.source, dry_run=True)
             except WireCompileError as exc:
-                raise _sequence_error(exc.message, exc.line, exc.col, exc.fix) from exc
+                raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, code=getattr(exc, "code", "")) from exc
             note = "compiled on the connected pod (dry run); the sequence engine is not installed"
             if args is not None:
                 note += ", so there is no planned timeline"
             return m.SequenceCheckResult(ok=True, engine="pod", params=reply.params, steps=reply.steps,
                                          prog_bytes=reply.prog_bytes, note=note)
         except SequenceCompileError as exc:
-            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__) from exc
+            raise _sequence_error(exc.message, exc.line, exc.col, exc.fix, type(exc).__name__, getattr(exc, "code", "")) from exc
 
     return await _call(op, lock=False)
 
