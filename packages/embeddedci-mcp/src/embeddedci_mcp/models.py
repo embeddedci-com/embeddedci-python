@@ -1277,7 +1277,7 @@ class SequenceStepRow(BaseModel):
     effect_us: Optional[float] = Field(None, description="Bounded steps: when the change reached the pin, microseconds after the body began.")
     masked_us: Optional[float] = Field(None, description="Bounded steps: how long the pod kept interrupts off for the step's write, microseconds.")
     late_ns: Optional[int] = Field(None, description="Bounded steps: how late the write started, nanoseconds (late_us at a finer resolution).")
-    conflict_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
+    overlapped_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
     trigger: bool = Field(False, description="True for a trigger_out step.")
     chained: bool = Field(False, description="True when the step had no sleep or at before it and the pod moved it after the previous step on its resource (planned_us is the moved time).")
     measured_us: Optional[float] = Field(None, description="Measured runs (capture): when the step's effect was seen in the capture, microseconds after the body began; null when nothing matched or the command is not on a captured pin.")
@@ -1297,7 +1297,7 @@ class SequenceStepRow(BaseModel):
     guarantee_broken: bool = Field(False, description="A hard step that was off its plan by more than one FPGA clock (84 ns), deferred, collided or not applied as armed.")
     data: Any = Field(None, description="A read's value ({'value': 1.6}) or the reply of a call, per occurrence; null for other steps.")
     task: int = Field(0, description="Tasks: 0 for a step of the body, else the number (1 to 3) of the `with task(...)` it belongs to (see `tasks`). Its times are on the body's clock too; its section is body.")
-    collided_with: Optional[Dict[str, int]] = Field(None, description="Tasks: {'task': N, 'i': step} when this step had to wait for another cursor's step (task 0 is the body) because both needed the pod at once; null otherwise.")
+    waited_for: Optional[Dict[str, int]] = Field(None, description="Tasks: {'task': N, 'i': step} when this step had to wait for another cursor's step (task 0 is the body) because both needed the pod at once; null otherwise.")
 
 
 class SequenceTaskRow(BaseModel):
@@ -1535,7 +1535,7 @@ class SequencePlanStep(BaseModel):
     level: str = Field("", description="The timing level the step runs at by its command: bounded or best_effort (the pod can downgrade a bounded step when its pin's state is unknown before the run). Empty for setup and finally steps.")
     resource: str = ""
     effect_us: Optional[float] = Field(None, description="Bounded steps: when the change reaches the pin, microseconds after the body began.")
-    conflict_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
+    overlapped_with: Optional[int] = Field(None, description="With allow_overlap: the step this one collides with.")
     chained: bool = Field(False, description="True when the step was moved after the previous one (no sleep or at before it); planned_us is the moved time.")
     loops: int = Field(0, description="Control flow: how many loops are around the step. A looped step is one entry, at the time of its first pass.")
     after_edge: bool = Field(False, description="Planned closer to a wait's edge than the reaction time and moved to it.")
@@ -1572,7 +1572,7 @@ class SequencePossibleConflict(BaseModel):
     i: int = Field(description="A step of one cursor...")
     task: int = Field(description="...and its task (0 is the body)...")
     other: int = Field(description="...that may meet this step...")
-    other_task: int = Field(description="...of this task (0 is the body) at run time. The later one waits and its result has collided_with; require='hard' refuses the pair (BP0111).")
+    other_task: int = Field(description="...of this task (0 is the body) at run time. The later one waits and its result has waited_for; require='hard' refuses the pair (BP0111).")
 
 
 class SequenceFlowRow(BaseModel):
@@ -1604,6 +1604,6 @@ class SequenceCheckResult(BaseModel):
     monitor_load_pct: Optional[float] = Field(None, description="The monitors' total share of the pod, percent (the pod refuses more than 40).")
     flow: List[SequenceFlowRow] = Field(default_factory=list, description="With `args`: the program's loops, decisions, deadlines and waits.")
     tasks: List[SequencePlanTask] = Field(default_factory=list, description="With `args`: each `with task(...)` with its planned start and end.")
-    conflicts_possible: List[SequencePossibleConflict] = Field(default_factory=list, description="With `args`: pairs of steps of two cursors the planner cannot place (after a wait, a decision or a later loop pass) that may need the pod at the same time at run time.")
+    possible_conflicts: List[SequencePossibleConflict] = Field(default_factory=list, description="With `args`: pairs of steps of two cursors the planner cannot place (after a wait, a decision or a later loop pass) that may need the pod at the same time at run time.")
     table: str = Field("", description="The timeline as a text table.")
     note: str = Field("", description="What was not done and why (for example no timeline without wasmtime).")

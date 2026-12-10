@@ -217,7 +217,7 @@ def test_check_and_timeline_use_the_engine(monkeypatch, engine):
         bp.gpio("A").high()
         sleep(width)
 
-    info = f.check()
+    info = f.compile()
     assert info.steps == 2 and info.params == []
 
     class Plan:
@@ -230,12 +230,12 @@ def test_check_and_timeline_use_the_engine(monkeypatch, engine):
                                           {"i": 1, "line": f.line_offset + 4, "cmd": "gpio.low", "sec": "body", "planned_us": 2000}],
                     "refusals": [{"line": 9, "message": "too slow"}]}
     monkeypatch.setattr(core, "load_engine", lambda: Plan())
-    tl = f.timeline(0.002)
+    tl = f.plan(0.002)
     assert [s.planned for s in tl.steps] == [0.0, 0.002] and tl.duration == 0.002
-    assert "gpio.low" in str(tl) and "2.000 ms" in str(tl) and "refused: line 9: too slow" in str(tl)
+    assert "gpio.low" in str(tl) and "2 ms" in str(tl) and f"refused: line {f.line_offset + 9}: too slow" in str(tl)
     import traceback
     with pytest.raises(SequenceCompileError) as ei:
-        f.check()
+        f.compile()
     assert ei.value.line == f.line_offset + 2 and "do y" in str(ei.value)
     assert traceback.extract_tb(ei.value.__traceback__)[-1].filename == __file__
 
@@ -256,9 +256,9 @@ def test_missing_wasmtime_gives_the_install_hint(monkeypatch):
         bp.gpio("A").high()
 
     with pytest.raises(EngineUnavailableError, match=r"pip install 'embeddedci\[sequences\]'"):
-        f.check()
+        f.compile()
     with pytest.raises(EngineUnavailableError, match="sequence engine"):
-        f.timeline()
+        f.plan()
     pod, bp = make()
     assert f(bp).verdict == "passed"                 # running on a pod never needs it
 

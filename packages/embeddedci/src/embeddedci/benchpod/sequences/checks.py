@@ -82,7 +82,7 @@ class CheckResult:
     #: True when the check ran on a result read back with ``SequenceResult.load``.
     reevaluated: bool = False
     #: The category of the fault a failure adds, and that fault once added.
-    cat: str = "expect"
+    category: str = "expect"
     tol: Optional[float] = None
     fault: Any = field(default=None, repr=False, compare=False)
 
@@ -193,7 +193,7 @@ def _time(result: Any, ref: Any) -> float:
     if found is None:
         at = f" in iteration {ref.iteration}" if ref.iteration is not None else ""
         raise ValueError(f"no step matches {ref.by} {ref.ref!r}{at}")
-    for v in (found.measured, found.effect, found.issued, found.planned):
+    for v in (found.measured, found.effect, found.started, found.planned):
         if v is not None:
             return float(v)
     raise _Inconclusive(f"step {found.i} has no time")
@@ -346,7 +346,7 @@ def timing(result: Any, tol: float, steps: Optional[Sequence[Any]] = None) -> Ch
     else by how late the pod started it."""
     if isinstance(tol, bool) or not isinstance(tol, (int, float)) or tol < 0:
         raise ValueError(f"tol is a time in seconds (2 * us), got {tol!r}")
-    out = CheckResult("assert_timing", cat="timing", tol=float(tol), expected=f"every step within {_fmt(tol)} of plan")
+    out = CheckResult("assert_timing", category="timing", tol=float(tol), expected=f"every step within {_fmt(tol)} of plan")
     cap = getattr(result, "capture", None)
     rows: List[Tuple[float, float, Any, str]] = []      # (deviation, lowest it can be, step, basis)
     unsure: List[str] = []
@@ -354,12 +354,12 @@ def timing(result: Any, tol: float, steps: Optional[Sequence[Any]] = None) -> Ch
     for s in (steps if steps is not None else result.steps):
         if s.section != "body":
             continue
-        if s.measured is not None and s.error is not None:
+        if s.measured is not None and s.measured_offset is not None:
             u = clock_uncertainty(cap, s.planned)
-            rows.append((abs(s.error), max(0.0, abs(s.error) - u), s, "measured"))
+            rows.append((abs(s.measured_offset), max(0.0, abs(s.measured_offset) - u), s, "measured"))
             n_meas += 1
-            if abs(s.error) + u > tol >= abs(s.error) - u:
-                unsure.append(f"step {s.i} (line {s.line}) is {_fmt(abs(s.error))} from its plan in the capture, "
+            if abs(s.measured_offset) + u > tol >= abs(s.measured_offset) - u:
+                unsure.append(f"step {s.i} (line {s.line}) is {_fmt(abs(s.measured_offset))} from its plan in the capture, "
                               f"but the pod sent no clock correction and the capture's clock may be off by up to "
                               f"{_fmt(u)} at that time")
         elif getattr(s, "capture_missed", False):
@@ -378,8 +378,8 @@ def timing(result: Any, tol: float, steps: Optional[Sequence[Any]] = None) -> Ch
     what = "late" if n_meas == 0 else "from plan"
     lines = [f"{len(bad)} of {len(rows)} steps started more than {_fmt(tol)} {what} (worst first):"]
     for dev, _, s, basis in bad[:5]:
-        extra = (f"measured {_fmt(s.measured)}, error {_fmt(s.error)}" if basis == "measured"
-                 else f"issued {_fmt(s.issued)}, late {_fmt(s.late)}")
+        extra = (f"measured {_fmt(s.measured)}, error {_fmt(s.measured_offset)}" if basis == "measured"
+                 else f"started {_fmt(s.started)}, late {_fmt(s.late)}")
         lines.append(f"  step {s.i} line {s.line} {s.cmd}: planned {_fmt(s.planned)}, {extra}")
     if len(bad) > 5:
         lines.append(f"  ... and {len(bad) - 5} more")

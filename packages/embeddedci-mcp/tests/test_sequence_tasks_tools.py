@@ -1,5 +1,5 @@
 """run_sequence and check_sequence for tasks (``with task(name=, join=)``, firmware features revision 37): the feature
-gate, the result's ``tasks``, a step's ``task`` and ``collided_with``, the summary, the offline plan and the BP0114
+gate, the result's ``tasks``, a step's ``task`` and ``waited_for``, the summary, the offline plan and the BP0114
 refusal. A fake pod (the SDK suite's SeqPod) answers; nothing here touches hardware."""
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ def test_the_result_has_tasks_and_each_step_its_task(pod):
     assert (t["task"], t["name"], t["line"], t["outcome"]) == (1, "heartbeat", 3, "done")
     assert t["start_us"] == 12.5 and t["end_us"] == 3040.0
     assert [s["task"] for s in r["steps"]] == [0, 0, 1]
-    assert r["steps"][1]["collided_with"] == {"task": 1, "i": 5} and r["steps"][0]["collided_with"] is None
+    assert r["steps"][1]["waited_for"] == {"task": 1, "i": 5} and r["steps"][0]["waited_for"] is None
     assert any("waited for step 5 of task 1" in ln for ln in r["summary"].splitlines())
     assert "heartbeat" in r["table"]
 
@@ -116,7 +116,7 @@ def test_a_cancelled_task_is_in_the_summary(pod):
 
 def test_a_run_without_tasks_has_none(pod):
     r = call("run_sequence", source="def f(bp):\n    bp.gpio(13).high()\n    sleep(1 * ms)\n    bp.gpio(13).low()\n")
-    assert r["tasks"] == [] and all(s["task"] == 0 and s["collided_with"] is None for s in r["steps"])
+    assert r["tasks"] == [] and all(s["task"] == 0 and s["waited_for"] is None for s in r["steps"])
 
 
 def test_the_pods_resource_refusal_is_a_tool_error(pod):
@@ -134,7 +134,7 @@ def test_check_sequence_lists_tasks_and_possible_conflicts():
     t, = r["tasks"]
     assert (t["task"], t["name"], t["join"], t["anchored"], t["start_us"]) == (1, "heartbeat", True, True, 0.0)
     assert {s["task"] for s in r["timeline"]} == {0, 1}
-    assert r["conflicts_possible"] and set(r["conflicts_possible"][0]) == {"i", "task", "other", "other_task"}
+    assert r["possible_conflicts"] and set(r["possible_conflicts"][0]) == {"i", "task", "other", "other_task"}
     assert "heartbeat" in r["table"] and "may meet" in r["table"]
 
 

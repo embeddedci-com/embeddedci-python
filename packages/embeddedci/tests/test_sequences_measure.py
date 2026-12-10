@@ -130,9 +130,9 @@ def test_edges_are_matched_to_steps(with_plan):
     r = pulse(bp)
     s0, s1 = r.steps
     assert s0.measured == pytest.approx(0.0, abs=1.5e-6) and s1.measured == pytest.approx(0.001003, abs=1.5e-6)
-    assert s1.error == pytest.approx(s1.measured - 0.001, abs=1e-12) and 2e-6 < s1.error < 5e-6
+    assert s1.measured_offset == pytest.approx(s1.measured - 0.001, abs=1e-12) and 2e-6 < s1.measured_offset < 5e-6
     assert r.capture.la_rate_hz == RATE and r.capture.la.t0 == pytest.approx(T0 / RATE)
-    assert "measured" in r.timeline()
+    assert "measured" in r.table()
 
 
 def test_pulse_width_and_trigger_out(with_plan):
@@ -160,7 +160,7 @@ def test_no_edge_means_not_measured(with_plan):
     bounded(pod, [0, 1000])
     arm(pod, {})
     r = pulse(bp)
-    assert r.steps[0].measured is None and r.steps[1].error is None
+    assert r.steps[0].measured is None and r.steps[1].measured_offset is None
 
 
 def test_best_effort_step_matches_after_its_issue_time(with_plan):
@@ -169,7 +169,7 @@ def test_best_effort_step_matches_after_its_issue_time(with_plan):
     pod.late_us = 800
     arm(pod, {3: [(0.0008, 1), (0.0018, 0)]})
     r = pulse(bp)
-    assert r.steps[0].measured == pytest.approx(0.0008, abs=2e-6) and r.steps[0].error == pytest.approx(0.0008, abs=2e-6)
+    assert r.steps[0].measured == pytest.approx(0.0008, abs=2e-6) and r.steps[0].measured_offset == pytest.approx(0.0008, abs=2e-6)
 
 
 def test_each_edge_is_used_once(with_plan):
@@ -275,7 +275,7 @@ def test_a_failed_read_back_is_a_capture_fault(with_plan):
     pod.capture_read_error = TransportError("gone")
     with pytest.warns(BenchPodFaultWarning, match="reading the capture back failed"):
         r = pulse(bp)
-    assert any(f.cat == "capture" and f.owner == "bench" for f in r.faults) and r.capture.read_error
+    assert any(f.category == "capture" and f.owner == "bench" for f in r.faults) and r.capture.read_error
 
 
 def test_pod_capture_error_is_a_capture_fault(with_plan):
@@ -284,7 +284,7 @@ def test_pod_capture_error_is_a_capture_fault(with_plan):
     arm(pod, {}, error={"reason": "overflow", "message": "PSRAM too slow"})
     with pytest.warns(BenchPodFaultWarning):
         r = pulse(bp)
-    assert r.faults[0].cat == "capture" and r.capture.kept is False and r.verdict == "passed"
+    assert r.faults[0].category == "capture" and r.capture.kept is False and r.verdict == "passed"
 
 
 def test_without_the_engine_the_capture_is_kept_but_steps_are_not_measured(monkeypatch):
@@ -311,8 +311,8 @@ def test_assert_timing_uses_the_measured_error(with_plan):
     assert r.assert_timing(tol=5 * us) and r.assert_timing(5 * us).measured < 5e-6
     with pytest.raises(SequenceTimingError, match="from plan"):
         r.assert_timing(tol=0.1 * us)
-    assert r.verdict == "error" and r.faults[-1].cat == "timing" and r.faults[-1].tol == pytest.approx(1e-7)
-    assert r.check_results[-1].status == "failed"
+    assert r.verdict == "error" and r.faults[-1].category == "timing" and r.faults[-1].tol == pytest.approx(1e-7)
+    assert r.capture_checks[-1].status == "failed"
 
 
 @on_pod(capture=True)
@@ -360,7 +360,7 @@ def test_the_capture_window_follows_the_unknown_clock_drift(with_plan):
 def test_with_the_pods_ppm_the_same_run_is_judged(with_plan):
     pod, bp = make()
     r = slow_run(pod, bp, with_plan, 1.0, 39, ppm=39.0)
-    assert r.steps[1].measured is not None and abs(r.steps[1].error) < 1e-6
+    assert r.steps[1].measured is not None and abs(r.steps[1].measured_offset) < 1e-6
     assert r.assert_timing(5 * us).status == "passed"
 
 
@@ -419,7 +419,7 @@ def test_stays_in_failure_raises_a_dut_fault(with_plan):
     with pytest.raises(SequenceFaultError) as e:
         r.stays_in("WAKE", 1, 1, during=(0, 3 * ms))
     assert not isinstance(e.value, SequenceBenchError) and r.verdict == "failed"
-    assert r.faults[-1].cat == "expect" and r.faults[-1].owner == "dut"
+    assert r.faults[-1].category == "expect" and r.faults[-1].owner == "dut"
 
 
 def test_settles_within_on_the_adc(with_plan):
@@ -524,7 +524,7 @@ def test_tolerance_checked_after_a_captured_run(with_plan):
     arm(pod, {3: [(0.0, 1), (0.001012, 0)]})
     with pytest.raises(SequenceBenchError, match="tolerance") as e:                   # 12 us error
         tolerant(bp)
-    assert e.value.result.verdict == "error" and e.value.faults[0].cat == "timing"
+    assert e.value.result.verdict == "error" and e.value.faults[0].category == "timing"
 
 
 def test_max_misses(with_plan):
@@ -610,10 +610,10 @@ def test_retry_then_pass(with_plan, tmp_path):
     finally:
         seq_core._read_capture = orig
     assert r.attempt == 2 and len(r.attempts) == 1 and r.verdict == "passed"
-    assert r.attempts[0].faults[0].cat == "timing"
+    assert r.attempts[0].faults[0].category == "timing"
     path = r.save(tmp_path / "run.seq.json.gz")
     back = SequenceResult.load(path)
-    assert back.attempt == 2 and len(back.attempts) == 1 and back.attempts[0].faults[0].cat == "timing"
+    assert back.attempt == 2 and len(back.attempts) == 1 and back.attempts[0].faults[0].category == "timing"
 
 
 # -- save / load -----------------------------------------------------------------------------------
@@ -641,8 +641,8 @@ def test_save_load_and_reevaluate(with_plan, tmp_path):
     cr = back.responds_within("HB", rising, within=500 * us, after=step(0))
     assert cr.passed and cr.reevaluated
     assert back.stays_in("ext", -1, 5).passed
-    assert not any(c.reevaluated for c in back.check_results[:1])
-    assert r.check_results[0].reevaluated is False
+    assert not any(c.reevaluated for c in back.capture_checks[:1])
+    assert r.capture_checks[0].reevaluated is False
 
 
 def test_a_saved_run_keeps_no_absolute_source_path(tmp_path, monkeypatch):
@@ -692,4 +692,4 @@ def test_real_plan_drives_the_matching():
     r = pulse(bp)
     assert pod.capture_requests[0]["la"] == ["LA3"]
     assert r.plan and r.steps[0].measured == pytest.approx(0.0, abs=2e-6)
-    assert r.steps[1].error == pytest.approx(0.4e-6, abs=1.5e-6)
+    assert r.steps[1].measured_offset == pytest.approx(0.4e-6, abs=1.5e-6)

@@ -433,19 +433,19 @@ def measure_steps(result: Any, wiring: Any = None) -> int:
             continue
         ctx.cur_i = int(p.get("i") or 0)
         req = p.get("request") or {}
-        e = s.effect if s.effect is not None else (s.issued if s.issued is not None else s.planned)
+        e = s.effect if s.effect is not None else (s.started if s.started is not None else s.planned)
         before, after = (max(BOUNDED_WINDOW, 8 / (cap.la_rate_hz or 1e6), 2 * cap.tolerance),) * 2 if (s.bounded or s.hard) \
             else (BEST_EFFORT_BEFORE, BEST_EFFORT_AFTER)
         drift = clock_uncertainty(cap, e)          # without the pod's ppm the capture's times drift from the plan
         lo, hi = e - before - drift, e + after + drift
-        s.measured = s.measured_width = s.measured_end = s.error = None
+        s.measured = s.measured_width = s.measured_end = s.measured_offset = None
         s.measured_ok = None
         try:
             ok = _match(ctx, s, req, e, lo, hi)
         except Exception:                          # a decoder tripping on odd samples: not measured
             ok = False
         if ok and s.measured is not None:
-            s.error = s.measured - s.planned
+            s.measured_offset = s.measured - s.planned
             n += 1
         s.capture_missed = _visible(cap, req) and s.measured is None
     return n

@@ -300,8 +300,8 @@ def test_the_timeline_text_says_what_safety_did():
     pod, bp = make()
     pod.result_extra = {**RESULT_EXTRA, "timing": TIMING_EXTRA}
     r = on_pod_source(PLAIN, faults={"monitor": "warn", "max_duration": "warn"})(bp)
-    text = r.timeline()
-    assert "monitor 0" in text and "safe_state ran (monitor 0)" in text and "link lost (timeout)" in text
+    text = r.table()
+    assert "monitor" in text and "safe_state ran (monitor 0)" in text and "link lost (timeout)" in text
     assert "max_duration LA13" in text and "expired" in text
 
 
@@ -322,7 +322,7 @@ def test_the_new_categories_have_their_owners_and_defaults():
     for cat, who in owner.items():
         assert F.DEFAULTS[cat] == "fail" and cat in F.CATEGORIES
         from embeddedci.benchpod.sequences import SequenceFault
-        assert SequenceFault(cat=cat).owner == who
+        assert SequenceFault(category=cat).owner == who
     F.parse_faults({"monitor": "warn", "safe_state": "retry(2)", "max_duration": "ignore"})
     with pytest.raises(ValueError, match="only bench faults"):
         F.parse_faults({"monitor": "retry(2)"})
@@ -386,9 +386,9 @@ def test_a_monitor_fault_can_be_downgraded_by_the_policy():
 @needs_engine
 def test_the_real_compiler_takes_safe_state_monitor_and_max_duration():
     fn = on_pod_source(SRC)
-    info = fn.check()
+    info = fn.compile()
     assert info.steps >= 6
-    tl = fn.timeline(wiring=Wiring.coerce(WIRING))
+    tl = fn.plan(wiring=Wiring.coerce(WIRING))
     sections = {s.section for s in tl.steps}
     assert "safe_state" in sections
     safe = [s for s in tl.steps if s.section == "safe_state"]
@@ -401,13 +401,13 @@ def test_the_real_compiler_takes_safe_state_monitor_and_max_duration():
     assert m.every == pytest.approx(100e-6) and m.cost == pytest.approx(15e-6) and m.load_pct == 15
     assert tl.monitor_load_pct == 15
     text = str(tl)
-    assert "monitor 0" in text and "max_duration" in text and "runs from the trip" in text
+    assert "monitor" in text and "max_duration" in text and "runs from the trip" in text
 
 
 @needs_engine
 def test_the_plan_ignores_the_executor_only_options():
     fn = on_pod_source(SRC, link_timeout=1, safe_state_on="any_fault")
-    assert fn.timeline(wiring=Wiring.coerce(WIRING)).monitors
+    assert fn.plan(wiring=Wiring.coerce(WIRING)).monitors
 
 
 @needs_engine
@@ -418,7 +418,7 @@ def f(bp):
     sleep(1 * ms)
 '''
     with pytest.raises(SequenceCompileError) as info:
-        on_pod_source(src).check()
+        on_pod_source(src).compile()
     assert "safe_state" in str(info.value)
 
 
@@ -430,7 +430,7 @@ def f(bp):
     sleep(1 * ms)
 '''
     with pytest.raises(SequenceCompileError):
-        on_pod_source(src).timeline(wiring=Wiring.coerce(WIRING))
+        on_pod_source(src).plan(wiring=Wiring.coerce(WIRING))
 
 
 # -- link loss: reconnect and read the pod's stored result ---------------------------------------
@@ -459,7 +459,7 @@ def test_a_sync_run_whose_link_is_lost_reads_the_result_after_reconnecting(fast)
         on_pod_source(PLAIN, async_=False)(bp)
     r = info.value.result
     assert r.link.lost == "closed" and r.safe_state.reason == "link"
-    assert [f.cat for f in r.faults] == ["connection"] and r.faults[0].message.startswith("the run's")
+    assert [f.category for f in r.faults] == ["connection"] and r.faults[0].message.startswith("the run's")
     assert len(ops(pod, "run")) == 1                     # not run again
 
 
@@ -495,7 +495,7 @@ def test_a_result_that_cannot_be_read_keeps_the_connection_fault_with_a_clear_me
     with pytest.raises(SequenceBenchError) as info:
         on_pod_source(PLAIN, async_=False)(bp)
     msg = info.value.faults[0].message
-    assert info.value.faults[0].cat == "connection" and "could not read the run's result back" in msg
+    assert info.value.faults[0].category == "connection" and "could not read the run's result back" in msg
     assert fast[0] <= 10.5                               # bounded: about 10 s in all
 
 
@@ -504,7 +504,7 @@ def test_a_run_that_never_reached_the_pod_is_not_recovered(fast):
     pod.lose_link_on_run = True
     with pytest.raises(SequenceBenchError) as info:
         on_pod_source(PLAIN, async_=False)(bp)
-    assert info.value.faults[0].cat == "connection" and fast[0] == 0.0     # gave up at once, read nothing
+    assert info.value.faults[0].category == "connection" and fast[0] == 0.0     # gave up at once, read nothing
 
 
 def test_an_older_pod_keeps_todays_behavior(fast):

@@ -53,11 +53,11 @@ def test_a_straight_program_runs_on_the_plans_times():
     assert body[0].planned == pytest.approx(0)
     assert body[1].planned == pytest.approx(1e-3)
     wait = body[2]
-    assert wait.edge_time == pytest.approx(3e-3) and wait.waited == pytest.approx(2e-3)
+    assert wait.event_time == pytest.approx(3e-3) and wait.waited == pytest.approx(2e-3)
     assert body[3].planned == pytest.approx(3.1e-3)          # 100 us after the edge, as on the pod
     assert all(s.late is None for s in r.steps)                # no lateness: the model takes no time
     assert r.checks and r.checks[0].ok
-    assert "simulated" in r.timeline()
+    assert "simulated" in r.table()
 
 
 def test_the_line_numbers_are_the_files():
@@ -76,7 +76,7 @@ def test_a_wait_that_times_out_fails_like_on_the_pod():
     r, err = _sim(pulse_and_ack, inputs={"READY": 0})
     assert isinstance(err, SequenceFaultError) and err.result is r
     f = r.faults[0]
-    assert f.cat == "wait_timeout" and "no rising edge on LA4 within 10000 us" in f.message
+    assert f.category == "wait_timeout" and "no rising edge on LA4 within 10000 us" in f.message
     assert r.status == "failed" and r.value is None
 
 
@@ -84,13 +84,13 @@ def test_an_edge_before_the_wait_does_not_count():
     r, err = _sim(pulse_and_ack, inputs={"READY": [(0, 0), (0.5 * ms, 1), (0.6 * ms, 0), (4 * ms, 1)]})
     assert err is None
     wait = next(s for s in r.steps if s.cmd == "wait_for")
-    assert wait.edge_time == pytest.approx(4e-3)
+    assert wait.event_time == pytest.approx(4e-3)
 
 
 def test_a_failed_check_is_a_check_fault():
     r, err = _sim(pulse_and_ack, inputs={"READY": [(0, 0), (3 * ms, 1), (3.05 * ms, 0)]})
     assert err is not None
-    assert r.faults[0].cat == "check" and r.faults[0].message == "check failed: READY high after the ack"
+    assert r.faults[0].category == "check" and r.faults[0].message == "check failed: READY high after the ack"
     assert r.checks[0].ok is False
 
 
@@ -130,7 +130,7 @@ def test_uart_bytes_end_a_uart_wait():
     r, err = _sim(bootloader, inputs={"uart": [(40 * ms, b"\x1f"), (58 * ms, b"\x00\x79")]})
     assert err is None, err
     w = next(s for s in r.steps if s.cmd == "uart.wait_for")
-    assert w.planned == pytest.approx(57e-3) and w.edge_time == pytest.approx(58e-3)
+    assert w.planned == pytest.approx(57e-3) and w.event_time == pytest.approx(58e-3)
     low = [s for s in r.steps if s.section == "body"][-1]
     assert low.planned == pytest.approx(118e-3)          # at() after a wait counts from its edge
     fin = [s for s in r.steps if s.section == "finally"]
@@ -139,7 +139,7 @@ def test_uart_bytes_end_a_uart_wait():
 
 def test_bytes_that_never_come_time_out():
     r, err = _sim(bootloader, inputs={"uart": [(10 * ms, b"\x79")]})       # before the wait: not seen
-    assert err is not None and r.faults[0].cat == "wait_timeout"
+    assert err is not None and r.faults[0].category == "wait_timeout"
     assert r.faults[0].message == "bp.uart.wait_for: the bytes did not come within the timeout"
     assert [s.section for s in r.steps if s.cmd == "target_power"][-1] == "finally"
 
@@ -165,7 +165,7 @@ def test_a_can_frame_ends_a_can_wait_and_the_adc_read_follows_it():
     assert err is None, err
     assert r.value == pytest.approx(1.8)
     w = next(s for s in r.steps if s.cmd == "can.wait_for")
-    assert w.edge_time == pytest.approx(7e-3)
+    assert w.event_time == pytest.approx(7e-3)
     adc = next(s for s in r.steps if s.cmd == "adc_read")
     assert adc.planned == pytest.approx(8e-3)
 
@@ -187,7 +187,7 @@ def test_a_loop_lists_every_occurrence_and_the_wait_after_it():
     assert [s.iter for s in pulses] == [(k,) for k in range(20)]
     assert pulses[1].planned - pulses[0].planned == pytest.approx(10e-3, abs=50e-6)
     w = next(s for s in r.steps if s.cmd == "wait_for")
-    assert w.edge_time == pytest.approx(1.4) and r.value == 19
+    assert w.event_time == pytest.approx(1.4) and r.value == 19
 
 
 def test_more_than_128_occurrences_are_counted():
@@ -241,7 +241,7 @@ def deadline_fault(bp):
 
 def test_a_deadline_with_fault_fails_the_run():
     r, err = _sim(deadline_fault, inputs={"READY": 0})
-    assert err is not None and r.faults[0].cat == "deadline"
+    assert err is not None and r.faults[0].category == "deadline"
     assert r.faults[0].message == "the deadline ran out"
 
 
@@ -256,14 +256,14 @@ def test_a_polled_wait_reads_on_its_every_and_meets_the_condition():
     r, err = _sim(poll_adc, inputs={"ext": [(0, 0.5), (12.2 * ms, 2.5)]})
     assert err is None, err
     w = next(s for s in r.steps if s.cmd == "wait_for")
-    assert w.ok and 12.2e-3 <= w.edge_time <= 12.8e-3
+    assert w.ok and 12.2e-3 <= w.event_time <= 12.8e-3
     low = [s for s in r.steps if s.cmd == "gpio"][-1]
-    assert low.planned >= w.edge_time
+    assert low.planned >= w.event_time
 
 
 def test_a_polled_wait_times_out():
     r, err = _sim(poll_adc, inputs={"ext": 0.5})
-    assert err is not None and r.faults[0].cat == "wait_timeout"
+    assert err is not None and r.faults[0].category == "wait_timeout"
     assert r.faults[0].message == "bp.wait_for: the condition was not met within its timeout"
 
 
@@ -295,7 +295,7 @@ def test_a_quiet_monitor_lets_the_run_finish():
 
 def test_a_monitor_trips_safe_state_then_finally():
     r, err = _sim(guarded, inputs={"ESTOP": [(0, 0), (7.05 * ms, 1)]})
-    assert err is not None and r.faults[0].cat == "monitor"
+    assert err is not None and r.faults[0].category == "monitor"
     assert r.monitors[0].tripped and r.monitors[0].first_violation == pytest.approx(7.1e-3)
     assert r.safe_state is not None and r.safe_state.reason == "monitor"
     assert r.safe_state.trigger == pytest.approx(7.1e-3)
@@ -315,7 +315,7 @@ def held_too_long(bp):
 
 def test_an_output_held_past_its_max_duration_trips():
     r, err = _sim(held_too_long)
-    assert err is not None and r.faults[0].cat == "max_duration"
+    assert err is not None and r.faults[0].category == "max_duration"
     md = r.max_duration[0]
     assert md.expired and md.reset == pytest.approx(10e-3) and md.output == "dac:3v3"
     assert r.safe_state.reason == "max_duration" and r.safe_state.trigger == pytest.approx(10e-3)
@@ -328,7 +328,7 @@ def test_the_run_timeout_stops_the_body():
 
     with pytest.warns(Warning, match="inconclusive"):
         r, err = _sim(slow, inputs={"READY": 0})
-    assert r.faults[0].cat == "timeout" and r.faults[0].message == "the run exceeded its timeout"
+    assert r.faults[0].category == "timeout" and r.faults[0].message == "the run exceeded its timeout"
     assert r.status == "failed" and r.verdict == "inconclusive"
 
 
@@ -347,7 +347,7 @@ def test_start_on_puts_t0_on_the_edge():
     assert r.t0_source == "start_on" and r.start_on.seen and r.start_on.waited == pytest.approx(12e-3)
     assert r.value == 1                          # read at t0 + 1 ms or later: inputs' 13 ms
     r2, err2 = _sim(started, inputs={"READY": 0, "ESTOP": 0})
-    assert err2 is not None and r2.faults[0].cat == "start_timeout"
+    assert err2 is not None and r2.faults[0].category == "start_timeout"
 
 
 def test_replies_fill_the_data_of_reply_calls():
@@ -359,8 +359,8 @@ def test_replies_fill_the_data_of_reply_calls():
 
     r, err = _sim(scan, replies={"i2c.read": {"data": [1, 2]}})
     assert err is None, err
-    step = next(s for s in r.steps if s.cmd == "i2c_transfer" or (s.data and "data" in s.data))
-    assert step.data == {"data": [1, 2]}
+    step = next(s for s in r.steps if s.cmd == "i2c_transfer" or (s.value and "data" in s.value))
+    assert step.value == {"data": [1, 2]}
 
 
 def test_the_fault_policy_applies():
@@ -370,7 +370,7 @@ def test_the_fault_policy_applies():
 
     with pytest.warns(Warning):
         r = lenient.simulate(wiring=WIRING, inputs={"READY": 0})
-    assert r.faults[0].cat == "wait_timeout" and r.faults[0].action == "warn"
+    assert r.faults[0].category == "wait_timeout" and r.faults[0].action == "warn"
 
 
 def test_assert_timing_refuses_a_simulated_result():
