@@ -92,7 +92,7 @@ class SequenceLevelError(SequenceCompileError):
 
 
 class SequenceResourceError(SequenceCompileError):
-    """Two cursors use one resource while both run (``BP0114``, pod firmware with ``sequence_tasks``): a task and
+    """Two cursors use one resource while both run (``BP0114``, pod firmware 4.1.0 or later): a task and
     the body's later steps, or two tasks, write the same LA pin, or share a bus, a rail, the DAC path. Nothing
     ran. A program error at the later step's line. ``task`` and ``other_task`` name the two cursors (a task's
     ``name=``, or ``"body"``), ``step`` and ``other`` number the steps, ``other_line`` is the other step's line
@@ -642,7 +642,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
       (default) picks by ``timeout``: async over 5 s on the cloud or 60 s elsewhere
     * ``require``: ``"bounded"`` refuses the run (``BP0111``, :class:`SequenceLevelError`, at the
       step's line) when a body step would run best effort; ``"hard"`` when one would run below
-      hard (gateware 70 and later). See "Timing levels" and "Hard timing" in the user guide
+      hard (pod firmware 4.1.0 or later). See "Timing levels" and "Hard timing" in the user guide
     * ``trigger_out``: a pin that gets a 1 us pulse at t0, for a scope or logic analyzer
     * ``mark_steps``: a pin that toggles with every timed body step
     * ``allow_overlap``: ``True`` runs steps that collide on one resource (``BP0110``,
@@ -671,7 +671,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     ``bp.can.wait_for(id, timeout=...)`` and ``bp.wait_for(condition, timeout=..., every=...)`` wait the same way
     for serial traffic and a condition. The pod also decides: ``if`` / ``elif`` / ``else``, ``for i in
     range(...)``, ``while`` inside ``with deadline(T, fault=True):`` (``from embeddedci.benchpod.pod import
-    deadline``), ``break``, ``continue`` and variables (pod firmware with ``sequence_flow``; "Control flow" in
+    deadline``), ``break``, ``continue`` and variables (pod firmware 4.1.0 or later; "Control flow" in
     the user guide).
 
     Examples (more in the user guide, "Timed sequences")::
@@ -792,7 +792,7 @@ def _require_sequences(bp: Any) -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"timed sequences need newer pod firmware (this pod runs {fw}): update it with "
+            f"timed sequences need pod firmware 4.1.0 or later (this pod runs {fw}): update it with "
             "`benchpod flash-self`", cmd="sequence", feature="sequences", firmware_version=fw)
 
 
@@ -811,7 +811,7 @@ def _require_timing(bp: Any, options: Mapping[str, Any]) -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"start_on needs newer pod firmware (this pod runs {fw}): update it with `benchpod flash-self`, "
+            f"start_on needs pod firmware 4.1.0 or later (this pod runs {fw}): update it with `benchpod flash-self`, "
             "or leave start_on out",
             cmd="sequence", feature="sequence_wait", firmware_version=fw)
     options = {k: v for k, v in options.items() if k not in ("start_on", "start_timeout_ms")}
@@ -822,7 +822,7 @@ def _require_timing(bp: Any, options: Mapping[str, Any]) -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"the sequence options {', '.join(sorted(options))} need newer pod firmware (this pod runs "
+            f"the sequence options {', '.join(sorted(options))} need pod firmware 4.1.0 or later (this pod runs "
             f"{fw}): update it with `benchpod flash-self`, or leave the options out",
             cmd="sequence", feature="sequence_timing", firmware_version=fw)
 
@@ -889,8 +889,8 @@ def _require_tasks(bp: Any, program: "Program") -> None:
 
     fw = getattr(caps, "firmware_version", "") or "unknown"
     raise UnsupportedFeatureError(
-        f"this sequence uses `with task(...)` ({', '.join(used)}), which needs newer pod firmware with "
-        f"`sequence_tasks` (this pod runs {fw}): update it with `benchpod flash-self`, or write the sequence "
+        f"this sequence uses `with task(...)` ({', '.join(used)}), which needs pod firmware 4.1.0 or later "
+        f"(this pod runs {fw}): update it with `benchpod flash-self`, or write the sequence "
         f"without tasks",
         cmd="sequence", feature="sequence_tasks", firmware_version=fw)
 
@@ -919,7 +919,7 @@ def _require_safety(bp: Any, program: "Program", options: Mapping[str, Any]) -> 
 
     fw = getattr(bp.capabilities, "firmware_version", "") or "unknown"
     raise UnsupportedFeatureError(
-        f"this sequence uses {', '.join(used)}, which needs newer pod firmware with `sequence_safety` (this pod "
+        f"this sequence uses {', '.join(used)}, which needs pod firmware 4.1.0 or later (this pod "
         f"runs {fw}): update it with `benchpod flash-self`, or leave them out",
         cmd="sequence", feature="sequence_safety", firmware_version=fw)
 
@@ -935,7 +935,7 @@ def _require_capture(bp: Any) -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"a capture during a run (capture=) needs newer pod firmware (this pod runs {fw}): update it with "
+            f"a capture during a run (capture=) needs pod firmware 4.1.0 or later (this pod runs {fw}): update it with "
             "`benchpod flash-self`, or leave capture out",
             cmd="sequence", feature="sequence_capture", firmware_version=fw)
 
@@ -954,7 +954,7 @@ def _require_waits(bp: Any, program: "Program") -> None:
 
         fw = getattr(caps, "firmware_version", "") or "unknown"
         raise UnsupportedFeatureError(
-            f"bp.wait_for needs newer pod firmware (this pod runs {fw}): update it with `benchpod flash-self`",
+            f"bp.wait_for needs pod firmware 4.1.0 or later (this pod runs {fw}): update it with `benchpod flash-self`",
             cmd="sequence", feature="sequence_wait", firmware_version=fw)
 
 
@@ -1022,7 +1022,7 @@ def _require_flow(bp: Any, program: "Program") -> None:
 
     fw = getattr(caps, "firmware_version", "") or "unknown"
     raise UnsupportedFeatureError(
-        f"this sequence uses {', '.join(used)}, which needs newer pod firmware with `sequence_flow` (this pod "
+        f"this sequence uses {', '.join(used)}, which needs pod firmware 4.1.0 or later (this pod "
         f"runs {fw}): update it with `benchpod flash-self`, or write the sequence without them",
         cmd="sequence", feature="sequence_flow", firmware_version=fw)
 

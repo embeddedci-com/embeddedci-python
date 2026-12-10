@@ -10,7 +10,7 @@ five ops::
     result   {run_id, offset}                                  the result JSON in chunks {total, offset, data}
     abort    {run_id}                                          stop at the next step, run ``finally``
 
-Timeline mode (:mod:`.timeline`, pod firmware with ``sequence_timeline``) adds four ops and one ``run``
+Timeline mode (:mod:`.timeline`, pod firmware 4.1.0 or later) adds four ops and one ``run``
 option; :class:`TimelineWire` sends them::
 
     clock    {}                                                {now_us, run_id}: the pod's clock
@@ -78,7 +78,7 @@ LEVEL_NOT_MET = "seq_level_not_met"
 RESOURCE_SHARED = "seq_resource_shared"
 #: ``BP0113``: a ``wait_for`` step or ``start_on`` cannot use the FPGA's edge latch (step -1 is ``start_on``).
 WAIT_UNAVAILABLE = "seq_wait_unavailable"
-#: The levels ``require`` takes (``"hard"``: every body step must run hard, gateware 70 and later).
+#: The levels ``require`` takes (``"hard"``: every body step must run hard, pod firmware 4.1.0 or later).
 REQUIRE_LEVELS = ("bounded", "hard")
 #: How far from its plan a step of each level the pod knows lands, in seconds: a hard step within one FPGA clock
 #: (84 ns), a bounded one within 2 us. ``require=<time>`` picks the loosest level whose bound fits the time.
@@ -218,7 +218,7 @@ def _pin_option(name: str, value: Any) -> str:
     return f"LA{int(value)}" if isinstance(value, int) else value
 
 
-#: The ``safe_state_on`` values of a run (pod firmware with ``sequence_safety``).
+#: The ``safe_state_on`` values of a run (pod firmware 4.1.0 or later).
 SAFE_STATE_ON = ("emergency", "any_fault")
 #: The run option ``link_timeout_ms``: off, or this many milliseconds at least and at most.
 LINK_TIMEOUT_MIN_MS = 200
@@ -284,7 +284,7 @@ def run_options(*, require: Union[str, float, None] = None, trigger_out: Any = N
     dict. ``start_on`` (an edge: ``rising("TRIG")``) and ``start_timeout`` (seconds) become ``start_on``
     and ``start_timeout_ms``. ``safe_state_on`` (``"emergency"`` or ``"any_fault"``) and ``link_timeout`` (seconds;
     0 or None for off; left at the default ``"auto"`` the run sends 2 s on the LAN and USB and 10 s over the cloud
-    for an async run, see :meth:`SequenceWire.run`) need pod firmware with ``sequence_safety``. Raises
+    for an async run, see :meth:`SequenceWire.run`) need pod firmware 4.1.0 or later. Raises
     :class:`ValueError` for a value the pod would not take."""
     out: Dict[str, Any] = {}
     if safe_state_on is not None:
@@ -730,7 +730,7 @@ class SequenceWire:
 
 # -- timeline mode ----------------------------------------------------------------------------------
 
-#: The run option that keeps the body open for stamped commands (pod firmware with ``sequence_timeline``).
+#: The run option that keeps the body open for stamped commands (pod firmware 4.1.0 or later).
 TIMELINE_OPTION = "timeline"
 #: The pod refuses a push for a timeline that has stopped (a fault in ``stop_on``, a trip, the timeout).
 TL_STOPPED = "seq_timeline_stopped"

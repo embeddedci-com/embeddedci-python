@@ -109,7 +109,7 @@ def test_flow_features_names_what_needs_the_new_format():
 
 def test_a_pod_without_sequence_flow_is_refused_before_sending():
     pod, bp = make(features_rev=34)
-    with pytest.raises(UnsupportedFeatureError, match="sequence_flow") as exc:
+    with pytest.raises(UnsupportedFeatureError, match="pod firmware 4\.1\.0 or later") as exc:
         ramp(bp)
     assert "for, if, with deadline, while" in str(exc.value) and "flash-self" in str(exc.value)
     assert pod.compiles == 0 and not [q for q in pod.requests if q.get("cmd") == "sequence"]

@@ -26,7 +26,7 @@ block) with the file and line of the command.
 ``alongside=`` (an ``@on_pod`` function with monitors, tasks and a safe state, :mod:`.guard`) runs next to the
 timeline on the pod: its monitors watch the whole timeline and its tasks run beside it.
 
-Needs pod firmware with the ``sequence_timeline`` feature (and ``sequence_timeline_guard`` for ``alongside=``);
+Needs pod firmware 4.1.0 or later (and ``sequence_timeline_guard`` for ``alongside=``);
 on any other pod :meth:`BenchPod.timeline` raises :class:`~embeddedci.benchpod.errors.UnsupportedFeatureError`
 before anything is sent.
 """
@@ -236,9 +236,8 @@ class TimelineSession(PinClaims):
         if not pod_has_timeline(self._pod):
             fw = getattr(getattr(self._pod, "capabilities", None), "firmware_version", "") or "unknown"
             raise UnsupportedFeatureError(
-                f"benchpod.timeline() needs pod firmware with the `{FEATURE}` feature (this pod runs {fw}): "
-                f"update it with `benchpod flash-self`, "
-                f"or write the timed part as an @on_pod function, which this pod runs", cmd="sequence", feature=FEATURE,
+                f"benchpod.timeline() needs pod firmware 4.1.0 or later (this pod runs {fw}): "
+                f"update it with `benchpod flash-self`", cmd="sequence", feature=FEATURE,
                 firmware_version=fw)
         if self._guard is not None:
             need = [GUARD_FEATURE] + ([TASKS_FEATURE] if self._guard.tasks else [])
@@ -246,9 +245,8 @@ class TimelineSession(PinClaims):
             if missing:
                 fw = getattr(getattr(self._pod, "capabilities", None), "firmware_version", "") or "unknown"
                 raise UnsupportedFeatureError(
-                    f"benchpod.timeline(alongside=...) needs pod firmware with {' and '.join(f'`{m}`' for m in missing)} "
-                    f"(this pod runs {fw}): update it with `benchpod flash-self`, or run the guarded part as an "
-                    f"@on_pod function", cmd="sequence", feature=missing[0], firmware_version=fw)
+                    f"benchpod.timeline(alongside=...) needs pod firmware 4.1.0 or later "
+                    f"(this pod runs {fw}): update it with `benchpod flash-self`", cmd="sequence", feature=missing[0], firmware_version=fw)
         if getattr(self._pod, "_recorder", None) is not None:
             raise TimelineError("a benchpod.timeline() block is already open on this pod")
         if current() is not None:

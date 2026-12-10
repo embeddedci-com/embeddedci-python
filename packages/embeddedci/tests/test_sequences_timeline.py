@@ -35,7 +35,7 @@ def test_a_pod_without_the_feature_is_refused_before_anything_is_sent():
     t = FakeTime()
     pod = TlPod(t)
     bp = BenchPod(transport=pod, lease=False, api_key="", api_base="")
-    with pytest.raises(UnsupportedFeatureError, match="sequence_timeline"):
+    with pytest.raises(UnsupportedFeatureError, match="pod firmware 4\.1\.0 or later"):
         with bp.timeline():
             bp.set_gpio(3, 1)
     assert not [q for q in pod.requests if q["cmd"] == "sequence"]
