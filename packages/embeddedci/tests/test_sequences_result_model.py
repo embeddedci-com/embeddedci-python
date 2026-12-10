@@ -34,7 +34,7 @@ def test_print_shows_what_ran_and_the_repr_is_short():
 
 def test_step_diagnostics_hold_the_executor_numbers():
     r = SequenceResult.from_json({"steps": STEPS})
-    assert r.steps[0].diagnostics == {"fpga_ts": 99, "masked": pytest.approx(7e-7)}
+    assert r.steps[0].diagnostics == {"fpga_ticks": 99, "masked": pytest.approx(7e-7)}
     assert r.steps[1].diagnostics == {"task_no": 1}
 
 
@@ -45,3 +45,13 @@ def test_tasks_are_found_by_name_and_steps_name_their_task():
     assert r.tasks["heartbeat"].steps == [r.steps[1]]
     with pytest.raises(KeyError, match="no task named 'nope'"):
         r.tasks["nope"]
+
+
+def test_result_diagnostics_are_in_seconds_without_unit_suffixes():
+    r = SequenceResult.from_json({"steps": STEPS, "timing": {"fpga": {"clk_hz": 24000000, "ppm": 1.5,
+                                  "arm_ns": 2500, "slack_ns": 90000, "gap_ns": 4000},
+                                  "yield": {"tick": 3, "serve_max_ns": 1200}}}, source="")
+    d = r.diagnostics
+    assert d["fpga"]["arm"] == pytest.approx(2.5e-6) and d["fpga"]["slack"] == pytest.approx(9e-5)
+    assert d["fpga"]["clock_hz"] == 24000000 and "arm_ns" not in d["fpga"]
+    assert d["yield"]["serve_max"] == pytest.approx(1.2e-6) and d["yield"]["ticks"] == 3

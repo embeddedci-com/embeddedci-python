@@ -268,9 +268,11 @@ class SequenceStep:
         starts...). Only the ones that are set. Unstable: they follow the firmware, so do not build tests on them."""
         out: Dict[str, Any] = {}
         for name in self._DIAGNOSTIC:
+            if name == "late_ns":
+                continue                     # ``late`` already has the nanoseconds
             v = getattr(self, name)
             if v not in (None, False, 0, 0.0, "", ()):
-                out[name] = v
+                out["fpga_ticks" if name == "fpga_ts" else name] = v
         return out
 
     def __repr__(self) -> str:
@@ -1086,10 +1088,27 @@ class SequenceResult:
         firmware."""
         out: Dict[str, Any] = {}
         if self.timing is not None:
-            for name in ("fpga", "yield_info"):
-                v = getattr(self.timing, name, None)
-                if v is not None:
-                    out[name] = v
+            f = getattr(self.timing, "fpga", None)
+            if f is not None:
+                d: Dict[str, Any] = {"clock_hz": f.clk_hz}
+                if f.ppm is not None:
+                    d["ppm"] = f.ppm
+                for name in ("arm", "status", "slack", "prep", "check", "gap", "lead_min"):
+                    ns = getattr(f, name + "_ns", None)
+                    if ns is not None:
+                        d[name] = ns / 1e9              # seconds, like every public time
+                if f.lead_min_step is not None:
+                    d["lead_min_step"] = f.lead_min_step
+                if f.broken is not None:
+                    d["broken"] = f.broken
+                out["fpga"] = d
+            y = getattr(self.timing, "yield_info", None)
+            if y is not None:
+                yd: Dict[str, Any] = {"ticks": y.tick, "monitor_sleeps": y.mon_sleep, "served": y.served,
+                                      "commands_held": y.busy}
+                if y.serve_max_ns is not None:
+                    yd["serve_max"] = y.serve_max_ns / 1e9
+                out["yield"] = yd
         if self.link is not None:
             out["link"] = self.link
         return out

@@ -18,6 +18,10 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
 - The result: `print(r)` shows the summary, the table and the faults; `r.table()`; `r.levels`, `r.worst_late`;
   `step.task` is the task's name and `r.tasks["name"]` finds a task; `step.diagnostics` holds the executor's
   numbers. Times print as `800 ns`, `3.2 us`, `10 ms`. One time format everywhere.
+- Words added to the pod's language: `n += 1`, chained comparisons (`3.2 < v < 3.4`), `v.voltage` and `v.value` of an
+  ADC read as the number, `supply=` for `rail=`. A misspelled keyword gets `did you mean` and the arguments the
+  command takes. `@on_pod(max_misses=N)` sets the timing action; `async_` is no longer part of the public signature
+  (the SDK starts and polls a run that is planned to be long). `r.diagnostics` and `step.diagnostics` give seconds.
 - A fault policy: categories, owners (bench or device), actions `fail`, `warn`, `ignore`, `retry(n)`, set per
   step, function, test, project (`[tool.benchpod.faults]`, the `benchpod_faults` ini key or `--benchpod-faults`;
   the command line wins) or session. Fault lines read `test_x.py:12: category: message`.

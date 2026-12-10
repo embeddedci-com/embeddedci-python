@@ -518,10 +518,11 @@ tl = pin_pulse.plan(width=2 * ms)       # planned steps and times
 print(tl)
 ```
 
-`check()` and `timeline()` run the pod's compiler as WebAssembly in your process (the SDK carries
+`compile()`, `plan()` and `simulate()` run the pod's compiler as WebAssembly in your process (the SDK carries
 the file, `sequences/sensor_def.wasm`; `sensor_def.wasm.json` beside it records the firmware commit
 it was built from). They need the optional engine: `pip install 'embeddedci[sequences]'`. Without it
-they raise `EngineUnavailableError` with that hint. Calling a function on a pod never needs it.
+they raise `EngineUnavailableError` with that hint. The extra is for working without a pod (check, plan,
+simulate, matching a capture to steps); calling a function on a pod never needs it.
 `plan(*args, wiring=None, **kwargs)` takes the function's arguments and, optionally, a
 `Wiring` to resolve names against (without one, a name that is not a number is an error). It
 returns a `Plan` with `steps` (each has `cmd`, the call such as `gpio.high`, `section`,
@@ -561,8 +562,8 @@ print(r.table())         # the wait saw the edge at 3 ms; the read ran at 3.1 ms
 ```
 
 `simulate(*args, inputs=None, replies=None, wiring=None, **kwargs)` takes the function's arguments
-(those after `benchpod`) and `wiring` as `timeline()` does. The program is compiled and planned by
-the pod's compiler first, so it raises the same errors as `timeline()` (`SequenceCompileError`,
+(those after `benchpod`) and `wiring` as `plan()` does. The program is compiled and planned by
+the pod's compiler first, so it raises the same errors as `plan()` (`SequenceCompileError`,
 `SequenceScheduleError`, `SequenceLevelError`). Then a model of the pod's executor runs it:
 
 * `inputs` is what the program reads and waits on. A key is a pin (a wiring name, an LA number or

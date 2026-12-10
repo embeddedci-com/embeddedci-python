@@ -164,3 +164,21 @@ is one), and what the policy did with it: `action`, `level` and `attempt`. A tim
   block. The result lists the first 128 step occurrences.
 * A run's capture holds 65 536 LA samples at 12 MS/s (5.4 ms), 2 097 152 from 3 MS/s down; see
   [Measured runs](sequences-how-to.md#measured-runs).
+
+## Words the SDK adds to the pod's language
+
+The pod's compiler reads a small language. The SDK rewrites these before it sends the text, without moving a
+line, so an error still points at your line:
+
+| You write | The pod reads |
+|---|---|
+| `with prepare():` | `with setup():` |
+| `with task(name="x"):` (waits for the body) and `cancel_at_end=True` | `task(join=True)` and `join=False` |
+| `assert cond, "message"` | `check(cond, "message")` |
+| `n += 1`, `n -= x`, `n *= 2` | `n = n + 1` and so on |
+| `3.2 < v < 3.4` (a name or number in the middle) | `(3.2 < v and v < 3.4)` |
+| `v.voltage` and `v.value` of an `adc_read` | `v`: inside a sequence the read is the number |
+| `power_on(supply="3v3")` | `power_on(rail="3v3")` |
+
+Not available: the conditional expression `a if c else b` (use `if` and `else` statements) and `+=` on anything
+but a plain variable.

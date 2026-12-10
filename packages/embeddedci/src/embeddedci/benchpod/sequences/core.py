@@ -35,7 +35,7 @@ from ..errors import BenchPodError, FirmwareError, PodBusyError, DeviceBusyError
 from . import faults as _faults
 from .engine import load_engine
 from .faults import Resolver
-from .messages import level_fix, polish, schedule_message
+from .messages import keyword_hint, level_fix, polish, schedule_message
 from .names import SequenceWordError, translate
 from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
 from .result import Plan, SequenceFault, SequenceResult
@@ -585,6 +585,15 @@ def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileErr
         message, fix = message + fix, ""
     kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=polish(fix),
                               code=exc.code)
+    if "has no argument" in message and program.linemap is None:
+        try:
+            from .engine import load_engine
+            engine = load_engine()
+            _, hint = keyword_hint(message, program.source, exc.line - program.line_offset, exc.col, engine.compile)
+            if hint:
+                kw["fix"] = hint
+        except Exception:
+            pass
     v = exc.values
     if exc.name == SCHEDULE_CONFLICT:
         message, kw["fix"] = schedule_message(v)
@@ -617,29 +626,30 @@ def _int(v: Any) -> int:
 def on_pod(fn: Callable[..., Any]) -> OnPodFunction: ...
 @overload
 def on_pod(*, faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
-           async_: Optional[bool] = None, require: Union[str, float, None] = None, trigger_out: Any = None,
+           require: Union[str, float, None] = None, trigger_out: Any = None,
            mark_steps: Any = None, allow_overlap: Optional[bool] = None, capture: Any = None,
            start_on: Any = None, start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
-           link_timeout: Any = AUTO) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
+           link_timeout: Any = AUTO, max_misses: Optional[int] = None) -> Callable[[Callable[..., Any]], OnPodFunction]: ...
 
 
 def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[str, Any]] = None,
-           timeout: Optional[float] = None, async_: Optional[bool] = None, require: Union[str, float, None] = None,
+           timeout: Optional[float] = None, require: Union[str, float, None] = None,
            trigger_out: Any = None, mark_steps: Any = None, allow_overlap: Optional[bool] = None,
            capture: Any = None, start_on: Any = None, start_timeout: Optional[float] = None,
-           safe_state_on: Optional[str] = None, link_timeout: Any = AUTO) -> Any:
+           safe_state_on: Optional[str] = None, link_timeout: Any = AUTO, max_misses: Optional[int] = None,
+           **private: Any) -> Any:
     """Make a function run on the pod. The first parameter is the pod (``bp``); calling the
     function runs it and returns a :class:`~embeddedci.benchpod.SequenceResult`.
 
     Options (all optional)::
 
-        @on_pod(faults={"bus": "warn"}, timeout=10 * s, async_=None)
+        @on_pod(faults={"bus": "warn"}, timeout=10 * s, max_misses=2)
 
     * ``faults``: the function-level fault policy (``{"bench": "retry(2)", "expect": "fail"}``; see
       the module :mod:`~embeddedci.benchpod.sequences.faults`)
     * ``timeout``: the longest body time in seconds (default 60, at most 600)
-    * ``async_``: ``True`` runs it as a start-and-poll run, ``False`` waits for one reply, ``None``
-      (default) picks by ``timeout``: async over 5 s on the cloud or 60 s elsewhere
+    * ``max_misses``: up to this many ``timing`` faults (a bounded step that started late) are warnings and the
+      next one fails the test; the same as ``faults={"timing": timing(max_misses=N)}``
     * ``require``: ``"bounded"`` refuses the run (``BP0111``, :class:`SequenceLevelError`, at the
       step's line) when a body step would run best effort; ``"hard"`` when one would run below
       hard (pod firmware 4.1.0 or later). See "Timing levels" and "Hard timing" in the user guide
@@ -710,6 +720,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     file (a test module, a script). For text built at run time use :func:`on_pod_source`.
     """
 
+    async_, faults = _private_options(private, faults, max_misses)
     parse_capture(capture)                 # a bad option fails where it is written
 
     def wrap(f: Callable[..., Any]) -> OnPodFunction:
@@ -729,15 +740,30 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     return wrap(fn) if fn is not None else wrap
 
 
+def _private_options(private: Dict[str, Any], faults: Optional[Mapping[str, Any]],
+                     max_misses: Optional[int]) -> Tuple[Optional[bool], Optional[Mapping[str, Any]]]:
+    """``async_`` is not public (the SDK starts and polls a run that is planned to be long) but still accepted;
+    ``max_misses=N`` is the timing action ``timing(max_misses=N)``."""
+    async_ = private.pop("async_", None)
+    if private:
+        raise TypeError(f"on_pod() got an unexpected keyword argument {next(iter(private))!r}")
+    if max_misses is not None:
+        if faults and "timing" in faults:
+            raise ValueError("max_misses= and faults={'timing': ...} both set the timing action: use one")
+        faults = {**(faults or {}), "timing": _faults.timing(max_misses=max_misses)}
+    return async_, faults
+
+
 def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int = 0,
                   faults: Optional[Mapping[str, Any]] = None, timeout: Optional[float] = None,
-                  async_: Optional[bool] = None, require: Union[str, float, None] = None, trigger_out: Any = None,
+                  require: Union[str, float, None] = None, trigger_out: Any = None,
                   mark_steps: Any = None, allow_overlap: Optional[bool] = None,
                   capture: Any = None, start_on: Any = None,
                   start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
-                  link_timeout: Any = AUTO) -> OnPodFunction:
+                  link_timeout: Any = AUTO, max_misses: Optional[int] = None, **private: Any) -> OnPodFunction:
     """The same as :func:`on_pod` for source text: a string, or a file the web app or CLI saved.
     ``filename`` and ``line_offset`` say where the text lives, so errors point there."""
+    async_, faults = _private_options(private, faults, max_misses)
     text = textwrap.dedent(source)
     tree = ast.parse(text)
     fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef)), None)
