@@ -447,3 +447,19 @@ def test_three_tasks_run_each_on_its_own_period():
     assert by[1] == near(0.0, 2e-3, 4e-3, 6e-3)
     assert by[2] == near(100e-6, 3.1e-3, 6.1e-3)
     assert r.tasks[2].done and r.tasks[0].cancelled and r.tasks[1].cancelled   # the body ended with t3
+
+
+@needs_engine
+def test_check_refuses_two_cursors_on_one_pin_like_the_pod():
+    @on_pod
+    def numeric(bp):
+        bp.gpio(13).high()
+        with task(name="blink", join=True):
+            bp.gpio(13).high()
+            sleep(1 * ms)
+        bp.gpio(13).low()
+
+    with pytest.raises(SequenceResourceError) as info:
+        numeric.check()
+    assert info.value.code == "BP0114" and info.value.line and info.value.line != info.value.other_line
+    assert blinker.check().steps > 0      # names the wiring resolves are only planned by timeline(wiring=...)
