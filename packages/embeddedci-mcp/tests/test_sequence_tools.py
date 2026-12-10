@@ -175,7 +175,9 @@ def test_run_sequence_sends_the_timing_options_and_renders_the_level_fields(seq_
     assert (a["level"], a["resource"], a["effect_us"], a["masked_us"], a["late_ns"]) == ("bounded", "fpga", 0.2, 12.1, 120)
     assert b["chained"] is True and b["trigger"] is True and b["conflict_with"] == 0
     assert c["level"] == "best_effort" and c["effect_us"] is None
-    assert r["timing"] == {"bounded_steps": 2, "max_late_us": 0.4, "max_late_step": 1, "max_masked_us": 12.1}
+    assert {k: r["timing"][k] for k in ("bounded_steps", "max_late_us", "max_late_step", "max_masked_us")} == {
+        "bounded_steps": 2, "max_late_us": 0.4, "max_late_step": 1, "max_masked_us": 12.1}
+    assert r["timing"]["health"] == [] and r["timing"]["fpga"] is None
     assert r["trigger_out"]["la"] == 9 and r["trigger_out"]["effect_us"] == -0.4 and r["trigger_out"]["with_step"] == 0
     assert r["mark_steps"] == 10
     assert "level" in r["table"].splitlines()[0]

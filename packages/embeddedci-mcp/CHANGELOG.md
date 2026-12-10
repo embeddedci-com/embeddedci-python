@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Needs the embeddedci release that has timed sequences (raise the `embeddedci` pin when it ships).
+Needs the embeddedci 4.1.0 release, which has timed sequences (the `embeddedci` pin is `>=4.1.0,<5`).
 
 - New tools `run_sequence` and `check_sequence`: timed command sequences on the pod's clock (see the
   SDK's "Timed sequences" guide). `check_sequence` runs offline on the bundled engine; the package now
@@ -22,6 +22,24 @@ Needs the embeddedci release that has timed sequences (raise the `embeddedci` pi
   the result has `capture` (rate, samples, t0 sample, truncated, error), `capture_checks`, `verdict_reason`
   and the verdict (`inconclusive` when a check's data is missing). `check_sequence` takes `capture` and shows
   the planned capture window.
+- Hard timing, control flow, waits and safety (phases 4, 5a and 5b; needs the embeddedci release with them and
+  pod firmware with `sequence_flow`, `sequence_wait` and `sequence_safety`):
+  - `run_sequence` takes `safe_state_on` (`emergency` or `any_fault`), `link_timeout` (seconds, 0 for off),
+    `start_on` and `start_timeout_s`; `require` also accepts `hard`. `check_sequence` takes `start_on` and
+    `start_timeout_s`. A check's `after` takes `iter` for a step inside a loop.
+  - The source description and tool text explain `with safe_state():`, `monitor(...)`, `max_duration=`, loops, `if`,
+    waits for edges, conditions, UART bytes and CAN frames, the `hard` level and the documented limits (hard steps
+    in a loop 45 us or more apart, ADC monitors every 500 us or more, ping and status answered between monitor
+    samples only when `every` is 400 us or more, at most 4 monitors and 40 % of the pod).
+  - `run_sequence` results start with a `summary` (verdict and why, failing faults with their lines, what
+    safe_state did, timing problems) and add `monitors`, `safe_state`, `link`, `max_duration`, `t0_source`,
+    `start_on` and `steps_truncated`. Steps add `iter`, `after_decision`, `after_edge`, `wait`, `edge_time_us`,
+    `waited_us`, `expired`, `ran_bounded`, `guarantee_broken` and `data`; faults add `monitor`, `guarantee_broken`
+    and `max_misses_exceeded`; `timing` adds `hard_steps`, `misses`, `max_misses`, `load_pct`, `monitor_us`,
+    `late_decisions`, `fpga` (clock, lead, `broken`), `yield_info` and `health`.
+  - `check_sequence` with `args` also returns `monitors` (cost and share of the pod per monitor, and
+    `monitor_load_pct`), `flow` (loops, decisions, deadlines) and, per step, `loops`, `after_edge`,
+    `after_decision`, `wait` and `max_duration_us`.
 
 ## 4.0.12
 
