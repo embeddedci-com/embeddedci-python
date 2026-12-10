@@ -4,6 +4,16 @@
 
 Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
 
+- Timeline mode: `with benchpod.timeline(lead=50 * ms) as tl:` runs ordinary SDK calls at times on the pod's clock.
+  `benchpod.sleep()` (and `tl.sleep()`, `tl.at()`, `sleep`/`at` from `embeddedci.benchpod.pod`) moves the timeline
+  instead of sleeping; a read is a sync point that returns the real value; faults are raised at the next sync point
+  with the file and line of the command; a command that arrives late runs at once as a `timing` fault with
+  `late_arrival`; `tl.safe_state()` and `tl.finally_()` declare what the pod does when the timeline trips or ends.
+  The SDK models the pod's clock from clock reads (minimum round trip filter, decaying fit of offset and drift,
+  outlier rejection, a conservative bound for stamping) and keeps the run's link check fed from a heartbeat thread.
+  Needs pod firmware with the `sequence_timeline` feature; on other pods the block raises `UnsupportedFeatureError`
+  before anything is sent. New: `TimelineSession`, `TimelineResult`, `TimelineError`, and `BenchPod.sleep()` (a
+  plain `time.sleep` outside a timeline or a recorded sequence). See "Timeline mode" in `docs/sequences.md`.
 - Tasks (phase 5b; needs pod firmware with the `sequence_tasks` feature, features table revision 37, else
   `UnsupportedFeatureError` before anything is sent): `with task(name="...", join=False):` runs a block of the body on
   its own cursor next to the body, at most 3 a sequence. The name `task` is in `embeddedci.benchpod.pod` and
@@ -14,6 +24,12 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   `fn.simulate()`). `fn.timeline()` shows `tasks` (`PlannedTask`) and `conflicts_possible` (`PossibleConflict`).
   `fn.simulate()` runs tasks as cursors on the virtual clock (start, join, cancel, a failing task). The bundled
   features table (revision 37) and sequence engine are synced from the firmware. See "Tasks" in `docs/sequences.md`.
+- Monitors and tasks on a timeline: `benchpod.timeline(guard=fn)` runs an `@on_pod` function next to the timeline.
+  Its `monitor(...)` statements watch the whole timeline, its `with task(...):` blocks run beside it, and its
+  `with safe_state():` runs when a monitor or a lost link trips it. Faults of a monitor or a task carry the guard's
+  file and line; `result.monitors`, `result.safe_state` and `result.tasks` come from the pod. Needs pod firmware with
+  `sequence_timeline_guard` (and `sequence_tasks` for a task), else `UnsupportedFeatureError` before anything is
+  sent.
 - `fn.simulate(*args, inputs=, replies=, wiring=)` runs an `@on_pod` function without a pod: the pod's compiler plans
   it (the sequence engine, `pip install 'embeddedci[sequences]'`), then a model of the pod's executor runs it on a
   virtual clock against scripted inputs (pin and ADC values over time, UART bytes, CAN frames) and returns a normal

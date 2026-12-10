@@ -156,7 +156,7 @@ from . import pod_lease as _pod_lease
 
 if TYPE_CHECKING:  # pragma: no cover
     from .sensors import SensorEmulation
-    from .sequences import FaultPolicy, SequenceRecorder
+    from .sequences import FaultPolicy, SequenceRecorder, TimelineSession
     from .server_api import ServerApi
     from .waveforms import Waveform, WaveformLibrary
 
@@ -5923,6 +5923,60 @@ class BenchPod:
                                 trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap,
                                 capture=capture, start_on=start_on, start_timeout=start_timeout,
                                 safe_state_on=safe_state_on, link_timeout=link_timeout)
+
+    def timeline(self, *, lead: Any = "auto", faults: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None,
+                 link_timeout: Any = "auto", safe_state_on: Optional[str] = None,
+                 report: str = "faults", guard: Any = None) -> "TimelineSession":
+        """Timeline mode: run ordinary SDK calls at times on the pod's clock::
+
+            with benchpod.timeline(lead=50 * ms) as tl:
+                benchpod.gpio("WAKE").high()
+                benchpod.sleep(1 * ms)            # moves the timeline, does not sleep here
+                benchpod.gpio("WAKE").low()
+                v = benchpod.adc_read("ext")      # a read waits for its value (a sync point)
+                assert v.voltage > 3.0
+
+        Each call inside the block is stamped with a time on the pod's clock (the timeline's time, which
+        starts at the pod's clock plus ``lead`` and moves with ``sleep``/``at``) and queued on the pod,
+        which runs it at that time. A read waits for its value, then the timeline goes on from the pod's
+        clock plus ``lead``. ``faults`` is the fault policy (as in :func:`~embeddedci.benchpod.on_pod`);
+        a command that reaches the pod after its time runs at once and is a ``timing`` fault with
+        ``late_arrival``. Faults are raised at the next read, :meth:`TimelineSession.sync` or the end of
+        the block, with the file and line of the command. ``lead`` (``"auto"``: 50 ms on the LAN and USB,
+        500 ms over the cloud), ``timeout`` (the longest the timeline stays open, up to 600 s),
+        ``link_timeout`` (the pod stops the timeline when it hears nothing for that long; ``"auto"``: 2 s,
+        10 s over the cloud), ``safe_state_on`` (as in :func:`~embeddedci.benchpod.on_pod`) and ``report``
+        (``"all"``: the pod reports every command's times, not only reads and failures).
+
+        ``guard`` is an ``@on_pod`` function that runs next to the timeline on the pod: its ``monitor(...)``
+        statements watch the whole timeline, its ``with task(...):`` blocks run beside it, and its ``with
+        safe_state():`` runs when a monitor or a lost link trips the timeline. It holds nothing else (the
+        timed commands are the block's code) and needs pod firmware with ``sequence_timeline_guard`` (and
+        ``sequence_tasks`` for a task).
+
+        Needs pod firmware with the ``sequence_timeline`` feature, else
+        :class:`~embeddedci.benchpod.errors.UnsupportedFeatureError` on entering the block. See
+        "Timeline mode" in ``docs/sequences.md``.
+        """
+        from .sequences import TimelineSession
+
+        return TimelineSession(self, lead=lead, faults=faults, timeout=timeout, link_timeout=link_timeout,
+                               safe_state_on=safe_state_on, report=report, guard=guard)
+
+    def sleep(self, seconds: float, tol: Optional[float] = None) -> None:
+        """Wait ``seconds``: inside ``with benchpod.timeline()`` this moves the timeline (nothing sleeps on
+        this computer), inside ``with benchpod.sequence()`` it is the recorder's ``sleep``, and anywhere
+        else it is ``time.sleep``. ``tol`` (timeline and recorder only) is the tolerance of the next
+        command's time."""
+        rec = self._recorder
+        if rec is not None and rec.recording():
+            rec.sleep(seconds, tol=tol)
+            return
+        if tol is not None:
+            raise ValueError("tol= applies inside a timeline or a `with benchpod.sequence()` block")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds < 0:
+            raise ValueError(f"sleep takes a time in seconds, 0 or more, got {seconds!r}")
+        time.sleep(seconds)
 
     def trigger_out(self, la: Union[Pin, int, str], pulse: Optional[float] = None, *, polarity: str = "high",
                     level: Optional[int] = None) -> None:

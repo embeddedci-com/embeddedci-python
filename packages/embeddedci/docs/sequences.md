@@ -1217,6 +1217,147 @@ earlier attempts. With `--embeddedci-upload` (or any run folder: `--embeddedci-r
 plugin saves the sequences of each test as `seq/<n>-<name>.seq.json.gz` in the run folder and lists
 them in the case's `sequence_runs`; the upload sends them with the run, for passing tests too.
 
+## Timeline mode
+
+Needs pod firmware with the `sequence_timeline` feature. On any other pod, entering the block raises
+`UnsupportedFeatureError` before anything is sent; `@on_pod` functions and `with benchpod.sequence()` blocks work
+there as before.
+
+Timeline mode keeps a test in ordinary Python and still runs its commands at times on the pod's clock:
+
+```python
+from embeddedci.benchpod import ms
+
+def test_pulse(benchpod):
+    with benchpod.timeline(lead=50 * ms) as tl:
+        benchpod.gpio("FOOBAR").high()
+        benchpod.sleep(1 * ms)              # moves the timeline; nothing sleeps on this computer
+        benchpod.gpio("FOOBAR").low()
+        v = benchpod.adc_read("ext")        # a read waits for its value: a sync point
+        assert v.voltage > 3.0              # plain Python, after the sync point
+        benchpod.can_write(0x123, b"\x01")  # the timeline goes on from the read, plus the lead
+    print(tl.result.verdict, tl.result.clock["drift_ppm"])
+```
+
+How it works:
+
+* The SDK keeps a virtual clock. The timeline starts at the pod's clock plus `lead`, and only `benchpod.sleep()`,
+  `tl.sleep()` and `tl.at()` move it (`sleep` and `at` from `embeddedci.benchpod.pod` do the same inside the block).
+  Each SDK call that is one pod command is stamped with the timeline's time and queued on the pod, which runs it then,
+  with the same executor and timing levels as an `@on_pod` sequence. `tl.now` is the timeline's time in seconds.
+* A read (any call that returns a value: `adc_read`, `gpio(pin).read()`, `i2c` and `spi` transfers, `power_status`
+  ...) is a sync point: the SDK waits for the value and returns the SDK's usual result object. After it, the timeline
+  goes on from the pod's clock plus `lead`. So the time between a read and the next command is not timed: when a
+  decision must happen on the pod at a known time, write an `@on_pod` function.
+* `tl.sync()` is a sync point without a read: it waits until the pod ran everything sent so far, reports the faults,
+  and restarts the timeline from the pod's clock plus `lead`. Use it after the test spent time on something else.
+* The `lead` absorbs the network and the Python code between commands: 50 ms by default on the LAN and USB, 500 ms over
+  the cloud. Time spent in Python does not move the timeline, so a test that computes for longer than the lead makes
+  the next commands late: call `tl.sync()` first.
+* A command that reaches the pod after its time runs at once and is a `timing` fault with `late_arrival` (and
+  `late_us` in `fault.raw`). With the default policy it is a warning at the line of the command;
+  `faults={"timing": "fail"}`, or `tol=` on the `sleep` before it, makes it fail the test.
+* Faults (a refused command, a step error, a late arrival, a bus fault) are raised at the next sync point (a read,
+  `tl.sync()` or the end of the block), with the file and line of the command. A fault the policy fails also stops
+  the timeline on the pod at once: the pod drops what is queued and runs `finally`.
+* The pod's clock is modelled from clock reads: the smallest round trips, a decaying fit of offset and drift, and
+  outlier rejection. Commands are stamped against the latest the pod's clock can be, so a stamp is never in the
+  pod's past because the model was optimistic. `tl.result.clock` has the model's numbers (`min_rtt_ms`,
+  `drift_ppm`, `sigma_us`, `margin_us` ...).
+* A heartbeat thread sends batched commands when they are due and polls the pod when nothing was sent for a quarter
+  of `link_timeout` (2 s by default, 10 s over the cloud). If this computer goes quiet for longer (a crash, a lost
+  link), the pod stops the timeline: `safe_state`, then `finally`, then a `connection` fault.
+
+Commands for when the timeline ends, or trips, are declared at the start of the block:
+
+```python
+with benchpod.timeline() as tl:
+    with tl.safe_state():                   # on a lost link, the timeout or an abort, before finally
+        benchpod.gpio("EN").low()
+    with tl.finally_():                     # always, at the end
+        benchpod.target_power("5v", on=False)
+    benchpod.gpio("EN").high()
+    ...
+```
+
+### Monitors and tasks on a timeline
+
+Needs pod firmware with the `sequence_timeline_guard` feature (and `sequence_tasks` for a task); on any other pod,
+entering the block raises `UnsupportedFeatureError` before anything is sent.
+
+`guard=` takes an `@on_pod` function that the pod runs next to the timeline. It holds only what runs beside the timed
+commands: `with setup():`, `with safe_state():`, `monitor(...)` statements, `with task(...):` blocks, and optionally a
+`try:` around the monitors and tasks with a `finally:`. The timed commands stay in the `with benchpod.timeline()`
+block.
+
+```python
+from embeddedci.benchpod import on_pod, ms, us
+from embeddedci.benchpod.pod import monitor, safe_state, sleep, task
+
+@on_pod
+def charger_guard(bp):
+    with safe_state():                  # on a monitor trip, a lost link, the timeout or an abort
+        bp.gpio("CHG_EN").low()
+    monitor(bp.gpio("ESTOP").read() == 0, every=100 * us, on_fail="safe_state", name="estop")
+    with task(name="watchdog"):         # runs next to the timeline, on the pod
+        for _ in range(600):
+            bp.gpio("WDI").high()
+            sleep(1 * ms)
+            bp.gpio("WDI").low()
+            sleep(9 * ms)
+
+def test_charge(benchpod):
+    with benchpod.timeline(guard=charger_guard) as tl:
+        benchpod.gpio("CHG_EN").high()
+        benchpod.sleep(500 * ms)
+        assert benchpod.adc_read("ext").voltage < 4.2
+        benchpod.gpio("CHG_EN").low()
+    print(tl.result.monitors, tl.result.tasks)
+```
+
+* A monitor watches from the timeline's start to its end, with the rules in [Safety](#safety): at most 4, 40 % of the
+  pod's time together, timed commands first (a sample due during a command's window runs right after it).
+  `with monitor(...):` (a block) is refused in a guard.
+* A task starts when the timeline opens and runs next to its commands. At most 3 tasks; when the timeline ends a task
+  still running is cancelled, unless `join=True` (the end waits for it). A command on a pin or bus a task uses is
+  refused (`BP0114`, a `step_error` at the command's line); a command that collides with a task's step at run time is
+  a `timing` fault.
+* A monitor with `on_fail="safe_state"` (or `"abort"`) stops the timeline on the pod at once: the queued commands are
+  dropped, the tasks are cancelled, then `safe_state` and `finally` run. The test gets the `monitor` fault at its next
+  sync point, with the monitor's file and line, as the fault policy says. With `on_fail="fault"` the timeline stops
+  only when the policy fails `monitor` faults (the default).
+* `tl.safe_state()` and `tl.finally_()` still work with a guard that has none of its own.
+* The guard's own `faults=`, `timeout` and run options are not used: the timeline's options apply.
+* `tl.result.monitors`, `tl.result.safe_state` and `tl.result.tasks` (`SequenceTask`, see [Tasks](#tasks)) come
+  from the pod, with lines in the guard's file; the tasks' steps are in `tl.result.steps`.
+
+What can be on a timeline: the commands a sequence has (the built-in table in [What goes in a sequence](#what-goes-in-a-sequence)),
+except setup commands (`set_la_voltage`, `fpga_image`, `calibration`). Anything else (flashing, captures that stream,
+the UART bridge, wiring changes) raises `TimelineError`: call it before or after the block. While a timeline is open
+the pod runs only its timed commands; `status` and `ping` still answer. Claim pins before the block (or inside it with
+`benchpod.gpio(pin, "output")`): the pod does not answer pin questions while a timeline runs.
+
+Options of `benchpod.timeline()`: `lead` (2 ms to 10 s, default `"auto"`), `faults` (the fault policy, as in
+`@on_pod`), `timeout` (the longest the timeline stays open, up to 600 s), `link_timeout`, `safe_state_on` (as in
+`@on_pod`) and `report` (`"all"`: the pod reports every command's times, not only reads and failures).
+
+The block returns a `TimelineSession`; after it, `tl.result` is a `TimelineResult`, a `SequenceResult` with:
+
+```python
+r = tl.result
+r.verdict          # passed, failed, error or inconclusive, as for a sequence
+r.steps            # the commands the pod reported (reads, failures; every one with report="all"), then finally
+r.faults           # every fault, with its action; step is the command's number, line its line
+r.items            # commands sent
+r.late_arrivals    # timing faults with late_arrival
+r.lead             # seconds
+r.clock            # the clock model: min_rtt_ms, accept_rtt_ms, sigma_us, drift_ppm, drift_unc_ppm, margin_us ...
+r.sites            # {command number: (file, line)}
+```
+
+A fault the policy fails raises `SequenceFaultError` (a DUT fault) or `SequenceBenchError` (a bench fault) out of the
+block; a call that cannot be on a timeline, or a timeline the pod stopped for another reason, raises `TimelineError`.
+
 ## Limits in this release
 
 * At most 16 KB of source and 512 steps; the body may run up to 60 s (`timeout` up to 600 s).
