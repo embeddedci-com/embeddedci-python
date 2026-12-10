@@ -150,6 +150,20 @@ def test_level(bp, pod, request):
     assert res.ret != 0 and "unknown fault action" in (res.stdout.str() + res.stderr.str())
 
 
+def test_the_ini_key_mirrors_the_option_and_the_command_line_wins(pytester):
+    tests = BASE.format() + '''
+def test_level(bp, pod):
+    bus(pod)
+    r = seq(bp)
+    assert r.faults[0].action == EXPECT
+'''
+    suite(pytester, tests.replace("EXPECT", '"warn"'))
+    pytester.makeini("[pytest]\nbenchpod_faults = bus=warn\n")
+    run(pytester).assert_outcomes(passed=1)
+    (pytester.path / "test_seq.py").write_text(tests.replace("EXPECT", '"ignore"'))
+    run(pytester, "--benchpod-faults", "bus=ignore").assert_outcomes(passed=1)
+
+
 def test_embeddedci_table_alias_and_bad_pyproject(pytester):
     tests = BASE.format() + '''
 def test_level(bp, pod):

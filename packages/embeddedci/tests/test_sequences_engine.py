@@ -134,11 +134,12 @@ def test_the_timelines_text_round_trips_through_the_real_compiler(engine, req, t
 
 
 def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
-    """Every @on_pod function in docs/sequences.md is accepted by the pod's compiler."""
+    """Every @on_pod function in docs/sequences*.md is accepted by the pod's compiler."""
     import ast
     import re
 
-    text = (Path(__file__).parent.parent / "docs" / "sequences.md").read_text()
+    docs = Path(__file__).parent.parent / "docs"
+    text = "\n".join(f.read_text() for f in sorted(docs.glob("sequences*.md")))
     wiring = Wiring.coerce({"version": 2, "supply": "3v3", "uart_rx": 7, "uart_tx": 8, "signals": [
         {"name": n, "la": i, "direction": "output"} for i, n in enumerate(("WAKE", "BOOT0", "NRST", "READY", "CHG_EN", "ESTOP"), 1)]})
     seen = 0

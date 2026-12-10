@@ -530,3 +530,21 @@ def test_a_saved_run_keeps_the_hard_fields(tmp_path):
     assert back.faults[0].guarantee_broken
     assert back.timing.hard_steps == 2 and back.timing.fpga.t0_ts == 720 and back.timing.fpga.gap_ns == 8000
     assert back.timing.fpga.ppm == pytest.approx(39.2)
+
+
+# -- require=<tolerance> ---------------------------------------------------------------------
+
+def test_require_takes_a_tolerance_and_picks_the_level_that_fits():
+    from embeddedci.benchpod.sequences.wire import run_options
+
+    assert run_options(require=5 * us) == {"require": "bounded"}
+    assert run_options(require=2 * us) == {"require": "bounded"}
+    assert run_options(require=1 * us) == {"require": "hard"}
+    assert run_options(require=84e-9) == {"require": "hard"}
+    assert run_options(require="hard") == {"require": "hard"} and run_options(require="bounded") == {"require": "bounded"}
+    with pytest.raises(ValueError, match=r"require=50 ns: no timing level is that tight.*84 ns"):
+        run_options(require=50e-9)
+    with pytest.raises(ValueError, match="tolerance such as 1 \\* us"):
+        run_options(require=0)
+    with pytest.raises(ValueError, match="'bounded' .* or 'hard'"):
+        run_options(require="loose")

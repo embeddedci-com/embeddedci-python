@@ -32,7 +32,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Union
 
 from ..errors import BenchPodError, FirmwareError, TransportError
 from ..sensors.emulation import chunk_size
@@ -80,6 +80,31 @@ RESOURCE_SHARED = "seq_resource_shared"
 WAIT_UNAVAILABLE = "seq_wait_unavailable"
 #: The levels ``require`` takes (``"hard"``: every body step must run hard, gateware 70 and later).
 REQUIRE_LEVELS = ("bounded", "hard")
+#: How far from its plan a step of each level the pod knows lands, in seconds: a hard step within one FPGA clock
+#: (84 ns), a bounded one within 2 us. ``require=<time>`` picks the loosest level whose bound fits the time.
+LEVEL_BOUNDS = (("bounded", 2e-6), ("hard", 84e-9))
+
+
+def require_level(value: Any) -> str:
+    """The level a ``require`` value asks for. ``"hard"`` and ``"bounded"`` are themselves; a time in seconds
+    (``require=1 * us``) is how far from its plan a step may land: it maps to the loosest level the pod knows
+    whose bound is within it (``5 * us`` gives ``"bounded"``, ``1 * us`` gives ``"hard"``). Raises
+    :class:`ValueError` when no level is that tight."""
+    if isinstance(value, str):
+        if value not in REQUIRE_LEVELS:
+            raise ValueError(f"require is a tolerance (require=1 * us), 'bounded' (steps land within 2 us of "
+                             f"their plan) or 'hard' (within 84 ns), got {value!r}")
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+        raise ValueError(f"require is a tolerance such as 1 * us (more than 0 seconds), 'bounded' or 'hard', "
+                         f"got {value!r}")
+    for level, bound in LEVEL_BOUNDS:
+        if bound <= value:
+            return level
+    from .result import format_time
+
+    raise ValueError(f"require={format_time(float(value))}: no timing level is that tight. The best the pod keeps "
+                     f"is {format_time(LEVEL_BOUNDS[-1][1])} (hard); ask for that or more")
 
 _log = logging.getLogger(__name__)
 _sleep: Callable[[float], None] = time.sleep
@@ -250,7 +275,7 @@ def link_timeout_option(value: Any) -> Optional[int]:
 AUTO = "auto"
 
 
-def run_options(*, require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
+def run_options(*, require: Union[str, float, None] = None, trigger_out: Any = None, mark_steps: Any = None,
                 allow_overlap: Optional[bool] = None, start_on: Any = None,
                 start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
                 link_timeout: Any = AUTO) -> Dict[str, Any]:
@@ -271,10 +296,7 @@ def run_options(*, require: Optional[str] = None, trigger_out: Any = None, mark_
     if link_timeout != AUTO:
         out["link_timeout_ms"] = link_timeout_option(link_timeout)
     if require is not None:
-        if require not in REQUIRE_LEVELS:
-            raise ValueError(f"require must be 'bounded' (the pod refuses a step that would run best "
-                             f"effort) or 'hard' (it refuses a step that would run below hard), got {require!r}")
-        out["require"] = require
+        out["require"] = require_level(require)
     if trigger_out is not None:
         out["trigger_out"] = _pin_option("trigger_out", trigger_out)
     if mark_steps is not None:

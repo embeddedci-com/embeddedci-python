@@ -14,7 +14,7 @@ can:
 * drive the **DAC**: DC levels, generated waveforms, arbitrary replay, fault injection, and an
   in-fabric **control loop**
 * talk **CAN**, including an autonomous ECU simulator
-* run **timed sequences** on the pod's own clock with `@on_pod` (see [Timed sequences](docs/sequences.md))
+* run **timed sequences** on the pod's own clock with `@on_pod` (see [Timed sequences](docs/sequences.md): tutorial, [how-to guides](docs/sequences-how-to.md), [reference](docs/sequences-reference.md), [how it works](docs/sequences-how-it-works.md))
 * check what the DUT's **screen** shows, and press its buttons, with the AI Vision board
   (`embeddedci.aivision`, see [AI Vision board](#ai-vision-board))
 
@@ -676,7 +676,7 @@ The `benchpod` fixture is a `BenchPod` instance, not the module — import const
 | `--benchpod-lease-wait` | — | `600` | seconds to wait for a busy pod (its lease, or the cloud device's) |
 | `--benchpod-no-lease` | — | off | don't lock the pod (only when nothing else can use it) |
 | `--benchpod-build-target` | `BENCHPOD_BUILD_TARGET` | — | platform id recorded by `build_report` (e.g. `stm32f4`) |
-| `--benchpod-faults` | — | — | fault policy of [timed sequences](docs/sequences.md#fault-policy) as `key=action` pairs (`bench=retry(2),dut=fail`); overrides `[tool.benchpod.faults]` in `pyproject.toml` |
+| `--benchpod-faults` | — | — | fault policy of [timed sequences](docs/sequences-how-to.md#fault-policy) as `key=action` pairs (`bench=retry(2),dut=fail`); overrides `[tool.benchpod.faults]` in `pyproject.toml` |
 | `--benchpod-sensor-library` | `BENCHPOD_SENSOR_LIBRARY` | the pinned version | sensor library version for `benchpod_sensors` (`latest` or a release) |
 | `--embeddedci-run-dir` | `EMBEDDEDCI_RUN_DIR` | off | record the run into this folder (`auto`: `./embeddedci-runs/<started UTC>-<suite>/`), see [Test run recording](#test-run-recording) |
 | `--embeddedci-suite` | — | `pytest` | suite name recorded in `run.json` |
@@ -742,7 +742,7 @@ nothing changes.
   `BenchPod.can_analog`.
 
 * `@pytest.mark.benchpod_faults(bus="warn", bench="retry(2)")` — the fault policy of [timed
-  sequences](docs/sequences.md#fault-policy) for this test; a mark on the test wins over one on its
+  sequences](docs/sequences-how-to.md#fault-policy) for this test; a mark on the test wins over one on its
   class or module, and the marker wins over `benchpod.faults.set()`, `--benchpod-faults` and
   `pyproject.toml`.
 

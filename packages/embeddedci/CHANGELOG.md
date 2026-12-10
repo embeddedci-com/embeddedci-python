@@ -2,200 +2,35 @@
 
 ## Unreleased
 
-Timed sequences (needs pod firmware with the `sequences` feature). See `docs/sequences.md`.
+Timed sequences. Needs pod firmware 4.1.0 or later; an older pod raises `UnsupportedFeatureError` before anything
+is sent, with the version it needs. Start with `docs/sequences.md`.
 
-- Timeline mode: `with benchpod.timeline(lead=50 * ms) as tl:` runs ordinary SDK calls at times on the pod's clock.
-  `benchpod.sleep()` (and `tl.sleep()`, `tl.at()`, `sleep`/`at` from `embeddedci.benchpod.pod`) moves the timeline
-  instead of sleeping; a read is a sync point that returns the real value; faults are raised at the next sync point
-  with the file and line of the command; a command that arrives late runs at once as a `timing` fault with
-  `late_arrival`; `tl.safe_state()` and `tl.finally_()` declare what the pod does when the timeline trips or ends.
-  The SDK models the pod's clock from clock reads (minimum round trip filter, decaying fit of offset and drift,
-  outlier rejection, a conservative bound for stamping) and keeps the run's link check fed from a heartbeat thread.
-  Needs pod firmware with the `sequence_timeline` feature; on other pods the block raises `UnsupportedFeatureError`
-  before anything is sent. New: `TimelineSession`, `TimelineResult`, `TimelineError`, and `BenchPod.sleep()` (a
-  plain `time.sleep` outside a timeline or a recorded sequence). See "Timeline mode" in `docs/sequences.md`.
-- Tasks (phase 5b; needs pod firmware with the `sequence_tasks` feature, features table revision 37, else
-  `UnsupportedFeatureError` before anything is sent): `with task(name="...", join=False):` runs a block of the body on
-  its own cursor next to the body, at most 3 a sequence. The name `task` is in `embeddedci.benchpod.pod` and
-  `embeddedci.benchpod`. The result has `r.tasks` (`SequenceTask`: `task`, `name`, `line`, `start`, `end`, `outcome`
-  `done`, `cancelled` or `failed`), `step.task` and `step.collided_with` (`StepRef`), `fault.task`,
-  `r.task_named()` and `r.task_steps()`; `r.timeline()` gets a task column. Two cursors sharing a resource is `BP0114`,
-  raised as the new `SequenceResourceError` at the user's line (also from `fn.check()`, `fn.timeline()` and
-  `fn.simulate()`). `fn.timeline()` shows `tasks` (`PlannedTask`) and `conflicts_possible` (`PossibleConflict`).
-  `fn.simulate()` runs tasks as cursors on the virtual clock (start, join, cancel, a failing task). The bundled
-  features table (revision 37) and sequence engine are synced from the firmware. See "Tasks" in `docs/sequences.md`.
-- Monitors and tasks on a timeline: `benchpod.timeline(guard=fn)` runs an `@on_pod` function next to the timeline.
-  Its `monitor(...)` statements watch the whole timeline, its `with task(...):` blocks run beside it, and its
-  `with safe_state():` runs when a monitor or a lost link trips it. Faults of a monitor or a task carry the guard's
-  file and line; `result.monitors`, `result.safe_state` and `result.tasks` come from the pod. Needs pod firmware with
-  `sequence_timeline_guard` (and `sequence_tasks` for a task), else `UnsupportedFeatureError` before anything is
-  sent.
-- `fn.simulate(*args, inputs=, replies=, wiring=)` runs an `@on_pod` function without a pod: the pod's compiler plans
-  it (the sequence engine, `pip install 'embeddedci[sequences]'`), then a model of the pod's executor runs it on a
-  virtual clock against scripted inputs (pin and ADC values over time, UART bytes, CAN frames) and returns a normal
-  `SequenceResult` with `simulated` set. Control flow, waits, deadlines, polled waits, monitors, `safe_state`,
-  `max_duration`, the run's timeout, checks and the fault policy behave as on the pod; steps take no time, so the
-  result has no lateness and `assert_timing()` refuses it. A missing input raises the new `SequenceSimulationError`.
-  See "Simulating a run" in `docs/sequences.md`.
+- `@on_pod`: a Python function that runs on the pod, on the pod's own clock. `fn.compile()` and `fn.plan()` check
+  and plan it without a pod (`pip install 'embeddedci[sequences]'`), `fn.simulate(inputs=...)` runs it on a virtual
+  clock. Compile errors point at your file and line.
+- In the body: timed commands, `sleep()` and `at()`, `with prepare():` and `with safe_state():`, `check()` and
+  `assert`, `if`/`for`/`while`, `deadline`, waits for an edge, UART or CAN traffic, `monitor()`, and
+  `with task(name=...):` blocks that run next to the body (the body waits for them; `cancel_at_end=True` cancels
+  them instead).
+- Timing levels `hard`, `bounded`, `best_effort` and `wait`. Options `require=` (`"hard"`, `"bounded"` or a
+  tolerance such as `1 * us`), `trigger_out`, `mark_steps`, `allow_overlap`, `capture`, `start_on`, `safe_state_on`,
+  `link_timeout`, `timeout`.
+- The result: `print(r)` shows the summary, the table and the faults; `r.table()`; `r.levels`, `r.worst_late`;
+  `step.task` is the task's name and `r.tasks["name"]` finds a task; `step.diagnostics` holds the executor's
+  numbers. Times print as `800 ns`, `3.2 us`, `10 ms`. One time format everywhere.
+- A fault policy: categories, owners (bench or device), actions `fail`, `warn`, `ignore`, `retry(n)`, set per
+  step, function, test, project (`[tool.benchpod.faults]`, the `benchpod_faults` ini key or `--benchpod-faults`;
+  the command line wins) or session. Fault lines read `test_x.py:12: category: message`.
+- Timeline mode: `with benchpod.timeline(lead=50 * ms, alongside=fn) as tl:` runs ordinary SDK calls at times on the
+  pod's clock; `tl.cleanup()` and `tl.safe_state()` say what the pod does at the end or on a trip; `r.clock.drift_ppm`
+  is the clock model.
+- Measured runs: a capture, checks, tolerances and saved runs.
+- New names: `on_pod`, `on_pod_source`, `prepare`, `retry`, `timing`, `task`, `FaultPolicy`, `SequenceResult`,
+  `SequenceStep`, `SequenceTask`, `SequenceFault`, `CompiledSequence`, `Plan`, `ClockModel`, `TimelineSession`,
+  `TimelineResult`, `BenchPod.sleep()`, and the errors `SequenceCompileError`, `SequenceScheduleError`,
+  `SequenceLevelError`, `SequenceResourceError`, `SequenceSimulationError`, `SequenceFaultError`.
 - A reused connection that the pod drops before any reply byte is no longer resent for commands that
-  drive hardware (a `sequence` run ran twice on the bench). Only read-only commands (`status`,
-  `ping`, `sequence` `status`/`result`/`compile`, ...) are sent again; any other command raises
-  `ConnectionClosedError` saying it may have run.
-- Result model for firmware 5b (features revision 36): `timing.fpga` gains `broken` (`FpgaBroken`), `lead_min_ns` and
-  `lead_min_step`; `timing.yield_info` (`YieldInfo`: the pod's `timing.yield`, with `busy_kind` 12 for commands held
-  aside). An ADC monitor `every` under 500 us is refused. Docs: hard steps in a loop 45 us or more apart; pings and
-  `status`/`abort` lines are answered between monitor samples where an answer (about 330 us) fits.
-- Safety (phase 5b; needs pod firmware with the `sequence_safety` feature, features table revision 36, else
-  `UnsupportedFeatureError` before anything is sent): `with safe_state():` (what the pod does when a run trips),
-  `monitor(condition, every=, on_fail=, confirm=, name=)` (a GPIO or ADC read checked on the pod's own schedule while
-  the body runs) and `max_duration=` on output calls (the pod puts the output back when the time runs out). The names
-  `safe_state` and `monitor` are in `embeddedci.benchpod.pod` and `embeddedci.benchpod`; the pod's compiler parses
-  them. Measured on the bench: a GPIO monitor reaches the first `safe_state` write in about 44 us, a lost link trips
-  about 12 us after the pod notices, a GPIO `max_duration` reset lands about 13 us after the expiry; DAC, rail and
-  current outputs are best effort. See "Safety" in `docs/sequences.md`.
-- New run options `safe_state_on` (`"emergency"` or `"any_fault"`) and `link_timeout` (seconds; an async run sends 2 s
-  on the LAN and USB and 10 s over the cloud by default, the SDK's status polls feed the heartbeat; `None` or 0 turns
-  it off). A `timing(max_misses=N)` action in the fault policy is sent to the pod as `max_misses`, with `miss_ignore`
-  for steps that have their own `timing` policy.
-- After a lost link the SDK reconnects (up to 10 s) and reads the pod's stored result by `run_id` (sync runs too, and
-  after Ctrl-C), so the result carries the pod's `link`, `safe_state` and faults; if it cannot be read the `connection`
-  fault says so. Needs `sequence_safety`.
-- New fault categories `monitor` (DUT), `max_duration` (DUT) and `safe_state` (bench), all failing by default;
-  `connection` is also reported by the pod. New result members `monitors` (`MonitorStats`), `safe_state`
-  (`SafeStateReport`), `link` (`LinkReport`) and `max_duration` (`MaxDurationEntry`), and `timing.misses`,
-  `max_misses`, `load_pct`, `monitor_ns` and `yields`; saved and loaded with the run. `fn.timeline()` lists the
-  monitors (`PlannedMonitor`, `monitor_load_pct`), the `safe_state` steps and each `max_duration`.
-- A run names the program it compiled (`prog_hash`): a pod that has it is compiled once per program on a connection, and
-  `BP0106` (another client replaced the program) compiles again and retries. A pod without `prog_hash` is still
-  compiled before every run. New error codes `BP0114` (`seq_resource_shared`) and `BP0115`
-  (`seq_monitor_unavailable`) in the bundled catalog.
-- `@on_pod`: a Python function that runs on the pod, on the pod's own clock. Calling it compiles it
-  on the pod (cached per connection), runs it, applies the fault policy and returns a
-  `SequenceResult` with the steps (`planned`, `issued`, `late`), faults, checks and a text
-  `timeline()`; `assert_timing(tol=...)` checks how late steps started. `on_pod_source(text)` is the
-  same for text built at run time.
-- Bounded timing now also covers `dac_output` levels, `power_on`/`power_off` (`5v`, `external`), `can.write`,
-  `adc_read`, `spi.xfer`, `i2c.write`, `sensor.fault` and `sensor.fault_clear`, with the resources
-  `power_i2c`, `can1`, `adc` and `bus`; conditions in `docs/sequences.md`.
-- Compile errors raise `SequenceCompileError` and point at your file and line, in the traceback and
-  in the pytest report.
-- `fn.check()` and `fn.timeline()` compile and plan without a pod, through the pod's compiler built as
-  WebAssembly. They need the optional extra `pip install 'embeddedci[sequences]'` (wasmtime).
-- `with benchpod.sequence() as seq:` records SDK calls and runs them as one sequence; `seq.source`
-  shows the text.
-- A fault policy for what fails a test: categories, owners (bench or DUT), actions `fail`, `warn`,
-  `ignore` and `retry(n)`, set per step, per function, with `@pytest.mark.benchpod_faults`, with
-  `benchpod.faults.set()`, with `--benchpod-faults` or `[tool.benchpod.faults]` in `pyproject.toml`.
-  A bench fault is reported by pytest as ERROR, a DUT fault as FAILED; retries stay in the result.
-- New public names: `on_pod`, `on_pod_source`, `retry`, `FaultPolicy`, `SequenceRecorder`,
-  `SequenceResult`, `SequenceStep`, `SequenceFault`, `SequenceCheck`, `SequenceInfo`, `Timeline`,
-  `SequenceCompileError`, `SequenceSourceError`, `SequenceRecordError`, `SequenceFaultError`,
-  `SequenceBenchError`, `SequenceTimingError`, `BenchPodFaultWarning`, `EngineUnavailableError`,
-  `BenchPod.sequence()` and `BenchPod.faults`. The in-sequence names (`sleep`, `at`, `check`, `fail`,
-  `setup`, `ms`, `us`, ...) are in `embeddedci.benchpod.pod`.
-- The SDK carries the firmware's generated built-in table (`sequences/builtins.json`, which the recorder
-  uses to turn requests back into calls) and the sequence compiler built as WebAssembly
-  (`sequences/sensor_def.wasm` and `sensor_def.wasm.json`: firmware commit and sha256). Update both
-  with `scripts/sync-seq-builtins.sh` and `scripts/sync-seq-wasm.sh`; the error catalog (BP0097 to
-  BP0109) and the features table (revision 30, feature `sequences`) are synced too.
-- A run sends the connection's wiring (names to LA channels and the supply), so pin names in a
-  sequence resolve as they do in the SDK.
-
-Timed sequences, phase 2: timing levels (needs pod firmware with the `sequence_timing` feature, features
-revision 31). See "Timing levels" in `docs/sequences.md`.
-
-- Every body step runs `bounded` (only a prepared FPGA write at its deadline, within 2 us) or `best_effort`.
-  Today `gpio` on one pin, `gpio.pulse` / `la_step` and the new `trigger_out` run bounded.
-  `SequenceStep` has `level`, `resource`, `effect`, `masked`, `late_ns`, `conflict_with`, `trigger` and `chained`;
-  `SequenceResult` has `timing` (`SequenceTiming`) and `trigger_out` (`TriggerOut`); the text timelines
-  have a `level` column.
-- `@on_pod(require="bounded", trigger_out=pin, mark_steps=pin, allow_overlap=True)`, the same on
-  `on_pod_source()` and `benchpod.sequence()`. They are sent with the run; `fn.timeline()` passes them to the
-  offline plan, which now also shows level, resource and effect time per step and runs the pod's schedule
-  check.
-- `bp.trigger_out(pin, pulse, polarity, level)` in `@on_pod` bodies, and `benchpod.trigger_out(...)` in a
-  `with benchpod.sequence()` block.
-- A schedule conflict (`BP0110`) raises `SequenceScheduleError` and a level the run requires and a step does
-  not meet (`BP0111`) raises `SequenceLevelError`, both at the step's line like a compile error.
-- A late bounded step adds a fault of category `timing`; its default action is `warn`.
-- A gate refusal at prepare uses the `gate_code` the pod now sends with `BP0100` (the detail-text parse is
-  the fallback for older firmware).
-- Steps with no `sleep` or `at` between them chain (the pod moves the later one after the earlier one's write):
-  `chained` on the step and on the planned step.
-- Synced from the firmware: builtins table (`trigger_out`), WebAssembly compiler, error catalog (`BP0110`,
-  `BP0111`, `gate_code`), features table revision 31. The sequence engine's `plan()` takes the run options.
-
-Timed sequences, phase 4: hard timing (needs pod firmware with the `sequence_hard` feature, features
-revision 33, and gateware 70 or later). See "Hard timing" in `docs/sequences.md`.
-
-- A step whose write goes to the FPGA runs `hard` when there is room for its arm (steps about 41 us or more
-  apart): the FPGA applies frames armed before the deadline on a timer edge, within one FPGA clock (84 ns
-  with the counter's sync), checked on its timestamp. Steps get `fpga_ts`, `ran_bounded`, `guarantee_broken`
-  and `hard`; `late_ns` comes from the FPGA timestamp.
-- `result.timing` has `hard_steps` and `fpga` (`FpgaTiming`: `clk_hz`, `t0_ts`, `ppm`, `arm_ns`, `status_ns`,
-  `slack_ns`, `prep_ns`, `check_ns`, `gap_ns`); `bounded_steps` counts the bounded steps only.
-- `require="hard"` (`BP0111`) refuses a run with a body step that would run below hard.
-- A `timing` fault with `guarantee_broken` (a hard step off its plan by more than one FPGA clock, deferred,
-  collided, replaced, not applied, or ran bounded) fails the test by default, whatever the tolerance; allow it
-  with `faults={"timing": "warn"}` or `timing(max_misses=N)`.
-- `fn.timeline()` and `fn.check()` plan hard steps offline. Synced from firmware 1ca9c35a: WebAssembly
-  compiler, error catalog, features table revision 33. Saved runs keep the new fields (files from before
-  load as before).
-
-Timed sequences, phase 4, part 2: waiting for an edge (needs pod firmware with the `sequence_wait` feature,
-features revision 34, and gateware 70 or later). See "Waiting for an edge" in `docs/sequences.md`.
-
-- `bp.wait_for(rising("ACK"), timeout=10 * ms)` in an `@on_pod` body stops it until that pin has the edge
-  (`falling`, `edge` for either; also `bp.wait_for(pin, edge="rising", timeout=...)`). The steps after it are
-  timed from the edge on the FPGA clock: the first comes at least 60 us after it (2.06 ms when the timeout is
-  over 100 ms; a closer step moves and says `after_edge`). No edge in time is a `wait_timeout` fault (owner DUT,
-  fails by default). `rising`, `falling` and `edge` are in `embeddedci.benchpod.pod`; `rising` and `falling`
-  stay the strings `"rising"` and `"falling"` that `responds_within` takes.
-- `@on_pod(start_on=rising("TRIG"), start_timeout=10 * s)` (also on `on_pod_source` and `benchpod.sequence()`)
-  starts the run on an edge: t0 is the edge. No edge in time is a `start_timeout` fault (owner bench, fails by
-  default) and nothing ran.
-- Result: `result.waits` and, per wait step, `la`, `edge`, `timeout`, `edge_time`, `waited`, `seen_late`,
-  `edge_from_poll` and `fpga_ts`; `step.after_edge`; `result.t0_source`, `result.start_on` (`StartOn`) and
-  `result.t0_edge_fpga_ts`. `result.timeline()` shows each wait's edge and a `t0:` line for `start_on`. Saved
-  runs keep the new fields.
-- Refusal `BP0113` (`seq_wait_unavailable`: gateware, pin, `start_on` with `trigger_out` or with a capture) is a
-  `step_error` fault with the pod's reason and fix. A pod without `sequence_wait` is refused before the run.
-- The default LA list of a capture includes `start_on`'s pin; a wait's pin was already in it.
-- `fn.check()` and `fn.timeline()` handle waits offline (level `wait`, `after_edge`). Synced from firmware
-  d9c1eebe: WebAssembly compiler, builtins table, error catalog (`BP0113`), features table revision 34.
-
-Timed sequences, phase 5a: control flow and waits (needs pod firmware with the `sequence_flow` feature,
-features revision 35; the pod's blobs must be the ones of this firmware). See "Control flow" and "Waiting for
-UART and CAN" in `docs/sequences.md`.
-
-- `@on_pod` and `with benchpod.sequence()` bodies take `if` / `elif` / `else`, `for i in range(...)`, `while`
-  inside `with deadline(T, fault=True):`, `break`, `continue`, `return` anywhere, variables and bit operators,
-  number arguments computed during the run, and the polled `bp.wait_for(condition, timeout=, every=)`. The
-  SDK sends the source as written; the pod's compiler (the synced WebAssembly) judges it. `deadline` is in
-  `embeddedci.benchpod.pod` and `embeddedci.benchpod`. A program that uses any of it on a pod without
-  `sequence_flow` is refused before anything is sent, naming the feature.
-- `bp.uart.wait_for(b"APP_OK", timeout=, rx=, tx=, baud=)` and `bp.can.wait_for(id, timeout=, data=, ext=)`: the
-  steps after them are timed from when the pod saw the bytes or the frame (reaction 60 us; a UART match is seen
-  within about 0.35 ms of the last byte). A default capture around a UART wait records the wiring's UART pins.
-- Result: with control flow `result.steps` lists every occurrence of a step: `step.static` (= `i`), `iter`,
-  `anchor`, `after_decision`, and `data` of reads and replies per pass; `result.occurrences(i)`.
-  `result.steps_truncated` (`StepsTruncated`, `StepStats`) and `result.steps_cut` for runs past 128
-  occurrences; deadline entries (`is_deadline`, `expired`, `waited`); wait entries without a pin
-  (`wait_kind` `"poll"`, `"uart"`, `"can"`); `timing.late_decisions` and `late_decision_max`.
-  `result.timeline()` has an `iter` column, notes and the truncation counts. Saved runs keep all of it.
-- New fault category `deadline` (a `fault=True` deadline ran out): owner DUT, fails by default like
-  `wait_timeout`, which also covers polled, UART and CAN waits.
-- `fn.timeline()` shows loops, decisions and deadlines (`Timeline.flow`, `FlowStep`; `PlannedStep.loops` and
-  `after_decision`) and what a UART or CAN wait waits for. `step(i, iter=n)` and `line(n, iter=...)` name one
-  pass of a loop in `after=`.
-- Capture matching applies the FPGA clock's rate: samples run on the FPGA's clock and the result's times on the
-  sequence clock (about 90 us apart after 2.35 s), so `SequenceCapture.la_time()`, `adc_time()`, the edges, the
-  traces and each step's `measured` are on the sequence clock (`capture.ppm`, `clock_scale`, `la_index()`).
-- A run sends the SDK's wiring map including `uart_baud` by default, also through a raw `SequenceWire.run`, so
-  names resolve as in the SDK's profile and not as in the profile stored on the pod (`wiring_map` now has
-  `uart_baud` when the profile wires a UART pin or sets a baud).
-- Synced from firmware 03190ba1: WebAssembly compiler, builtins table (`uart.wait_for`, `can.wait_for`), error
-  catalog (`BP0113` reason `uart`), features table revision 35.
+  change state.
 
 ## 4.0.12
 
