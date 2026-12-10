@@ -252,7 +252,7 @@ class TlPod:
         items = [it for it in req["items"] if it["n"] > self.last_n]    # a push sent again is ignored
         if items and items[0]["n"] != self.last_n + 1:
             raise firmware_error("a gap in the timeline", code="BP0119",
-                                 values={"name": "seq_timeline_gap", "n": items[0]["n"], "expected": self.last_n + 1})
+                                 values={"n": items[0]["n"], "expected": self.last_n + 1})   # as the pod: no name
         self.pushes += 1
         if self.pushes in self.take_only:
             items = items[:self.take_only[self.pushes]]

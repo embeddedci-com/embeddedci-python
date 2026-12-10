@@ -160,6 +160,23 @@ def test_pipelined_pushes_out_of_order_are_sent_again(monkeypatch):
     assert sum(p.count(3) for p in pushes) == 2
 
 
+def test_the_shipped_catalog_names_the_timeline_codes():
+    from embeddedci.benchpod.errors import firmware_error
+    from embeddedci.benchpod.sequences.wire import TL_FULL, TL_GAP, TL_STOPPED, error_name
+
+    for code, name in (("BP0118", TL_STOPPED), ("BP0119", TL_GAP), ("BP0120", TL_FULL)):
+        assert error_name(firmware_error("x", code=code, values={})) == name
+
+
+def test_the_cloud_is_never_pipelined(monkeypatch):
+    from embeddedci.benchpod.transport.cloud import CloudTransport
+
+    class P:
+        _transport = CloudTransport.__new__(CloudTransport)
+
+    assert not tl_mod._pipelined(P())
+
+
 def test_a_late_arrival_is_a_timing_warning_at_the_line_of_the_command(monkeypatch):
     t, pod, bp = make(monkeypatch)
     with warnings.catch_warnings(record=True) as caught:

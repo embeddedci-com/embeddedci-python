@@ -78,7 +78,7 @@ HEARTBEAT_TICK_S = 0.002
 HEARTBEAT_MAX_S = 0.5
 #: Waiting for a read's value: the pause between polls on the LAN/USB and the cloud, seconds, and the most
 #: the SDK waits past the read's time before it gives up.
-READ_POLL_LOCAL_S = 0.002
+READ_POLL_LOCAL_S = 0.001
 READ_POLL_CLOUD_S = 0.050
 READ_GRACE_S = 5.0
 #: After ``close``, how long the SDK waits for ``finally`` to finish, at least, seconds.
@@ -103,10 +103,13 @@ def pod_has_timeline(bp: Any, feature: str = FEATURE) -> bool:
 
 
 def _pipelined(pod: Any) -> bool:
-    """Whether the pod's connection answers requests from several threads in order (TCP: LAN, USB network)."""
+    """Whether the pod's connection answers requests from several threads in order (TCP: LAN, USB network; not
+    the cloud, whose transport is a TCP transport too but whose relay takes one command at a time)."""
+    from ..transport.cloud import CloudTransport
     from ..transport.tcp import TcpTransport
 
-    return PIPELINE > 1 and isinstance(getattr(pod, "_transport", None), TcpTransport)
+    t = getattr(pod, "_transport", None)
+    return PIPELINE > 1 and isinstance(t, TcpTransport) and not isinstance(t, CloudTransport)
 
 
 def current() -> Optional["TimelineSession"]:
@@ -245,6 +248,7 @@ class TimelineSession(PinClaims):
         self._inflight: List[Tuple["concurrent.futures.Future[TimedReply]", List[TimelineItem]]] = []
         self._pusher: Optional[concurrent.futures.ThreadPoolExecutor] = None
         self._push_wire = self._wire
+        self._gaps = 0                      # gap refusals in a row (pipelined pushes out of order)
         self._sent_upto = 0                 # the last n the pod accepted
         self._done = 0                      # the last n the pod ran
         self._ack = 0
@@ -528,7 +532,9 @@ class TimelineSession(PinClaims):
             self._next_tol = None
             self._items[item.n] = item
             self._pending.append(item)
-            if read or self._due():
+            if read:
+                self._push_all()          # the read waits for its value anyway: everything before it is in
+            elif self._due():
                 self._flush()
         if not read:
             return None
@@ -586,6 +592,15 @@ class TimelineSession(PinClaims):
         fut, batch = self._inflight.pop(0)
         self._absorb_result(fut.result(), batch)
 
+    def _push_all(self) -> None:
+        """Send everything pending and take in every reply, again while replies send commands back (a gap)."""
+        with self._lock:
+            while True:
+                self._flush()
+                self._drain()
+                if not self._pending or self._state != "open":
+                    return
+
     def _drain(self) -> None:
         """Wait for every push in flight and take in its reply."""
         with self._lock:
@@ -601,12 +616,14 @@ class TimelineSession(PinClaims):
                 self._pending.clear()
                 self._poll()
                 return
-            if name == TL_GAP and self._pusher is not None and self._inflight:
+            if name == TL_GAP and self._pusher is not None and self._gaps < 4 * PIPELINE:
                 # Pipelined pushes can reach the pod out of order: the pod refused this one whole, so send it
-                # again after the ones before it.
+                # again after the ones before it (_push_all).
+                self._gaps += 1
                 self._requeue(batch)
                 return
             raise r
+        self._gaps = 0
         self._sample(r)
         self._absorb_push(r, batch)
         if self._sent_upto < batch[0].n and self._state == "open":
@@ -732,7 +749,9 @@ class TimelineSession(PinClaims):
         __tracebackhide__ = True
         due = self.clock.host_when_passed(self._epoch_us + item.t_ns / 1000)
         give_up = due + READ_GRACE_S + 10 * self.clock.stats().get("accept_rtt_ms", 0.0) / 1000
-        self._sleep_until(due)
+        # Poll from when the pod's clock most likely passed the read (its middle, not its lower bound): the value
+        # is back up to a clock margin sooner, and the next command's stamp (the upper bound plus the lead) with it.
+        self._sleep_until(due - self.clock.margin(due) / 1e6)
         pause = READ_POLL_CLOUD_S if self._cloud else READ_POLL_LOCAL_S
         while True:
             self._poll()
@@ -761,8 +780,7 @@ class TimelineSession(PinClaims):
         self._raise_background()
         if self._state == "new":
             return
-        with self._lock:
-            self._flush()
+        self._push_all()
         last = self._items.get(self._n)
         if last is not None and self._state == "open":
             self._wait_until_ran(last)
@@ -826,9 +844,7 @@ class TimelineSession(PinClaims):
         __tracebackhide__ = True
         self._raise_background()
         if self._state == "open":
-            with self._lock:
-                self._flush()
-                self._drain()
+            self._push_all()
         self._stop_pusher()
         last = self._items.get(self._n)
         self._stop_heartbeat()
