@@ -8,6 +8,10 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   drive hardware (a `sequence` run ran twice on the bench). Only read-only commands (`status`,
   `ping`, `sequence` `status`/`result`/`compile`, ...) are sent again; any other command raises
   `ConnectionClosedError` saying it may have run.
+- Result model for firmware 5b (features revision 36): `timing.fpga` gains `broken` (`FpgaBroken`), `lead_min_ns` and
+  `lead_min_step`; `timing.yield_info` (`YieldInfo`: the pod's `timing.yield`, with `busy_kind` 12 for commands held
+  aside). An ADC monitor `every` under 500 us is refused. Docs: hard steps in a loop 45 us or more apart; pings and
+  `status`/`abort` lines are answered between monitor samples where an answer (about 330 us) fits.
 - Safety (phase 5b; needs pod firmware with the `sequence_safety` feature, features table revision 36, else
   `UnsupportedFeatureError` before anything is sent): `with safe_state():` (what the pod does when a run trips),
   `monitor(condition, every=, on_fail=, confirm=, name=)` (a GPIO or ADC read checked on the pod's own schedule while

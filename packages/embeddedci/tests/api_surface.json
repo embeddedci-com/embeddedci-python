@@ -733,6 +733,9 @@
       "prep_ns",
       "check_ns",
       "gap_ns",
+      "lead_min_ns",
+      "lead_min_step",
+      "broken",
       "raw"
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'FpgaTiming'\""
@@ -1614,6 +1617,7 @@
       "load_pct",
       "monitor_ns",
       "yields",
+      "yield_info",
       "raw"
     ],
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceTiming'\""

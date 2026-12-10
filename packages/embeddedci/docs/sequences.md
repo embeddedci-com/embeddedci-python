@@ -252,7 +252,7 @@ step.chained                            # moved after the previous step (no slee
 step.fpga_ts, step.ran_bounded         # hard steps: the effect on the FPGA counter; arm failed, ran bounded
 step.guarantee_broken                   # a hard step off its plan by more than one FPGA clock
 t = r.timing                            # bounded_steps, hard_steps, max_late, max_late_step, max_masked, max_post
-t.fpga                                  # clk_hz, t0_ts, ppm, arm_ns, status_ns, slack_ns, prep_ns, check_ns, gap_ns
+t.fpga                                  # clk_hz, t0_ts, ppm, arm_ns, status_ns, slack_ns, prep_ns, check_ns, gap_ns, lead_min_ns, lead_min_step, broken
 p = r.trigger_out                       # the trigger_out option's pulse: la, issued, effect, late_ns, with_step
 ```
 
@@ -276,7 +276,8 @@ long body.
 
 **Spacing.** The arm (about 8.3 us plus 2 us per frame byte) and the status read after it (about 15 us)
 need the FPGA link free. `gpio` steps about 41 us or more apart all run hard; closer steps alternate
-hard and bounded or stay bounded. Steps on I2C (power) or CAN, `setup()` and `finally` steps never
+hard and bounded or stay bounded. Inside a loop keep hard steps **45 us or more** apart: at 41 us an
+iteration's second step now and then misses its edge. Steps on I2C (power) or CAN, `setup()` and `finally` steps never
 run hard. On older gateware every step stays bounded. `require="hard"` refuses a run with a step
 that would not run hard, and names the step; `fn.timeline()` and `fn.check()` show the levels offline.
 
@@ -301,7 +302,9 @@ against the plan), `effect` (the plan plus `late_ns`), `fpga_ts` (the effect on 
 `t0_ts`, `ppm` and the executor's own times over the hard steps, in nanoseconds: the longest arm
 (`arm_ns`) and status read (`status_ns`), the least time left between an arm's end and its edge
 (`slack_ns`), the longest preparation of a step (`prep_ns`) and its checks (`check_ns`), and the
-least time between a status read and the next arm (`gap_ns`). `timing.fpga` is `None` when the sync
+least time between a status read and the next arm (`gap_ns`), and the least time from reaching a hard step to its edge (`lead_min_ns`, at step `lead_min_step`).
+`timing.fpga.broken` (`FpgaBroken`: `off_plan`, `flags`, `not_applied`, `failed`, `off_max_ns`) is set only when a
+hard step did not hold its plan. `timing.fpga` is `None` when the sync
 edges failed; the hard steps then ran bounded.
 
 **The guarantee.** A hard step whose timestamp is off its plan by more than 84 ns (one FPGA clock plus
@@ -637,6 +640,15 @@ and `and`, `or`, `not` around them; `lambda: condition` means the same. At most 
 | GPIO | 50 us to 10 s | 100 us | 15 us |
 | ADC | 500 us to 10 s | 1 ms | 100 us |
 
+The pod refuses an ADC monitor with an `every` under 500 us (`BP0115`, `reason` `period`).
+
+While a monitor runs, the pod answers `ping`, and a `sequence` `status` or `abort` line of up to 159 characters, between
+samples, so an `abort` stops a monitor run. It answers only where an answer (about 330 us) fits before the next
+sample, so with `every` under about 400 us (use 400 us or more) the answers wait for a gap of 1.5 ms with no sample
+or for the run's end. `r.timing.yield_info` (`YieldInfo`) says how it went: `tick`, `mon_sleep`, `served`, `busy`,
+`busy_kind` (12: commands held aside; 13: more pings than one answer; 14: a command on a sync run's own connection;
+15: a command other than ping), `serve_max_ns`, `serve_parts_ns` and `head`.
+
 The monitors together may take at most 40 % of the pod's time. Timed steps come first: a sample due during a step's
 window runs right after it (`slipped`, `max_slip` in the result). A sample violates when the condition is false or its
 read fails; after `confirm` violations in a row (1 to 16, default 1) the monitor acts on `on_fail`: `"fault"` (default:
@@ -721,7 +733,7 @@ r.safe_state                # SafeStateReport or None: reason, monitor, trigger,
 r.link                      # LinkReport or None: timeout, last_seen, lost (None, "closed" or "timeout"), lost_at
 r.max_duration              # MaxDurationEntry per timed output: i, line, output ("LA13", "dac:cal1", "rail:5v",
                             # "current_out"), limit, set, reset, late, expired, at_run_end, reset_ok
-r.timing.misses, r.timing.max_misses, r.timing.load_pct, r.timing.monitor_ns, r.timing.yields
+r.timing.misses, r.timing.max_misses, r.timing.load_pct, r.timing.monitor_ns, r.timing.yields, r.timing.yield_info
 ```
 
 `r.timing.load_pct` is the pod's busy share of the body (masked windows, arms, posts and monitor samples),
@@ -1053,7 +1065,7 @@ them in the case's `sequence_runs`; the upload sends them with the run, for pass
 
 * At most 16 KB of source and 512 steps; the body may run up to 60 s (`timeout` up to 600 s).
 * Only the commands in [Timing levels](#timing-levels) run bounded, and the ones that write the FPGA run
-  hard when the steps are about 41 us or more apart ([Hard timing](#hard-timing)). Every other command runs whole
+  hard when the steps are about 41 us or more apart, 45 us or more inside a loop ([Hard timing](#hard-timing)). Every other command runs whole
   at its step's deadline, so its effect lands a few microseconds to a few hundred microseconds
   after its planned time, depending on the command. Read `late` and `level` in the result.
 * While a sequence runs, the pod answers other commands with `busy`; `status` and `ping` still answer.

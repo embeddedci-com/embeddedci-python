@@ -531,3 +531,20 @@ def test_ctrl_c_drops_the_link_reconnects_aborts_and_reads_the_result(fast):
     assert "<drop>" in kinds and "abort" in kinds
     assert kinds.index("<drop>") < kinds.index("abort") < max(i for i, k in enumerate(kinds) if k == "result")
     assert info.value.result_doc["link"]["lost"] == "closed"
+
+
+def test_timing_fpga_broken_and_yield_round_trip(tmp_path):
+    from embeddedci.benchpod.sequences.result import SequenceTiming
+    from embeddedci.benchpod.sequences.store import _build_timing
+    import dataclasses
+    t = SequenceTiming.from_json({
+        "fpga": {"clk_hz": 24000000, "lead_min_ns": 900, "lead_min_step": 3,
+                 "broken": {"off_plan": 1, "flags": 2, "not_applied": 3, "failed": 4, "off_max_ns": 500}},
+        "yield": {"tick": 1, "mon_sleep": 2, "served": 3, "busy": 4, "busy_kind": 12,
+                  "serve_max_ns": 330000, "serve_parts_ns": [1, 2, 3], "head": "abc"}})
+    assert t.fpga.lead_min_ns == 900 and t.fpga.lead_min_step == 3
+    assert t.fpga.broken.not_applied == 3 and t.fpga.broken.off_max_ns == 500
+    assert t.yield_info.busy_kind == 12 and t.yield_info.serve_parts_ns == [1, 2, 3]
+    back = _build_timing(dataclasses.asdict(t))
+    assert back.fpga.broken == t.fpga.broken and back.yield_info == t.yield_info
+    assert SequenceTiming.from_json({}).yield_info is None

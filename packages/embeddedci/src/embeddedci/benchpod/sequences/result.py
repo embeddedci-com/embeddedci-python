@@ -9,7 +9,7 @@ from .measure import SequenceCapture
 from .checks import CheckResult
 
 __all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
-           "SequenceTiming", "FpgaTiming", "TriggerOut", "StartOn", "Timeline", "PlannedStep", "FlowStep",
+           "SequenceTiming", "FpgaTiming", "FpgaBroken", "YieldInfo", "TriggerOut", "StartOn", "Timeline", "PlannedStep", "FlowStep",
            "StepStats", "StepsTruncated", "MonitorStats", "SafeStateReport", "LinkReport", "MaxDurationEntry",
            "PlannedMonitor"]
 
@@ -324,6 +324,57 @@ class SequenceTimingError(AssertionError):
 
 
 @dataclass
+class FpgaBroken:
+    """``result.timing.fpga.broken``: the hard steps that did not hold their plan (only present when one
+    did not). ``off_plan`` counts steps whose edge was off the plan, ``flags`` steps whose check flags
+    were raised, ``not_applied`` steps whose outputs the FPGA did not apply, ``failed`` steps that
+    failed, and ``off_max_ns`` is the largest miss in nanoseconds."""
+
+    off_plan: int = 0
+    flags: int = 0
+    not_applied: int = 0
+    failed: int = 0
+    off_max_ns: int = 0
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "FpgaBroken":
+        return cls(off_plan=int(d.get("off_plan", 0) or 0), flags=int(d.get("flags", 0) or 0),
+                   not_applied=int(d.get("not_applied", 0) or 0), failed=int(d.get("failed", 0) or 0),
+                   off_max_ns=int(d.get("off_max_ns", 0) or 0))
+
+
+@dataclass
+class YieldInfo:
+    """``result.timing.yield_info``: how the pod's own work went between the steps of a run (the pod's
+    ``timing.yield``). ``tick`` ticks given to the network and watchdog, ``mon_sleep`` sleeps to the next
+    monitor sample, ``served`` pings and ``sequence`` ``status``/``abort`` lines answered during the run,
+    ``busy`` other commands that had to wait (they are answered after the run), ``busy_kind`` the last
+    waiting command's kind (15 a command other than ping, 14 one on a sync run's own connection, 13 more
+    pings than one answer, 12 commands held aside, 1 a console line, 2 a cloud command, 3 a connection's
+    close, 4 to 10 a tunnel reset or an update step). ``serve_max_ns`` is the longest answer,
+    ``serve_parts_ns`` its parts (diagnostics: before it, taking it off the queue, handling it) and
+    ``head`` the first bytes of the last waiting command (diagnostics)."""
+
+    tick: int = 0
+    mon_sleep: int = 0
+    served: int = 0
+    busy: int = 0
+    busy_kind: int = 0
+    serve_max_ns: Optional[int] = None
+    serve_parts_ns: Optional[List[int]] = None
+    head: str = ""
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "YieldInfo":
+        parts = d.get("serve_parts_ns")
+        return cls(tick=int(d.get("tick", 0) or 0), mon_sleep=int(d.get("mon_sleep", 0) or 0),
+                   served=int(d.get("served", 0) or 0), busy=int(d.get("busy", 0) or 0),
+                   busy_kind=int(d.get("busy_kind", 0) or 0), serve_max_ns=_opt_int(d.get("serve_max_ns")),
+                   serve_parts_ns=[int(x) for x in parts] if isinstance(parts, list) else None,
+                   head=str(d.get("head", "") or ""))
+
+
+@dataclass
 class FpgaTiming:
     """``result.timing.fpga``: the FPGA clock of a run with hard steps. ``clk_hz`` is its rate (24 MHz),
     ``t0_ts`` where t0 falls on its counter (the scale of a step's ``fpga_ts``), ``ppm`` its rate
@@ -331,7 +382,9 @@ class FpgaTiming:
     in nanoseconds: the longest arm (``arm_ns``) and status read (``status_ns``), the least time left
     between an arm's end and its edge (``slack_ns``), the longest preparation of a step (``prep_ns``)
     and its checks alone (``check_ns``), and the least time between a hard step's status read and the
-    next hard step's arm (``gap_ns``). None when the pod did not report one."""
+    next hard step's arm (``gap_ns``). ``lead_min_ns`` is the least time from reaching a hard step to its
+    edge, at step ``lead_min_step``. ``broken`` (:class:`FpgaBroken`) is set only when a hard step did
+    not hold its plan. None when the pod did not report one."""
 
     clk_hz: int = 24_000_000
     t0_ts: Optional[int] = None
@@ -342,16 +395,22 @@ class FpgaTiming:
     prep_ns: Optional[int] = None
     check_ns: Optional[int] = None
     gap_ns: Optional[int] = None
+    lead_min_ns: Optional[int] = None
+    lead_min_step: Optional[int] = None
+    broken: Optional[FpgaBroken] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "FpgaTiming":
+        br = d.get("broken")
         ppm = d.get("ppm")
         return cls(clk_hz=int(d.get("clk_hz", 24_000_000) or 24_000_000), t0_ts=_opt_int(d.get("t0_ts")),
                    ppm=None if ppm is None or isinstance(ppm, bool) else float(ppm),
                    arm_ns=_opt_int(d.get("arm_ns")), status_ns=_opt_int(d.get("status_ns")),
                    slack_ns=_opt_int(d.get("slack_ns")), prep_ns=_opt_int(d.get("prep_ns")),
-                   check_ns=_opt_int(d.get("check_ns")), gap_ns=_opt_int(d.get("gap_ns")), raw=dict(d))
+                   check_ns=_opt_int(d.get("check_ns")), gap_ns=_opt_int(d.get("gap_ns")),
+                   lead_min_ns=_opt_int(d.get("lead_min_ns")), lead_min_step=_opt_int(d.get("lead_min_step")),
+                   broken=FpgaBroken.from_json(br) if isinstance(br, dict) else None, raw=dict(d))
 
 
 @dataclass
@@ -387,13 +446,16 @@ class SequenceTiming:
     load_pct: Optional[float] = None
     monitor_ns: Optional[int] = None
     yields: Optional[int] = None
+    #: The pod's ``timing.yield`` (:class:`YieldInfo`); None when the pod does not report one.
+    yield_info: Optional[YieldInfo] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceTiming":
         fpga = d.get("fpga")
         load = d.get("load_pct")
-        return cls(misses=_opt_int(d.get("misses")), max_misses=_opt_int(d.get("max_misses")),
+        yi = d.get("yield")
+        return cls(yield_info=YieldInfo.from_json(yi) if isinstance(yi, dict) else None, misses=_opt_int(d.get("misses")), max_misses=_opt_int(d.get("max_misses")),
                    load_pct=None if load is None or isinstance(load, bool) else float(load),
                    monitor_ns=_opt_int(d.get("monitor_ns")), yields=_opt_int(d.get("yields")),
                    late_decisions=int(d.get("late_decisions", 0) or 0),
