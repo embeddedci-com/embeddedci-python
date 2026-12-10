@@ -8,6 +8,27 @@ Timed sequences (needs pod firmware with the `sequences` feature). See `docs/seq
   drive hardware (a `sequence` run ran twice on the bench). Only read-only commands (`status`,
   `ping`, `sequence` `status`/`result`/`compile`, ...) are sent again; any other command raises
   `ConnectionClosedError` saying it may have run.
+- Safety (phase 5b; needs pod firmware with the `sequence_safety` feature, features table revision 36, else
+  `UnsupportedFeatureError` before anything is sent): `with safe_state():` (what the pod does when a run trips),
+  `monitor(condition, every=, on_fail=, confirm=, name=)` (a GPIO or ADC read checked on the pod's own schedule while
+  the body runs) and `max_duration=` on output calls (the pod puts the output back when the time runs out). The names
+  `safe_state` and `monitor` are in `embeddedci.benchpod.pod` and `embeddedci.benchpod`; the pod's compiler parses
+  them. Measured on the bench: a GPIO monitor reaches the first `safe_state` write in about 44 us, a lost link trips
+  about 12 us after the pod notices, a GPIO `max_duration` reset lands about 13 us after the expiry; DAC, rail and
+  current outputs are best effort. See "Safety" in `docs/sequences.md`.
+- New run options `safe_state_on` (`"emergency"` or `"any_fault"`) and `link_timeout` (seconds; an async run sends 2 s
+  on the LAN and USB and 10 s over the cloud by default, the SDK's status polls feed the heartbeat; `None` or 0 turns
+  it off). A `timing(max_misses=N)` action in the fault policy is sent to the pod as `max_misses`, with `miss_ignore`
+  for steps that have their own `timing` policy.
+- New fault categories `monitor` (DUT), `max_duration` (DUT) and `safe_state` (bench), all failing by default;
+  `connection` is also reported by the pod. New result members `monitors` (`MonitorStats`), `safe_state`
+  (`SafeStateReport`), `link` (`LinkReport`) and `max_duration` (`MaxDurationEntry`), and `timing.misses`,
+  `max_misses`, `load_pct`, `monitor_ns` and `yields`; saved and loaded with the run. `fn.timeline()` lists the
+  monitors (`PlannedMonitor`, `monitor_load_pct`), the `safe_state` steps and each `max_duration`.
+- A run names the program it compiled (`prog_hash`): a pod that has it is compiled once per program on a connection, and
+  `BP0106` (another client replaced the program) compiles again and retries. A pod without `prog_hash` is still
+  compiled before every run. New error codes `BP0114` (`seq_resource_shared`) and `BP0115`
+  (`seq_monitor_unavailable`) in the bundled catalog.
 - `@on_pod`: a Python function that runs on the pod, on the pod's own clock. Calling it compiles it
   on the pod (cached per connection), runs it, applies the fault policy and returns a
   `SequenceResult` with the steps (`planned`, `issued`, `late`), faults, checks and a text

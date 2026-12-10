@@ -81,6 +81,9 @@ class SeqPod:
         self.capture_counts: List[int] = []
         self.capture_requests: List[Dict[str, Any]] = []
         self.capture_read_error: Optional[Exception] = None
+        #: A pod with ``prog_hash``: compile answers a hash of the program, run refuses another one with BP0106.
+        self.prog_hashes = False
+        self.prog_hash = ""
 
     # -- transport surface --
     def status(self) -> Dict[str, Any]:
@@ -136,7 +139,16 @@ class SeqPod:
         self.source = text
         self.compiles += 1
         params = [{"name": a.arg, "type": "number", "default": None} for a in fn.args.args[1:]]
-        return {"ok": True, "prog_bytes": len(data), "params": params, "steps": len(fn.body)}
+        reply = {"ok": True, "prog_bytes": len(data), "params": params, "steps": len(fn.body)}
+        if self.prog_hashes:
+            self.prog_hash = "%016x" % (abs(hash(text)) & 0xFFFFFFFFFFFFFFFF)
+            reply["prog_hash"] = self.prog_hash
+        return reply
+
+    def other_client_compiles(self, text: str = "def other(bp):\n    pass\n") -> None:
+        """Another client loads its own program: the hash this connection holds no longer matches."""
+        self.source = text
+        self.prog_hash = "%016x" % (abs(hash(text)) & 0xFFFFFFFFFFFFFFFF)
 
     def _walk(self, args: Dict[str, Any]) -> List[Dict[str, Any]]:
         if self.canned_steps is not None:
@@ -201,7 +213,7 @@ class SeqPod:
     def op_run(self, req: dict) -> Dict[str, Any]:
         if self.run_error is not None:
             raise self.run_error
-        if self.source is None:
+        if self.source is None or (self.prog_hashes and req.get("prog_hash") not in (None, self.prog_hash)):
             raise firmware_error("", cmd="sequence", code=NO_PROGRAM, values={"name": "seq_no_program"})
         if self.lose_link_on_run:
             from embeddedci.benchpod.errors import ConnectionClosedError

@@ -19,8 +19,8 @@ from typing import Any, Dict, List, Mapping
 from ..errors import BenchPodError
 from .checks import CheckResult
 from .measure import SequenceCapture
-from .result import (SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming, FpgaTiming, StartOn,
-                     StepsTruncated, TriggerOut)
+from .result import (LinkReport, MaxDurationEntry, MonitorStats, SafeStateReport, SequenceCheck, SequenceFault,
+                     SequenceResult, SequenceStep, SequenceTiming, FpgaTiming, StartOn, StepsTruncated, TriggerOut)
 
 __all__ = ["save_result", "load_result", "dump_result", "FORMAT", "VERSION"]
 
@@ -46,6 +46,8 @@ def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]
         "t0_edge_fpga_ts": r.t0_edge_fpga_ts, "steps_cut": r.steps_cut,
         "steps_truncated": r.steps_truncated.to_saved() if r.steps_truncated is not None else None,
         "capture": r.capture.to_saved() if r.capture is not None else None,
+        "monitors": [_plain(m) for m in r.monitors], "safe_state": _plain(r.safe_state) if r.safe_state else None,
+        "link": _plain(r.link) if r.link else None, "max_duration": [_plain(m) for m in r.max_duration],
     }
     if with_attempts:
         doc["attempts"] = [_result_doc(a, False) for a in r.attempts]
@@ -118,6 +120,10 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
         steps_truncated=(StepsTruncated.from_saved(doc["steps_truncated"])
                          if isinstance(doc.get("steps_truncated"), Mapping) else None),
         capture=SequenceCapture.from_saved(doc["capture"]) if doc.get("capture") else None,
+        monitors=[build(MonitorStats, m) for m in doc.get("monitors") or []],
+        safe_state=build(SafeStateReport, doc["safe_state"]) if doc.get("safe_state") else None,
+        link=build(LinkReport, doc["link"]) if doc.get("link") else None,
+        max_duration=[build(MaxDurationEntry, m) for m in doc.get("max_duration") or []],
         check_results=[build(CheckResult, c) for c in doc.get("check_results") or []])
     return r._with_clock()           # a file saved before the capture kept its ppm
 

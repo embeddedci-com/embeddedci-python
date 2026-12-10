@@ -5892,7 +5892,8 @@ class BenchPod:
                  async_: Optional[bool] = None, require: Optional[str] = None,
                  trigger_out: Union[Pin, int, str, None] = None, mark_steps: Union[Pin, int, str, None] = None,
                  allow_overlap: Optional[bool] = None, capture: Any = None, start_on: Any = None,
-                 start_timeout: Optional[float] = None) -> "SequenceRecorder":
+                 start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
+                 link_timeout: Any = "auto") -> "SequenceRecorder":
         """Record a few SDK calls and run them as one timed sequence on the pod::
 
             with benchpod.sequence() as seq:
@@ -5907,7 +5908,9 @@ class BenchPod:
         :func:`~embeddedci.benchpod.on_pod` (a pin option is a channel number, ``"LA5"`` or a
         wiring name; ``start_on=rising("TRIG")`` starts the run on that edge, for up to ``start_timeout``
         seconds); ``capture=True`` (or ``{"la": [...], "adc": "ext", "pre": 100e-6, "post": 1e-3}``)
-        records the pins during the run and measures each step (see "Measured runs"). Needs firmware with the ``sequence`` command. For anything beyond a few
+        records the pins during the run and measures each step (see "Measured runs"). ``safe_state_on`` and
+        ``link_timeout`` are as in :func:`~embeddedci.benchpod.on_pod` (the safety options need firmware with
+        ``sequence_safety``). Needs firmware with the ``sequence`` command. For anything beyond a few
         straight-line steps write an ``@on_pod`` function.
         """
         from .sequences import SequenceRecorder
@@ -5918,7 +5921,8 @@ class BenchPod:
             mark_steps = int(mark_steps)
         return SequenceRecorder(self, faults=faults, timeout=timeout, async_=async_, require=require,
                                 trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap,
-                                capture=capture, start_on=start_on, start_timeout=start_timeout)
+                                capture=capture, start_on=start_on, start_timeout=start_timeout,
+                                safe_state_on=safe_state_on, link_timeout=link_timeout)
 
     def trigger_out(self, la: Union[Pin, int, str], pulse: Optional[float] = None, *, polarity: str = "high",
                     level: Optional[int] = None) -> None:

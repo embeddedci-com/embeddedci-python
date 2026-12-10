@@ -95,6 +95,10 @@ class CompileReply:
     prog_bytes: int = 0
     params: List[Dict[str, Any]] = field(default_factory=list)
     steps: int = 0
+    #: The program's identity on the pod (16 hex digits: the built-in table's hash and a CRC-32 of the program),
+    #: which ``run`` can name as ``prog_hash``; "" for a pod that does not send one (it then compiles before
+    #: every run, as the SDK always did).
+    prog_hash: str = ""
     raw: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -173,6 +177,17 @@ def _pin_option(name: str, value: Any) -> str:
     return f"LA{int(value)}" if isinstance(value, int) else value
 
 
+#: The ``safe_state_on`` values of a run (pod firmware with ``sequence_safety``).
+SAFE_STATE_ON = ("emergency", "any_fault")
+#: The run option ``link_timeout_ms``: off, or this many milliseconds at least and at most.
+LINK_TIMEOUT_MIN_MS = 200
+LINK_TIMEOUT_MAX_MS = 600000
+#: The heartbeat an async run gets when ``link_timeout`` is left at its default, milliseconds: 4 status polls at the
+#: poll interval's cap on the LAN and USB, longer over the cloud (a WebSocket drop is not a closed connection).
+LINK_TIMEOUT_LOCAL_MS = 2000
+LINK_TIMEOUT_CLOUD_MS = 10000
+#: Run options only a pod with the ``sequence_safety`` feature takes.
+SAFETY_OPTIONS = ("link_timeout_ms", "max_misses", "miss_ignore", "safe_state_on")
 #: The edges ``start_on`` takes.
 START_EDGES = ("rising", "falling", "edge")
 #: Longest ``start_timeout``, seconds (the pod takes up to 600000 ms).
@@ -203,14 +218,42 @@ def start_on_option(value: Any) -> Dict[str, Any]:
                          f"channel number, 'LA6' or a wiring name, got {value!r}") from None
 
 
+def link_timeout_option(value: Any) -> Optional[int]:
+    """``link_timeout`` (seconds, or None / 0 for off) as the pod's ``link_timeout_ms``: 0 or 200 to 600000."""
+    if value is None or value == 0:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"link_timeout is a time in seconds (2 * s), 0 or None for off, got {value!r}")
+    ms = int(round(value * 1000))
+    if not LINK_TIMEOUT_MIN_MS <= ms <= LINK_TIMEOUT_MAX_MS:
+        raise ValueError(f"link_timeout is 0.2 to 600 seconds (or 0 / None for off), got {value!r}")
+    return ms
+
+
+#: ``link_timeout``'s default: 2 s on the LAN and USB, 10 s over the cloud, async runs only.
+AUTO = "auto"
+
+
 def run_options(*, require: Optional[str] = None, trigger_out: Any = None, mark_steps: Any = None,
                 allow_overlap: Optional[bool] = None, start_on: Any = None,
-                start_timeout: Optional[float] = None) -> Dict[str, Any]:
+                start_timeout: Optional[float] = None, safe_state_on: Optional[str] = None,
+                link_timeout: Any = AUTO) -> Dict[str, Any]:
     """The timing options of a ``run`` as the pod takes them (``{"require": "bounded",
     "trigger_out": "LA9"}``); an option left out (None, or ``allow_overlap`` False) is not in the
     dict. ``start_on`` (an edge: ``rising("TRIG")``) and ``start_timeout`` (seconds) become ``start_on``
-    and ``start_timeout_ms``. Raises :class:`ValueError` for a value the pod would not take."""
+    and ``start_timeout_ms``. ``safe_state_on`` (``"emergency"`` or ``"any_fault"``) and ``link_timeout`` (seconds;
+    0 or None for off; left at the default ``"auto"`` the run sends 2 s on the LAN and USB and 10 s over the cloud
+    for an async run, see :meth:`SequenceWire.run`) need pod firmware with ``sequence_safety``. Raises
+    :class:`ValueError` for a value the pod would not take."""
     out: Dict[str, Any] = {}
+    if safe_state_on is not None:
+        if safe_state_on not in SAFE_STATE_ON:
+            raise ValueError(f"safe_state_on is 'emergency' (safe_state runs on a monitor, a lost link, an abort, the "
+                             f"timeout, max_duration or max_misses) or 'any_fault' (on every fault that stops the "
+                             f"body), got {safe_state_on!r}")
+        out["safe_state_on"] = safe_state_on
+    if link_timeout != AUTO:
+        out["link_timeout_ms"] = link_timeout_option(link_timeout)
     if require is not None:
         if require not in REQUIRE_LEVELS:
             raise ValueError(f"require must be 'bounded' (the pod refuses a step that would run best "
@@ -383,20 +426,24 @@ class SequenceWire:
         d = reply if isinstance(reply, dict) else {}
         return CompileReply(prog_bytes=int(d.get("prog_bytes") or 0),
                             params=[p for p in d.get("params") or [] if isinstance(p, dict)],
-                            steps=int(d.get("steps") or 0), raw=d)
+                            steps=int(d.get("steps") or 0), prog_hash=str(d.get("prog_hash") or ""), raw=d)
 
     def start(self, args: Mapping[str, Any], *, timeout_s: Optional[float], async_: bool,
               wiring: Optional[Mapping[str, str]] = None,
-              options: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+              options: Optional[Mapping[str, Any]] = None, prog_hash: str = "") -> Dict[str, Any]:
         """``run``: sync returns the first slice of the result, async ``{started, run_id}``.
         ``wiring`` is the :func:`wiring_map` the pod resolves names with, ``options`` the
         :func:`run_options` (``require``, ``trigger_out``, ``mark_steps``, ``allow_overlap``). Without
-        ``wiring`` the run sends the connection's own profile (:func:`default_wiring`); pass ``{}`` to send none."""
+        ``wiring`` the run sends the connection's own profile (:func:`default_wiring`); pass ``{}`` to send none.
+        ``prog_hash`` (from :attr:`CompileReply.prog_hash`) names the program this client compiled: a pod that holds
+        another one answers ``BP0106`` (``seq_no_program``) instead of running it."""
         if wiring is None:
             wiring = default_wiring(self._pod)
         _check_size("arguments", args)
         _check_size("wiring", wiring)
         req: Dict[str, Any] = {"args": dict(args), "async": bool(async_)}
+        if prog_hash:
+            req["prog_hash"] = prog_hash
         if options:
             req.update(options)
         if wiring:
@@ -480,7 +527,8 @@ class SequenceWire:
     def run(self, args: Mapping[str, Any], *, timeout_s: Optional[float] = None,
             async_: Optional[bool] = None, cloud: bool = False, wiring: Optional[Mapping[str, str]] = None,
             planned_s: Optional[float] = None, on_poll: Optional[Callable[[Dict[str, Any]], None]] = None,
-            options: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+            options: Optional[Mapping[str, Any]] = None, prog_hash: str = "",
+            auto_link: bool = False) -> Dict[str, Any]:
         """Run the loaded program and return its result JSON.
 
         ``async_`` None decides: async when the body is planned (``planned_s``, from the offline
@@ -488,7 +536,12 @@ class SequenceWire:
         (:data:`SYNC_LIMIT_CLOUD_S` on the cloud, where an unset ``timeout_s`` counts as the pod's
         default, which is over). A sync run cannot be aborted on its own connection until it ends; an
         async run is polled until it is done and ``KeyboardInterrupt`` aborts it on the pod
-        (``finally`` runs there)."""
+        (``finally`` runs there).
+
+        ``auto_link`` (a pod with ``sequence_safety``): an async run whose options do not set ``link_timeout_ms``
+        gets the default heartbeat, 2 s (10 s over the cloud): the pod trips (``safe_state``, then ``finally``)
+        when no command arrives on this connection for that long, and the status polls below are the commands that
+        feed it. The poll interval stays under a quarter of the heartbeat."""
         if timeout_s is not None and not 0 < timeout_s <= MAX_TIMEOUT_S:
             raise ValueError(f"timeout must be 0..{MAX_TIMEOUT_S:g} s, got {timeout_s!r}")
         start_ms = (options or {}).get("start_timeout_ms")
@@ -505,8 +558,20 @@ class SequenceWire:
             else:
                 length = DEFAULT_TIMEOUT_S if cloud else 0.0
             async_ = length > limit
+        poll_max = POLL_MAX_S
+        if auto_link and async_ and "link_timeout_ms" not in (options or {}):
+            options = {**(options or {}), "link_timeout_ms": LINK_TIMEOUT_CLOUD_MS if cloud else LINK_TIMEOUT_LOCAL_MS}
+        if not async_ and (options or {}).get("link_timeout_ms"):
+            # A sync run sends no commands on its connection while it runs, so a heartbeat would only trip it:
+            # a closed connection is what ends a sync run early (the pod sees it at once).
+            _log.debug("sequence: link_timeout applies to async runs only; this run is sync, so it is not sent")
+            options = {k: v for k, v in (options or {}).items() if k != "link_timeout_ms"}
+        link_ms = (options or {}).get("link_timeout_ms")
+        if async_ and isinstance(link_ms, int) and link_ms > 0:
+            poll_max = min(POLL_MAX_S, max(POLL_FIRST_S, link_ms / 4000.0))
         try:
-            reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring, options=options)
+            reply = self.start(args, timeout_s=timeout_s, async_=async_, wiring=wiring, options=options,
+                               prog_hash=prog_hash)
         except KeyboardInterrupt:
             # A sync run is still going on the pod and holds its worker: an abort on this connection
             # would wait behind it. Close the connection (the pod sees the link go; firmware with
@@ -540,7 +605,7 @@ class SequenceWire:
                     raise BenchPodError(f"sequence run {run_id} did not finish within "
                                         f"{(timeout_s or DEFAULT_TIMEOUT_S) + POLL_GRACE_S:g} s")
                 _sleep(wait)
-                wait = min(wait * 2, POLL_MAX_S)
+                wait = min(wait * 2, poll_max)
         except BaseException:
             self.abort_and_settle(run_id)
             raise
