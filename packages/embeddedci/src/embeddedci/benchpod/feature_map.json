@@ -4,7 +4,7 @@
   "revision": 46,
   "api": 2,
   "min_client_api": 2,
-  "table_sha256": "bc446a56afccbfd746c0a6f9c95819c9f527c175bf5d608c9581bea50acabcc7",
+  "table_sha256": "ad824c9411adef67499278edb401d4e0ff25638139a015eda8aaafbcf16afa9f",
   "floor": "3.9.2",
   "docs_base": "https://github.com/embeddedci-com/benchpod-firmware/blob/main/docs/",
   "facts": {
@@ -205,6 +205,11 @@
       "firmware": "4.0.12",
       "gateware": 69,
       "date": "2026-12-02"
+    },
+    {
+      "firmware": "4.1.0",
+      "gateware": 71,
+      "date": "2026-12-11"
     }
   ],
   "features": {
@@ -997,103 +1002,103 @@
     },
     "sequences": {
       "rev": 30,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#timed-sequences"
     },
     "sequence_timing": {
       "rev": 31,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#timing-levels"
     },
     "sequence_capture": {
       "rev": 32,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#capture-during-a-run"
     },
     "sequence_hard": {
       "rev": 33,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#hard-timing"
     },
     "sequence_wait": {
       "rev": 34,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#waiting-for-an-edge"
     },
     "sequence_flow": {
       "rev": 35,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#control-flow"
     },
     "sequence_safety": {
       "rev": 36,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#safety-safe-state-monitors-link-loss"
     },
     "sequence_tasks": {
       "rev": 37,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#tasks"
     },
     "sequence_faults": {
       "rev": 39,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#fault-sets"
     },
     "sequence_stimulus": {
       "rev": 40,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#stimulus"
     },
     "sequence_stimulus_dac": {
       "rev": 41,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#stimulus-dac"
     },
     "sequence_capture_step": {
       "rev": 42,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#capture-step"
     },
     "request_ids": {
       "rev": 38,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#request-ids"
     },
     "sequence_timeline": {
       "rev": 43,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#timelines"
     },
     "sequence_timeline_guard": {
       "rev": 44,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#a-guard-monitors-and-tasks-on-a-timeline"
     },
     "sequence_calls": {
       "rev": 45,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#calling-functions"
     },
     "sequence_print": {
       "rev": 46,
-      "firmware": "next",
+      "firmware": "4.1.0",
       "board": "any",
       "docs": "API.md#printing"
     }

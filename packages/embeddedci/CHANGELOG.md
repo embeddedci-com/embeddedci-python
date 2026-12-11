@@ -1,6 +1,6 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.1.0
 
 Timed sequences. Needs pod firmware 4.1.0 or later; an older pod raises `UnsupportedFeatureError` before anything
 is sent, with the version it needs. Start with `docs/sequences.md`.
@@ -40,7 +40,7 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
 - Capture as a step (`bp.capture(...)` in the body: `r.capture.step`, `window_us`, `trigger`; the fault category
   `capture_timeout`), `r.fault_sets`, `r.stimuli` and `r.sensor_tick` in the result, and `BenchPod.can_fault`,
   `can_fault_remove` and `can_fault_clear` (also `CanBus.add_fault`, `remove_fault`, `clear_faults`). The sequence
-  compiler follows pod firmware 17005683 (feature `sequence_capture_step`).
+  compiler follows pod firmware 4.1.0 (feature `sequence_capture_step`).
 - New names: `on_pod`, `on_pod_source`, `prepare`, `retry`, `timing`, `task`, `FaultPolicy`, `SequenceResult`,
   `SequenceStep`, `SequenceTask`, `SequenceFault`, `CompiledSequence`, `Plan`, `ClockModel`, `TimelineSession`,
   `TimelineResult`, `BenchPod.sleep()`, and the errors `SequenceCompileError`, `SequenceScheduleError`,
@@ -58,6 +58,10 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
   returns `None`. Pods without the feature keep the old rule (only read-only commands are resent, any other
   raises `ConnectionClosedError` "may have run"). No option: it follows the pod's features. A send on a socket another
   thread closed is now a `ConnectionClosedError`, not a plain `TransportError`. See "Connection drops" in the README.
+- The error catalog has `BP0121` (`seq_timeline_option`): a timeline run was sent with a missing or wrong option. The SDK
+  sets these options itself, so you only see it from a hand-written request.
+- Fixes from the 4.1.0 review: `simulate()` matches the pod on list `==`, `round(x, n)` and `range()` bounds, and a
+  sequence resent after a dropped connection is not started a second time when the pod answers `BP0106`.
 - `step.fpga_ts` is `step.fpga_ticks` and `result.t0_edge_fpga_ts` is `result.t0_edge_fpga_ticks`: the attribute now
   has the name `step.diagnostics` already used. Saved runs keep their file keys.
 - `step.value` of a read is the number (`1.6`, `0`/`1`) when the pod's reply is a single `{"value": n}`; the whole
