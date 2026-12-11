@@ -133,6 +133,23 @@ def test_the_timelines_text_round_trips_through_the_real_compiler(engine, req, t
         assert sent.args[name] == pytest.approx(value), (text, want.args, sent.args)
 
 
+def _engine_takes_calls() -> bool:
+    """The bundled engine is built from a firmware with ``sequence_calls`` (rev 45)."""
+    probe = "def h(bp):\n    bp.gpio(1).high()\n\ndef s(bp):\n    h(bp)\n"
+    try:
+        return bool(E.load_engine().compile(probe).get("ok"))
+    except Exception:
+        return False
+
+
+def _engine_takes_print() -> bool:
+    """The bundled engine is built from a firmware with ``sequence_print`` (rev 46)."""
+    try:
+        return bool(E.load_engine().compile('def s(bp):\n    print("x")\n').get("ok"))
+    except Exception:
+        return False
+
+
 def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
     """Every @on_pod function in docs/sequences*.md is accepted by the pod's compiler."""
     import ast
@@ -151,6 +168,15 @@ def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
                 src = "\n".join(block.splitlines()[node.lineno - 1:node.end_lineno])
                 if f"alongside={node.name}" in block:
                     continue        # a timeline guard: its body is the timeline, so it is not a program alone
+                helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and not n.decorator_list
+                           and n.end_lineno < node.lineno]
+                if helpers:         # "Calling functions": the functions it calls come first, in one source
+                    if not _engine_takes_calls():
+                        continue
+                    src = "\n\n".join("\n".join(block.splitlines()[h.lineno - 1:h.end_lineno]) for h in helpers) \
+                        + "\n\n" + src
+                if "print(" in src and not _engine_takes_print():
+                    continue
                 fn = on_pod_source(src, filename="guide.md")
                 fn.compile()
                 assert fn.plan(wiring=wiring).steps

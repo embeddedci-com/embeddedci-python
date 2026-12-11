@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 from .measure import SequenceCapture
 from .checks import CheckResult
 
-__all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequenceResult", "SequenceTimingError",
+__all__ = ["SequenceStep", "SequenceCapture", "CheckResult", "SequenceFault", "SequenceCheck", "SequencePrint", "SequenceResult", "SequenceTimingError",
            "SequenceTiming", "FpgaTiming", "FpgaBroken", "YieldInfo", "TriggerOut", "StartOn", "Plan", "PlannedStep", "FlowStep",
            "StepStats", "StepsTruncated", "MonitorStats", "SafeStateReport", "LinkReport", "MaxDurationEntry",
            "PlannedMonitor"]
@@ -472,6 +472,28 @@ class SequenceCheck:
                    message=str(d.get("message", "") or ""))
 
 
+@dataclass
+class SequencePrint:
+    """One line of ``print(...)`` / ``log(...)`` in the sequence: where it is, when it ran and its text. ``t`` is seconds
+    from the body's start (in ``setup`` and ``finally``: from the section's start); ``sec`` is ``setup``, ``body``,
+    ``finally`` or ``task`` (then ``task`` is the task's number)."""
+
+    line: int
+    t: float
+    text: str = ""
+    sec: str = "body"
+    task: Optional[int] = None
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "SequencePrint":
+        task = d.get("task")
+        return cls(line=int(d.get("line", 0) or 0), t=float(d.get("t_us", 0) or 0) * 1e-6, text=str(d.get("text", "") or ""),
+                   sec=str(d.get("sec", "body") or "body"), task=int(task) if isinstance(task, int) else None)
+
+    def __str__(self) -> str:
+        return f"{_fmt_time(self.t)}  line {self.line}: {self.text}"
+
+
 class SequenceTimingError(AssertionError):
     """:meth:`SequenceResult.assert_timing`: steps started later than the tolerance."""
 
@@ -914,6 +936,9 @@ class SequenceResult:
     steps: List[SequenceStep] = field(default_factory=list)
     faults: List[SequenceFault] = field(default_factory=list)
     checks: List[SequenceCheck] = field(default_factory=list)
+    #: The lines of ``print(...)`` / ``log(...)`` that ran, in order, and how many more did not fit (64 a run).
+    prints: List[SequencePrint] = field(default_factory=list)
+    prints_dropped: int = 0
     source: str = ""
     run_id: int = 0
     verdict: str = "passed"
@@ -995,6 +1020,8 @@ class SequenceResult:
                    steps=[SequenceStep.from_json(s) for s in doc.get("steps") or [] if isinstance(s, dict)],
                    faults=[SequenceFault.from_json(f) for f in doc.get("faults") or [] if isinstance(f, dict)],
                    checks=[SequenceCheck.from_json(c) for c in doc.get("checks") or [] if isinstance(c, dict)],
+                   prints=[SequencePrint.from_json(c) for c in doc.get("prints") or [] if isinstance(c, dict)],
+                   prints_dropped=int(doc.get("prints_dropped", 0) or 0),
                    source=source, run_id=int(doc.get("run_id", 0) or 0), raw=dict(doc))._with_clock()._with_tasks()
 
     @property
@@ -1175,6 +1202,11 @@ class SequenceResult:
         if self.steps:
             out.append(self.table())
         out += [f"  {f}" for f in self.faults]
+        if self.prints:
+            out.append("prints:")
+            out += [f"  {p}" for p in self.prints]
+        if self.prints_dropped:
+            out.append(f"  ({self.prints_dropped} more not kept: the pod keeps 64 lines a run)")
         return "\n".join(out)
 
     def __repr__(self) -> str:

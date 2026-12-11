@@ -1547,6 +1547,16 @@
   "SequenceLevelError": {
     "__init__": "(self, message: 'str', *, step: 'int' = -1, level: 'str' = '', required: 'str' = '', **kw: 'Any') -> 'None'"
   },
+  "SequencePrint": {
+    "__fields__": [
+      "line",
+      "t",
+      "text",
+      "sec",
+      "task"
+    ],
+    "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequencePrint'\""
+  },
   "SequenceResourceError": {
     "__init__": "(self, message: 'str', *, step: 'int' = -1, other: 'int' = -1, resource: 'str' = '', task: 'str' = '', other_task: 'str' = '', other_line: 'int' = 0, **kw: 'Any') -> 'None'"
   },
@@ -1557,6 +1567,8 @@
       "steps",
       "faults",
       "checks",
+      "prints",
+      "prints_dropped",
       "source",
       "run_id",
       "verdict",
@@ -1896,6 +1908,8 @@
       "steps",
       "faults",
       "checks",
+      "prints",
+      "prints_dropped",
       "source",
       "run_id",
       "verdict",
@@ -2525,6 +2539,7 @@
     "SequenceFault",
     "SequenceFaultError",
     "SequenceLevelError",
+    "SequencePrint",
     "SequenceResourceError",
     "SequenceResult",
     "SequenceScheduleError",

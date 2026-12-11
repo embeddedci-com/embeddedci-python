@@ -12,6 +12,11 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
   `assert`, `if`/`for`/`while`, `deadline`, waits for an edge, UART or CAN traffic, `monitor()`, and
   `with task(name=...):` blocks that run next to the body (the body waits for them; `cancel_at_end=True` cancels
   them instead).
+- A sequence can call other functions of its file (`pulse(bp, "A")`, `v = settle(bp)`, `return settle(bp)`): `@on_pod` sends the
+  functions it calls before it, and errors, plans and `simulate()` point at each function's own lines. Needs pod firmware
+  with `sequence_calls`. `on_pod_source` takes several functions: the last is the sequence.
+- `print(...)` and `log(...)` in a sequence record a line in the result with its time: `r.prints` (`SequencePrint`: line, t,
+  text, sec, task) and `r.prints_dropped`; `simulate()` prints too. Needs pod firmware with `sequence_print`.
 - The sequence compiler, built-in table and error catalog follow pod firmware 4.1.0: sensor and DAC `stimulus()`,
   fault sets, timelines, and the codes `BP0116` (fault set) and `BP0117` (stimulus). A monitor sample is planned at
   20 us (GPIO) or 150 us (ADC), with a 50 us lead at t0 when monitors are present.

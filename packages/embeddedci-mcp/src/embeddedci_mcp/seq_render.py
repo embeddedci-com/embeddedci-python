@@ -258,6 +258,8 @@ def render_run(result: Any, notes: List[str], capture_row: Any, check_outcomes: 
         steps=[_step_row(s) for s in listed], steps_listed=steps,
         faults=[_fault_row(f) for f in result.faults],
         program_checks=[m.SequenceCheckRow(line=c.line, ok=c.ok, message=c.message) for c in result.checks],
+        prints=[m.SequencePrintRow(line=p.line, t_us=us(p.t), text=p.text, sec=p.sec, task=p.task) for p in result.prints],
+        prints_dropped=result.prints_dropped,
         worst_late_us=None if worst is None else us(worst.late),
         worst_late_line=None if worst is None else worst.line,
         timing=None if t is None else _timing_row(t),

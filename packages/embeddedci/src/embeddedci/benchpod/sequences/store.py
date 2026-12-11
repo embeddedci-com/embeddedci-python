@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Mapping
 from ..errors import BenchPodError
 from .checks import CheckResult
 from .measure import SequenceCapture
-from .result import (_read_value, LinkReport, MaxDurationEntry, MonitorStats, SafeStateReport, SequenceCheck, SequenceFault,
+from .result import (_read_value, LinkReport, MaxDurationEntry, MonitorStats, SafeStateReport, SequenceCheck, SequenceFault, SequencePrint,
                      SequenceResult, SequenceStep, SequenceTask, StepRef, SequenceTiming, FpgaTiming, FpgaBroken, YieldInfo, StartOn, StepsTruncated, TriggerOut)
 
 __all__ = ["save_result", "load_result", "dump_result", "FORMAT", "VERSION"]
@@ -66,6 +66,7 @@ def _result_doc(r: SequenceResult, with_attempts: bool = True) -> Dict[str, Any]
         "attempt": r.attempt, "run_id": r.run_id, "mark_steps": r.mark_steps,
         "steps": [_saved_step(s) for s in r.steps], "faults": [_saved_fault(f) for f in r.faults],
         "checks": [_plain(c) for c in r.checks],
+        "prints": [_plain(c) for c in r.prints], "prints_dropped": r.prints_dropped,
         "check_results": [{_FAULT_SAVED.get(k, k): v for k, v in _plain(c).items() if k != "fault"}
                           for c in r.capture_checks],
         "timing": _plain(r.timing) if r.timing else None,
@@ -175,6 +176,7 @@ def _build(doc: Mapping[str, Any]) -> SequenceResult:
         steps=[build_step(s) for s in doc.get("steps") or []],
         faults=[build_fault(f) for f in doc.get("faults") or []],
         checks=[build(SequenceCheck, c) for c in doc.get("checks") or []],
+        prints=[build(SequencePrint, c) for c in doc.get("prints") or []], prints_dropped=int(doc.get("prints_dropped") or 0),
         timing=_build_timing(doc["timing"]) if doc.get("timing") else None,
         trigger_out=build(TriggerOut, doc["trigger_out"]) if doc.get("trigger_out") else None,
         t0_source=str(doc.get("t0_source") or "timer"),

@@ -1557,6 +1557,14 @@ class SequenceStartOn(Compact):
     waited_us: Optional[float] = None
 
 
+class SequencePrintRow(Compact):
+    line: int = Field(description="Line of the print() or log() in `source` (inside a called function: that function's line).")
+    t_us: float = Field(description="Microseconds since the body's start (in setup and finally: since the section's start).")
+    text: str
+    sec: str = Field("body", description="setup, body, finally or task.")
+    task: Optional[int] = Field(None, description="The task's number (from 1) when sec is task.")
+
+
 class SequenceRunResult(Compact):
     summary: str = Field("", description="Read this first: 'PASSED: 20 steps (20 bounded), worst late 3 us (line 3), 0 faults, 4 ms', or 'FAILED (device): the fault with its line and what to do', then tasks, safe_state, monitors and timing problems.")
     verdict: str = Field(description="passed, failed (a DUT fault), error (a bench fault) or inconclusive.")
@@ -1567,6 +1575,8 @@ class SequenceRunResult(Compact):
     worst_late_line: Optional[int] = Field(None, description="Line of that step.")
     faults: List[SequenceFaultRow] = Field(default_factory=list, description="Every fault, with the line, what the policy did and what to do about it.")
     program_checks: List[SequenceCheckRow] = Field(default_factory=list, description="The check() calls and asserts of the program (the checks you pass in `capture_checks` come back in `capture_checks`).")
+    prints: List[SequencePrintRow] = Field(default_factory=list, description="The lines print(...) / log(...) wrote while the program ran, in order, with their time (pod firmware with sequence_print). Empty when nothing printed.")
+    prints_dropped: int = Field(0, description="Lines past the 64 the pod keeps (or with no room in its reply).")
     table: str = Field("", description="All steps as a text table (times in ns, us or ms), with notes for waits, deadlines, monitors, safe_state, link and max_duration.")
     steps: List[SequenceStepRow] = Field(default_factory=list, description="The steps in detail: only the ones that need a look (a fault, a failed step, late past its level's bound, a wait or a task wait) unless you asked for steps='all'. `steps_listed` says which.")
     steps_listed: str = Field("problems", description="problems, all or none: which steps are in `steps`. The table lists every step.")

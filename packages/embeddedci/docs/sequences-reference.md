@@ -162,6 +162,8 @@ is one), and what the policy did with it: `action`, `level` and `attempt`. A tim
 * Control flow has the limits in [Control flow](sequences-how-to.md#control-flow): loop bounds known before the run, at most 10000
   iterations and 4 nested loops, `while` only inside a deadline, 16 variables, `at()` not after or inside a
   block. The result lists the first 128 step occurrences.
+* Calling functions: at most 8 functions in one source, calls 3 deep (calls and blocks together 5 deep); see
+  [Calling functions](sequences-how-to.md#calling-functions).
 * A run's capture holds 65 536 LA samples at 12 MS/s (5.4 ms), 2 097 152 from 3 MS/s down; see
   [Measured runs](sequences-how-to.md#measured-runs).
 

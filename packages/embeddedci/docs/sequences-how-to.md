@@ -217,6 +217,91 @@ its first pass, with `loops` (how many loops are around it), `after_decision`, a
 loops with their `range` (a `while` has `while_loop` set), decisions, deadlines with `timeout` and `fault`, polled waits). Printing it shows them
 under the table. `require=` is checked on the plan.
 
+## Calling functions
+
+A sequence can call other functions of its file, so a pulse or a read you use often is written once. The called
+function takes the pod first, and the call is a statement of its own, all of an assignment, or all of a `return`:
+
+```python
+from embeddedci.benchpod import on_pod, sleep, check, us
+
+
+def pulse(bp, pin, width=10 * us):
+    bp.gpio(pin).high()
+    sleep(width)
+    bp.gpio(pin).low()
+
+
+def settle(bp, src="ext"):
+    v = bp.adc_read(src)
+    return v * 2
+
+
+@on_pod
+def boot(bp, n=3):
+    try:
+        for i in range(n):
+            pulse(bp, "STROBE", width=50 * us)
+        v = settle(bp)
+        check(v > 3.0, "rail low")
+        return settle(bp, "cal1")
+    finally:
+        pulse(bp, "RESET")
+```
+
+`@on_pod` collects the functions the sequence calls as `name(bp, ...)` (and the ones they call), sends them before
+the sequence in one source, and the pod copies each called body to its call. Nothing is added at run time: the steps
+run as if you had written them where the call is, with the same timing. In the plan and the result each copy is its
+own steps, and `step.line` is the line in the called function, so an error or a fault inside a helper points at the
+helper's file and line. `fn.compile()`, `fn.plan()` and `fn.simulate()` take the calls the same way.
+
+* Arguments are bound where the call is, by position or by keyword, with the function's defaults for the rest. The
+  function sees only its own names, and they end with the call. A read in an argument runs as a step before the call.
+* `return value` must be the last statement of a called function, at its top level. A call inside an expression
+  (`settle(bp) + 1`) is refused: assign the result first.
+* Calls may go in `with setup():`, the body, a task, `safe_state()` and `finally`, not in a fault set. A called
+  function may use control flow and `with deadline(...)`, but no `monitor(...)`, `with monitor(...)` or `with task(...)`:
+  put those in the sequence and call the function inside them.
+* Refused: recursion, a function that is never called, a call without the pod first, a missing or unknown argument.
+  At most 8 functions in one source, calls 3 deep, and calls count as blocks for the 5 levels of blocks inside each other.
+* The helpers must be in the same file as the sequence and above it. (With `on_pod_source(text)` the text holds the
+  helpers first and the sequence last.)
+* Needs pod firmware 4.1.0 or later with `sequence_calls`; on an older pod the call raises `UnsupportedFeatureError`
+  before anything is sent.
+
+## Printing
+
+`print(...)` (or `log(...)`, the same) in a sequence records a line in the run's result, with the time it ran:
+
+```python
+@on_pod
+def sweep(bp, n=3):
+    for i in range(n):
+        v = bp.adc_read("ext")
+        print("pass", i, "ext", v, "V")
+        sleep(1 * ms)
+```
+
+```python
+r = sweep(benchpod)
+for p in r.prints:
+    print(p.t, p.line, p.text)       # 4.1e-05 6 pass 0 ext 3.3 V
+```
+
+`r.prints` lists `SequencePrint` entries in the order they ran: `line` (the line in your file, also inside a called
+function), `t` (seconds since the body's start; in `setup` and `finally` since the section's start), `text`, `sec`
+(`setup`, `body`, `finally` or `task`) and `task` (the task's number for a task). `print(r)` shows them under the
+faults. `r.prints_dropped` counts the lines the pod could not keep.
+
+* The text is the values joined by a space: numbers (a read, a loop variable, a variable: taken when the line runs),
+  text, bytes (`b'\x01'`) and lists of numbers.
+* A print is a best-effort step that takes a few microseconds of the pod's time where it is; it sends no command.
+* Allowed in `with setup():`, the body, tasks, called functions and `finally`; not in `with safe_state():` or a fault
+  set. At most 8 values, 4 of them numbers; 120 characters a line; 64 lines a run. No `sep=`, `end=` or `file=`.
+* `fn.simulate()` prints too, at the time of its model of the run.
+* Needs pod firmware 4.1.0 or later with `sequence_print`; on an older pod the call raises `UnsupportedFeatureError`
+  before anything is sent.
+
 ## Waiting for UART and CAN
 
 A sequence can wait for the DUT's serial traffic and time its next steps from the moment the pod saw it, like

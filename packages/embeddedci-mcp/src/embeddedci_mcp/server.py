@@ -4136,7 +4136,8 @@ async def _call_abortable(ctx: Optional[Context], label: str, fn: Callable[[], T
 async def run_sequence(
     source: Annotated[str, Field(description=(
         "One Python `def` (optionally with `@on_pod` above it) in the sequence language: calls on `bp`, sleep(), "
-        "at(), check(), if/for/while, waits, `with prepare():`, try/finally. The language is in the resource "
+        "at(), check(), if/for/while, waits, `with prepare():`, try/finally. It may call other `def`s of the text, "
+        "written above it: the last `def` is the sequence. The language is in the resource "
         "benchpod://sequences. Line 1 is the first line of this text."))],
     args: Annotated[Optional[Dict[str, Any]], Field(description=(
         "Values for the function's parameters after `bp`, by name: numbers, strings, bytes as "
