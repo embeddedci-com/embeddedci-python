@@ -883,13 +883,13 @@ Needs pod firmware with the `sequence_capture_step` feature. `bp.capture(...)` i
 @on_pod
 def alarm_latency(bp):
     try:
-        bp.gpio("FAULT_IN").high()
+        bp.gpio("CHG_EN").high()
         sleep(10 * ms)
-        bp.capture(la=["ALARM", "LA6"], trigger=rising("ALARM"), pre=1 * ms, post=2 * ms, timeout=50 * ms)
-        bp.gpio("FAULT_IN").low()
+        bp.capture(la=["READY", "LA6"], trigger=rising("READY"), pre=1 * ms, post=2 * ms, timeout=50 * ms)
+        bp.gpio("CHG_EN").low()
         sleep(60 * ms)
     finally:
-        bp.gpio("FAULT_IN").low()
+        bp.gpio("CHG_EN").low()
 
 r = alarm_latency(benchpod)
 print(r.capture.window_us, r.capture.trigger)    # [from, to] after t0; {"triggered": True, "t_us": ...}
@@ -931,7 +931,7 @@ def brownout_test(bp):
     try:
         sleep(10 * ms)
         fault_on("bad_link")                # the actions, in order
-        bp.gpio("RESET").wait_for("rising", timeout=200 * ms)
+        bp.wait_for(rising("NRST"), timeout=200 * ms)
         if fault_active("bad_link"):
             fault_off("bad_link")           # the restores, in reverse order
     finally:
@@ -964,14 +964,25 @@ target is `"instance.param"` of a running sensor emulation, or a DAC output (`"3
 add `rate=` there):
 
 ```python
-@on_pod
+# on a sensor: start the emulation before the run (bp.sensors.start(...))
 def heat(bp):
     try:
         stimulus("env.temperature_c", hold(25, 100 * ms), ramp(25, 85, 1.0), name="warm")
-        bp.wait_for(rising("ALERT"), timeout=2.0)
+        bp.wait_for(rising("ESTOP"), timeout=2.0)
         stimulus("env.temperature_c", step(25))        # restarts the target: the ramp stops
     finally:
         stimulus_stop("env.temperature_c")
+
+# on a DAC output: route it in setup()
+@on_pod
+def sweep(bp):
+    with setup():
+        bp.dac_output("cal1", 0)
+    try:
+        stimulus("cal1", ramp(0, 1.5, 10 * ms), hold(1.5, 2 * ms))
+        sleep(5 * ms)
+    finally:
+        stimulus_stop("cal1")
 ```
 
 Segments: `hold(value, duration)`, `step(value)`, `ramp(start, end, duration)`, `sine(offset, amplitude, period,
