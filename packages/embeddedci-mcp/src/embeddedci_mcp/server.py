@@ -833,9 +833,13 @@ def _flash_supply(target_power: Any) -> Optional[str]:
 def _switch_power(efuse: Optional[int], on: bool, delay: Optional[float],
                   wiring_profile: Optional[str] = None, supply: Optional[str] = None) -> m.PowerResult:
     pod = SESSION.require()
+    if on and wiring_profile:
+        # Load the requested profile before resolving the supply: an omitted supply is that
+        # profile's, not the one of the profile this connection had before.
+        pod.load_wiring(wiring_profile)
     chosen = pod._supply(_supply_arg(supply, efuse))   # raises when none is known
     if on:
-        pod.power_on(chosen, delay=delay, wiring_profile=wiring_profile)
+        pod.power_on(chosen, delay=delay)
     else:
         pod.target_power(chosen, on=False, delay=delay)
     w = pod.wiring
