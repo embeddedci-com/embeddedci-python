@@ -349,3 +349,33 @@ def test_flash_adds_no_argument_for_debug_port(connected, monkeypatch):
     assert "flash" in mcp._tool_manager._tools
     desc = mcp._tool_manager._tools["flash"].description
     assert "debug_port" in desc
+
+
+def test_power_on_with_a_profile_uses_that_profiles_supply(connected, monkeypatch):
+    # The connection starts on the preset (the pod's 5 V); the stored profile powers from external.
+    pod = SESSION.require()
+    stored = Wiring.from_dict(BENCH)
+
+    def load_wiring(name=None):
+        assert name == "bench"
+        pod.wiring = stored
+        return stored
+
+    monkeypatch.setattr(pod, "load_wiring", load_wiring)
+    result = call("power_on", wiring_profile="bench")
+    assert result["efuse"] == 2
+    assert [c for c in connected.calls if c[0] == "target_power"][-1] == ("target_power", 2, True, 0)
+    assert pod.wiring is stored
+
+
+def test_power_on_with_a_profile_when_the_current_one_has_no_supply(connected, monkeypatch):
+    pod = SESSION.require()
+    pod.wiring = Wiring.from_dict({"uart_rx": 7, "uart_tx": 8})   # no supply
+    stored = Wiring.from_dict(BENCH)
+
+    def load_wiring(name=None):
+        pod.wiring = stored
+        return stored
+
+    monkeypatch.setattr(pod, "load_wiring", load_wiring)
+    assert call("power_on", wiring_profile="bench")["efuse"] == 2
