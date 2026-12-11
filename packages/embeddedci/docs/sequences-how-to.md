@@ -924,6 +924,10 @@ How it works:
 * A heartbeat thread sends batched commands when they are due and polls the pod when nothing was sent for a quarter
   of `link_timeout` (2 s by default, 10 s over the cloud). If this computer goes quiet for longer (a crash, a lost
   link), the pod stops the timeline: `safe_state`, then `finally`, then a `connection` fault.
+* How dense a timeline can be depends on the connection. Over USB and the LAN, commands 2 ms apart run on time for
+  as long as the test sends them. Over the cloud a push carries at most 8 commands and the pod answers one cloud
+  command at a time, so a timeline runs about 40 commands a second (one push a round trip of about 0.2 s): use USB
+  or the LAN for denser timelines.
 
 Commands for when the timeline ends, or trips, are declared at the start of the block:
 
