@@ -1,8 +1,14 @@
 """More of the SDK's words: ``+=``, chained comparisons, ``.voltage`` on an ADC read, ``supply=``."""
 
+import importlib.util
+
 import pytest
 
 from embeddedci.benchpod.sequences.names import SequenceWordError, translate
+
+
+needs_engine = pytest.mark.skipif(importlib.util.find_spec("wasmtime") is None,
+                                  reason="the sequence engine needs wasmtime")
 
 
 def test_augmented_assignment_is_a_plain_assignment():
@@ -27,12 +33,14 @@ def test_supply_is_the_rail_keyword():
     assert 'bp.power_on(rail="3v3")' in translate('def f(bp):\n    bp.power_on(supply="3v3")\n')
 
 
+@needs_engine
 def test_the_words_compile_on_the_pods_compiler():
     from embeddedci.benchpod.sequences import on_pod_source
     fn = on_pod_source('def f(bp):\n    n = 0\n    v = bp.adc_read("VBAT")\n    n += 1\n    assert 3.2 < v.voltage < 3.4\n')
     assert fn.compile().steps >= 1
 
 
+@needs_engine
 def test_a_misspelled_keyword_gets_a_suggestion_and_the_arguments():
     from embeddedci.benchpod.sequences import SequenceCompileError, on_pod_source
     fn = on_pod_source("def f(bp):\n    bp.gpio(3).pulse(widht=1)\n")

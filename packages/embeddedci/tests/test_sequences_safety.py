@@ -398,8 +398,8 @@ def test_the_real_compiler_takes_safe_state_monitor_and_max_duration():
     assert len(tl.monitors) == 1
     m = tl.monitors[0]
     assert (m.name, m.read, m.on_fail, m.scope) == ("estop", "gpio", "safe_state", "body")
-    assert m.every == pytest.approx(100e-6) and m.cost == pytest.approx(15e-6) and m.load_pct == 15
-    assert tl.monitor_load_pct == 15
+    assert m.every == pytest.approx(100e-6) and m.cost == pytest.approx(20e-6) and m.load_pct == 20
+    assert tl.monitor_load_pct == 20
     text = str(tl)
     assert "monitor" in text and "max_duration" in text and "runs from the trip" in text
 
