@@ -139,3 +139,9 @@ def test_the_pods_refusals_of_print_name_the_line():
     fn = on_pod_source("def s(bp):\n    print(1, 2, 3, 4, 5)\n")
     with pytest.raises(SequenceCompileError, match="4"):
         fn.compile()
+
+
+def test_a_result_built_with_positional_arguments_keeps_the_old_field_order():
+    r = SequenceResult("done", 7, [], [], [], "def f(bp): pass", 3, "failed")
+    assert (r.status, r.value, r.source, r.run_id, r.verdict) == ("done", 7, "def f(bp): pass", 3, "failed")
+    assert r.prints == [] and r.prints_dropped == 0

@@ -936,9 +936,6 @@ class SequenceResult:
     steps: List[SequenceStep] = field(default_factory=list)
     faults: List[SequenceFault] = field(default_factory=list)
     checks: List[SequenceCheck] = field(default_factory=list)
-    #: The lines of ``print(...)`` / ``log(...)`` that ran, in order, and how many more did not fit (64 a run).
-    prints: List[SequencePrint] = field(default_factory=list)
-    prints_dropped: int = 0
     source: str = ""
     run_id: int = 0
     verdict: str = "passed"
@@ -992,6 +989,10 @@ class SequenceResult:
     line_offset: int = 0
     filename: str = ""
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    #: The lines of ``print(...)`` / ``log(...)`` that ran, in order, and how many more did not fit (64 a run).
+    #: (Last, so that a result built with positional arguments keeps its field order.)
+    prints: List[SequencePrint] = field(default_factory=list)
+    prints_dropped: int = 0
 
     def __post_init__(self) -> None:
         #: The fault policy of the run (kept so a later check applies it); not saved.
