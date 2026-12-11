@@ -486,10 +486,11 @@ def _monitors_html(doc: Mapping[str, Any]) -> str:
     link = doc.get("link")
     if isinstance(link, dict) and (link.get("lost") or _sec(link, "timeout") is not None):
         lost = link.get("lost")
+        lost_txt = f"{lost} at {fmt_time(_sec(link, 'lost_at', 'lost'))}" if lost else "no"
         out += ('<h4>Link</h4><dl class="kv">'
                 f"<dt>heartbeat</dt><dd>{_esc(fmt_time(_sec(link, 'timeout')) if _sec(link, 'timeout') else 'off')}</dd>"
                 f"<dt>last command seen</dt><dd>{_esc(fmt_time(_sec(link, 'last_seen')))}</dd>"
-                f"<dt>lost</dt><dd>{_esc(f'{lost} at {fmt_time(_sec(link, 'lost_at', 'lost'))}' if lost else 'no')}</dd></dl>")
+                f"<dt>lost</dt><dd>{_esc(lost_txt)}</dd></dl>")
     return out
 
 
