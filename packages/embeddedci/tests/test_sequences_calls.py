@@ -439,3 +439,27 @@ def test_arguments_are_evaluated_in_the_order_they_are_written():
     order = [getattr(s, "request", {}).get("source") for s in plan.steps if s.cmd.endswith("adc_read")]
     assert order == ["cal1", "ext"], order
     assert r.value == 1.0                                          # first = the ext read
+
+
+def inner_read(bp):
+    return bp.adc_read("cal1")
+
+
+def middle(bp):
+    bp.gpio("STROBE").high()
+    return inner_read(bp)
+
+
+@on_pod
+def nested_return(bp):
+    v = middle(bp)
+    check(v > 0.5, "cal1 up")
+    return v
+
+
+@needs_calls
+def test_a_helper_ending_in_return_of_another_call_is_expanded():
+    r = nested_return.simulate(wiring=WIRING, inputs={"cal1": 1.5})
+    assert r.status == "done" and r.value == 1.5 and r.checks[0].ok
+    assert [s.line for s in r.steps].count(_find('return bp.adc_read("cal1")', 0)) == 1
+    assert nested_return.compile().steps >= 2                       # the engine takes the same program

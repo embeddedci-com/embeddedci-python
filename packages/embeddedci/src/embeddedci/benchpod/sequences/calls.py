@@ -311,11 +311,13 @@ class _Inliner:
                 raise CallsError(f"line {call.lineno}: {callee.name}() is called without its argument {p!r}")
         out.extend(self.block(body))
         if ret is not None:
+            # the return value goes through block(): `return other(bp)` in a helper is one more call to expand
             if isinstance(st, ast.Return):
-                out.append(ast.copy_location(ast.Return(value=ret), st))
+                final: ast.stmt = ast.copy_location(ast.Return(value=ret), st)
             else:
                 target = st.targets[0] if isinstance(st, ast.Assign) else ast.Name(id=tag + "ret", ctx=ast.Store())
-                out.append(ast.copy_location(ast.Assign(targets=[target], value=ret, type_comment=None), st))
+                final = ast.copy_location(ast.Assign(targets=[target], value=ret, type_comment=None), st)
+            out.extend(self.block([final]))
         elif isinstance(st, ast.Return):
             out.append(ast.copy_location(ast.Return(value=None), st))
         return out
