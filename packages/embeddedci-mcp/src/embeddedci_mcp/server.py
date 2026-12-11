@@ -3874,7 +3874,7 @@ async def can_respond(
         "CAN FD replies only: false keeps the data phase at the nominal bitrate."))] = None,
     clear: Annotated[bool, Field(description="Remove all responder rules (and fault rules) instead of adding one.")] = False,
     fault: Annotated[Optional[m.CanFaultSpec], Field(description=(
-        "Skip or corrupt the replies this rule sends (a missing or wrong answer from the simulated ECU). Applies "
+        "Skip or corrupt the frames the pod sends with this rule's CAN id, which includes this rule's replies (a missing or wrong answer from the simulated ECU). Applies "
         "to every reply, or to `count` of them, until clear=true or can_close. Needs firmware 4.1.0 or later."))] = None,
 ) -> m.CanRespondResult:
     """Make the pod firmware answer a CAN id instantly (ECU simulation), optionally with faulty replies, or clear all rules."""
@@ -3969,6 +3969,22 @@ def _need(spec: "m.SequenceCheckSpec", *names: str) -> None:
     missing = [n for n in names if getattr(spec, n) is None]
     if missing:
         raise ValueError(f"check {spec.check} needs {', '.join(missing)}")
+
+
+def _validate_check(spec: "m.SequenceCheckSpec") -> None:
+    """The argument checks of :func:`_evaluate_check`, before the run: a bad spec must not cost a run."""
+    if spec.during is not None and len(spec.during) != 2:
+        raise ValueError("during is [start, stop] in seconds")
+    if spec.check == "stays_in":
+        _need(spec, "signal", "lo", "hi")
+    elif spec.check == "settles_within":
+        _need(spec, "signal", "target", "tol", "within")
+        _after(spec.after)
+    elif spec.check == "responds_within":
+        _need(spec, "signal", "edge", "within")
+        _after(spec.after)
+    elif spec.check == "cycle_time":
+        _need(spec, "signal", "period", "tol")
 
 
 def _evaluate_check(result: Any, spec: "m.SequenceCheckSpec") -> None:
@@ -4223,6 +4239,8 @@ async def run_sequence(
             if start_on is None:
                 raise ToolError("invalid argument: start_timeout_s needs start_on")
             run_options["start_timeout"] = start_timeout_s
+        for spec in capture_checks or []:
+            _validate_check(spec)
         fn = _sequence_function(source, faults=faults, timeout=timeout_s, require=require,
                                 trigger_out=trigger_out, mark_steps=mark_steps, allow_overlap=allow_overlap or None,
                                 capture=capture or None, **run_options)
@@ -4251,9 +4269,11 @@ async def run_sequence(
 
 
 def _timeline_pins(pod: Any, specs: List["m.TimelineItemSpec"]) -> Dict[str, Any]:
-    """Claim the pins of the gpio items before the timeline opens (claiming inside it would add a timed write):
-    outputs for any write, inputs for pins that are only read."""
-    modes: Dict[str, str] = {}
+    """The pins of the gpio items, ready before the timeline opens (claiming inside it would add a timed
+    write). A pin that is already GPIO keeps its mode and level (an open-drain reset line stays open-drain, a
+    line held high stays high); only an unclaimed pin is claimed: as an output at level 0, or as an input when
+    its items only release it."""
+    uses: Dict[str, set] = {}
     first: Dict[str, Any] = {}
     for spec in specs:
         if not spec.call.startswith("gpio."):
@@ -4262,8 +4282,19 @@ def _timeline_pins(pod: Any, specs: List["m.TimelineItemSpec"]) -> Dict[str, Any
             raise ValueError(f"{spec.call} needs the argument 'pin'")
         key = str(spec.args["pin"])
         first.setdefault(key, spec.args["pin"])
-        modes[key] = "output"
-    return {key: pod.gpio(first[key], mode) for key, mode in modes.items()}
+        uses.setdefault(key, set()).add(spec.call)
+    pins: Dict[str, Any] = {}
+    for key, pin in first.items():
+        try:
+            state = pod.la_pins(pin)
+            claimed = bool(state) and state[0].function == "gpio" and state[0].gpio in ("input", "output", "open_drain")
+        except Exception:                         # an expander pin, or a pod that cannot say: claim it as before
+            claimed = False
+        if claimed:
+            pins[key] = pod._gpio_pin(pod._pin_refs(pin)[0])
+        else:
+            pins[key] = pod.gpio(pin, "input" if uses[key] == {"gpio.release"} else "output")
+    return pins
 
 
 def _timeline_call(pod: Any, pins: Dict[str, Any], spec: "m.TimelineItemSpec") -> Any:
@@ -4278,7 +4309,9 @@ def _timeline_call(pod: Any, pins: Dict[str, Any], spec: "m.TimelineItemSpec") -
                 return gp.pulse(float(a["width_s"]), count=int(a.get("count", 1)))
             return getattr(gp, call.split(".")[1])()
         if call == "power_on":
-            return pod.power_on(a.get("supply"))
+            # The bare timed command with the profile's supply: power_on() would first read the I/O voltage and
+            # apply the profile, which are not timed commands and cannot run inside a timeline.
+            return pod.target_power(a.get("supply"), on=True)
         if call == "power_off":
             return pod.power_off(a.get("supply"))
         if call == "can.write":
@@ -4327,7 +4360,8 @@ async def run_timeline(
     the cloud about 40 commands a second (use USB or the LAN for more). A command that reaches the pod after its
     time runs at once and is a timing fault (late_arrival). A read (adc_read) waits for its value and
     restarts the timeline from the pod's clock plus the lead: the time after it is not planned. Claim the pins
-    (gpio_mode) before the call; the pod answers no pin questions while a timeline runs. The result is the one
+    (gpio_mode) before the call to choose their mode and level: a pin that is already GPIO keeps both, and an
+    unclaimed pin is claimed as a push-pull output at level 0. The pod answers no pin questions while a timeline runs. The result is the one
     of run_sequence, with `timeline` (items, lead_s, late_arrivals, clock_drift_ppm) and `reads`.
     """
     def op() -> m.SequenceRunResult:

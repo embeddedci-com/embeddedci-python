@@ -231,3 +231,48 @@ def test_run_timeline_refuses_times_on_safe_state_and_cleanup(tl_pod):
         with pytest.raises(ToolError, match=f"{key} item 0: {key} commands have no times"):
             call("run_timeline", items=[{"call": "gpio.high", "args": {"pin": 3}}],
                  **{key: [{"call": "gpio.low", "args": {"pin": 3}, "after_s": 0.01}]})
+
+
+def test_run_timeline_power_on_sends_the_bare_timed_command(tl_pod):
+    """power_on() reads the I/O voltage and applies the profile first, which cannot run inside a timeline."""
+    r = call("run_timeline", items=[{"call": "power_on", "args": {"supply": "5v"}},
+                                    {"call": "power_off", "args": {"supply": "5v"}, "after_s": 0.01}])
+    assert r["verdict"] == "passed", r
+    items = tl_pod.pushed()
+    assert [i["req"]["cmd"] for i in items] == ["target_power", "target_power"]
+    assert [i["req"]["enabled"] for i in items] == [True, False]
+
+
+def _pin_functions(tl_pod, claimed):
+    """la_pins answers a mode for the pins in `claimed` and none for the others."""
+    real = tl_pod._handle
+
+    def handle(req):
+        if req["cmd"] == "gpio" and req.get("mode") in ("input", "output", "open_drain"):
+            las = req["la"] if isinstance(req["la"], list) else [req["la"]]
+            claimed.update({n: req["mode"] for n in las})
+        if req["cmd"] == "la_pins" and tl_pod.state != "open":
+            return {"pins": [{"la": n, "function": "gpio" if n in claimed else "none",
+                              "gpio": claimed.get(n), "level": 1 if n in claimed else None}
+                             for n in req.get("la") or []]}
+        return real(req)
+    tl_pod._handle = handle
+
+
+def test_run_timeline_keeps_the_mode_of_a_pin_that_is_already_gpio(tl_pod):
+    _pin_functions(tl_pod, {3: "open_drain"})
+    r = call("run_timeline", items=[{"call": "gpio.low", "args": {"pin": 3}},
+                                    {"call": "gpio.release", "args": {"pin": 5}, "after_s": 0.001},
+                                    {"call": "gpio.high", "args": {"pin": 6}, "after_s": 0.001}])
+    assert r["verdict"] == "passed", r
+    claims = [(q["la"], q["mode"]) for q in tl_pod.requests if q["cmd"] == "gpio" and "mode" in q]
+    assert not any(la == 3 or la == [3] for la, _ in claims)          # pin 3 is not claimed again as push-pull
+    assert (5, "input") in claims or ([5], "input") in claims         # a pin that is only released is not driven
+    assert (6, "output") in claims or ([6], "output") in claims       # an unclaimed pin is an output at level 0
+
+
+def test_run_sequence_validates_capture_checks_before_the_run(seq_pod):
+    with pytest.raises(ToolError, match="stays_in needs lo, hi"):
+        call("run_sequence", source=CAPTURE_STEP, capture=True,
+             capture_checks=[{"check": "stays_in", "signal": 3}])
+    assert seq_pod.runs == 0 and not any(q.get("op") == "run" for q in seq_pod.requests)

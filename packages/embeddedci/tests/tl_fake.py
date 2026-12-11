@@ -52,6 +52,8 @@ class TlPod:
         self.read_replies: Dict[str, Any] = {"adc_read": {"source": "ext", "mv": 3300, "uv": 3300000}}
         #: Items (by n) the pod refuses at push time, with this code and name.
         self.refuse: Dict[int, Tuple[str, str]] = {}
+        #: Fields merged into every tl_poll reply (``lost``, ...).
+        self.poll_extra: Dict[str, Any] = {}
         #: Faults the pod reports when item n runs: {n: {"cat": ..., ...}}.
         self.inject: Dict[int, Dict[str, Any]] = {}
         #: Faults of the guard (a monitor, a task) when item n runs: {n: {"cat": ..., "line": ...,
@@ -284,7 +286,7 @@ class TlPod:
         state = {"open": "open", "closing": "open", "done": "stopped" if self.status_text != "done" else "done"}.get(
             self.state, "open")
         return {"now_us": int(self.pod_us()), "done": done, "out": out, "faults": faults, "more": False,
-                "state": state, "reason": self.reason}
+                "state": state, "reason": self.reason, **self.poll_extra}
 
     def op_tl_close(self, req: dict) -> Dict[str, Any]:
         if req["drain"]:

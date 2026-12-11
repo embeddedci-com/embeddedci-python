@@ -175,7 +175,7 @@ line, so an error still points at your line:
 | You write | The pod reads |
 |---|---|
 | `with prepare():` | `with setup():` |
-| `with task(name="x"):` (waits for the body) and `cancel_at_end=True` | `task(join=True)` and `join=False` |
+| `with task(name="x"):` (waits for the body) and `cancel_at_end=True` | `task(join=True)` and `join=False` (`join=True` or `join=False` written in the source is passed on as it is) |
 | `assert cond, "message"` | `check(cond, "message")` |
 | `n += 1`, `n -= x`, `n *= 2` | `n = n + 1` and so on |
 | `3.2 < v < 3.4` (a name or number in the middle) | `(3.2 < v and v < 3.4)` |

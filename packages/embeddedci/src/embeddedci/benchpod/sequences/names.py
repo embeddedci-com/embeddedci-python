@@ -192,7 +192,7 @@ def _words(source: str) -> str:
                     a, b = span(call.func)
                     edits.append((a, b, "setup"))
                 elif call.func.id == "task":
-                    _task(call, span, edits)
+                    _task(call, span, edits, source)
         elif isinstance(node, ast.Assert):
             _assert(node, source, span, edits)
     for a, b, text in sorted(edits, reverse=True):
@@ -200,24 +200,31 @@ def _words(source: str) -> str:
     return source
 
 
-def _task(call: ast.Call, span, edits: List[Tuple[int, int, str]]) -> None:
-    """Tasks wait for the body by default; the compiler's ``join=`` is the other way round."""
+def _task(call: ast.Call, span, edits: List[Tuple[int, int, str]], source: str) -> None:
+    """Tasks wait for the body by default (``join=True`` on the pod); ``cancel_at_end=True`` is ``join=False``.
+    ``join=`` itself is the pod compiler's keyword and is passed on as written."""
     for kw in call.keywords:
         if kw.arg == "join":
-            raise SequenceWordError("task() has no join= keyword: a task waits for the body's end by default",
-                             kw.value.lineno, kw.col_offset + 1 if hasattr(kw, "col_offset") else 1,
-                             fix="write cancel_at_end=True to stop the task when the body ends")
+            v = kw.value
+            if not (isinstance(v, ast.Constant) and isinstance(v.value, bool)):
+                raise SequenceWordError("join= must be True or False", v.lineno, v.col_offset + 1)
+            return
         if kw.arg == "cancel_at_end":
             v = kw.value
             if not (isinstance(v, ast.Constant) and isinstance(v.value, bool)):
                 raise SequenceWordError("cancel_at_end= must be True or False", v.lineno, v.col_offset + 1)
-            a = span(kw.value)[0] - len("cancel_at_end=")
-            b = span(kw.value)[1]
-            new = "join=" + ("False" if v.value else "True")
-            edits.append((a, b, new))
+            a, b = span(kw)                                   # the whole keyword, whatever its spacing
+            edits.append((a, b, "join=" + ("False" if v.value else "True")))
             return
     end = span(call)[1] - 1                                                  # the closing parenthesis
-    edits.append((end, end, ("" if not call.args and not call.keywords else ", ") + "join=True"))
+    before = source[:end].rstrip()
+    if not call.args and not call.keywords:
+        prefix = ""
+    elif before.endswith(","):
+        prefix = " "                                                         # a trailing comma is there already
+    else:
+        prefix = ", "
+    edits.append((end, end, prefix + "join=True"))
 
 
 def _assert(node: ast.Assert, source: str, span, edits: List[Tuple[int, int, str]]) -> None:

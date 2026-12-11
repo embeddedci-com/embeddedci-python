@@ -33,9 +33,13 @@ def test_a_task_waits_by_default_and_cancel_at_end_stops_it():
     assert "with task(join=True):" in translate("def f(bp):\n    with task():\n        pass\n")
     assert 'task(name="a", join=False)' in translate(
         'def f(bp):\n    with task(name="a", cancel_at_end=True):\n        pass\n')
-    with pytest.raises(SequenceWordError, match="no join") as ei:
-        translate('def f(bp):\n    with task(name="a", join=True):\n        pass\n')
-    assert "cancel_at_end" in ei.value.fix
+    # spaces around =, a trailing comma, and join= as written
+    assert "join=False" in translate('def f(bp):\n    with task(name="a", cancel_at_end = True):\n        pass\n')
+    assert "cancel_at_end" not in translate('def f(bp):\n    with task(cancel_at_end  =  False):\n        pass\n')
+    assert 'task("w", join=True)' in translate('def f(bp):\n    with task("w",):\n        pass\n')
+    assert 'task(name="a", join=False)' in translate('def f(bp):\n    with task(name="a", join=False):\n        pass\n')
+    with pytest.raises(SequenceWordError, match="True or False"):
+        translate('def f(bp):\n    with task(name="a", join=x):\n        pass\n')
 
 
 def test_assert_is_check_and_a_bare_assert_names_its_condition():
@@ -46,6 +50,5 @@ def test_assert_is_check_and_a_bare_assert_names_its_condition():
 
 
 def test_the_compile_error_for_a_bad_word_points_at_the_line():
-    with pytest.raises(SequenceCompileError, match=r":3:") as ei:
-        on_pod_source('def f(bp):\n    bp.gpio(1).high()\n    with task(join=True):\n        pass\n')
-    assert "cancel_at_end" in ei.value.fix
+    with pytest.raises(SequenceCompileError, match=r":3:"):
+        on_pod_source('def f(bp):\n    bp.gpio(1).high()\n    with task(join=x):\n        pass\n')
