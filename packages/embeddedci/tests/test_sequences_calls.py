@@ -416,3 +416,26 @@ def test_the_pods_refusals_name_the_line_and_what_to_do(name, body, match):
     with pytest.raises(SequenceCompileError, match=match) as info:
         fn.compile()
     assert info.value.line > 0 and info.value.fix
+
+
+def two(bp, first, second):
+    return first
+
+
+@on_pod
+def reads_by_keyword(bp):
+    v = two(bp, second=bp.adc_read("cal1"), first=bp.adc_read("ext"))
+    return v
+
+
+@needs_calls
+def test_arguments_are_evaluated_in_the_order_they_are_written():
+    """Like the pod: a read in a keyword argument happens where it is written, not in parameter order."""
+    r = reads_by_keyword.simulate(wiring=WIRING, inputs={"ext": 1.0, "cal1": 2.0})
+    reads = [s for s in r.steps if s.cmd.endswith("adc_read")]
+    assert len(reads) == 2
+    assert [s.raw["data"]["value"] for s in reads] == [2.0, 1.0]     # cal1 first, as written; not ext (first=) first
+    plan = reads_by_keyword.plan(wiring=WIRING)
+    order = [getattr(s, "request", {}).get("source") for s in plan.steps if s.cmd.endswith("adc_read")]
+    assert order == ["cal1", "ext"], order
+    assert r.value == 1.0                                          # first = the ext read

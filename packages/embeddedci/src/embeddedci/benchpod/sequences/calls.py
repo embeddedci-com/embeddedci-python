@@ -283,24 +283,32 @@ class _Inliner:
         body = [rename.visit(s) for s in body]
         if ret is not None:
             ret = rename.visit(ret)
-        # arguments, bound where the call is: by position, by keyword, then the defaults
+        # arguments, bound where the call is. The pod evaluates them in the order they are written (positional, then
+        # keyword, a read in one is a step before the call), then binds them to the parameters and fills the
+        # defaults (constants): assign in source order, then the defaults
         given: Dict[str, ast.expr] = dict(zip(params[1:], call.args[1:]))
+        in_order: List[str] = list(given)
         for kw in call.keywords:
             if kw.arg:
                 given[kw.arg] = kw.value
+                in_order.append(kw.arg)
         first_default = len(params) - len(callee.args.defaults)
         out: List[ast.stmt] = []
-        for k, p in enumerate(params):
-            if k == 0:
-                continue
-            if p in given:
-                value = given[p]
-            elif k >= first_default:
-                value = copy.deepcopy(callee.args.defaults[k - first_default])
-            else:
-                raise CallsError(f"line {call.lineno}: {callee.name}() is called without its argument {p!r}")
+
+        def assign_to(p: str, value: ast.expr) -> None:
             assign = ast.Assign(targets=[ast.Name(id=tag + p, ctx=ast.Store())], value=value, type_comment=None)
             out.append(ast.copy_location(assign, st))
+
+        for p in in_order:
+            if p in params[1:]:
+                assign_to(p, given[p])
+        for k, p in enumerate(params):
+            if k == 0 or p in given:
+                continue
+            if k >= first_default:
+                assign_to(p, copy.deepcopy(callee.args.defaults[k - first_default]))
+            else:
+                raise CallsError(f"line {call.lineno}: {callee.name}() is called without its argument {p!r}")
         out.extend(self.block(body))
         if ret is not None:
             if isinstance(st, ast.Return):
