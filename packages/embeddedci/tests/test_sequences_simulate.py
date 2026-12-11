@@ -391,3 +391,32 @@ def test_bad_inputs_are_refused():
         pulse_and_ack.simulate(wiring=WIRING, inputs={"READY": [1, 2]})
     with pytest.raises(SequenceSimulationError, match="time"):
         pulse_and_ack.simulate(wiring=WIRING, inputs={"READY": [(-1, 1)]})
+
+
+# ---- small differences from the pod (review L21) -----------------------------------------------------------------
+
+def _value(src, **kw):
+    return on_pod_source(src).simulate(wiring=WIRING, **kw).value
+
+
+def test_round_with_digits_rounds_like_the_pod_not_like_python():
+    # the pod scales, rounds half to even and scales back: 1.15 * 10 is exactly 11.5, so 1.2 (Python's round gives 1.1)
+    assert _value("def f(bp):\n    return round(1.15, 1)\n") == pytest.approx(1.2)
+    assert _value("def f(bp):\n    return round(1234.0, -2)\n") == pytest.approx(1200.0)
+    assert _value("def f(bp):\n    return round(2.5)\n") == 2.0
+
+
+def test_round_digits_out_of_range_is_refused_like_the_pod():
+    with pytest.raises((SequenceCompileError, SequenceSimulationError), match="digits must be -15..15"):
+        _value("def f(bp):\n    v = round(2.5, 20)\n    bp.dac_output('cal1', v)\n")
+
+
+def test_lists_are_never_equal_like_on_the_pod():
+    src = "def f(bp):\n    if [1, 2] == [1, 2]:\n        return 1\n    return 0\n"
+    assert _value(src) == 0
+    assert _value("def f(bp):\n    if [1, 2] != [1, 2]:\n        return 1\n    return 0\n") == 1
+
+
+def test_range_with_a_zero_step_is_refused_like_the_pod():
+    with pytest.raises((SequenceCompileError, SequenceSimulationError), match="step other than 0"):
+        _value("def f(bp, n=0):\n    for i in range(0, 5, n):\n        bp.gpio(3).high()\n")
