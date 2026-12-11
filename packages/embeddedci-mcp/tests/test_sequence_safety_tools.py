@@ -263,7 +263,7 @@ def test_check_sequence_lists_monitors_flow_and_max_duration():
     assert r.get("ok")
     mon = r["monitors"][0]
     assert (mon.get("name"), mon.get("read"), mon.get("every_us"), mon.get("on_fail")) == ("estop", "gpio", 100.0, "safe_state")
-    assert mon.get("load_pct") == 15.0 and mon.get("cost_us") == 15.0 and r.get("monitor_load_pct") == 15.0
+    assert mon.get("load_pct") == 20.0 and mon.get("cost_us") == 20.0 and r.get("monitor_load_pct") == 20.0
     by_line = {s.get("line"): s for s in r.get("plan")}
     assert by_line[9].get("max_duration_us") == 50000.0
     assert {s.get("section") for s in r.get("plan")} >= {"prepare", "body", "safe_state", "finally"}

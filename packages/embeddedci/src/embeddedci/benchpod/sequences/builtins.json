@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "table_hash": "0xDF4E9A05",
+ "table_hash": "0xB4FC2A42",
  "builtins": [
   {
    "name": "gpio.high",
@@ -893,6 +893,110 @@
    "sdk": "BenchPod.can_respond_clear"
   },
   {
+   "name": "can.fault",
+   "verb": "can_fault",
+   "args": [
+    {
+     "name": "id",
+     "kind": "int"
+    },
+    {
+     "name": "action",
+     "kind": "string",
+     "values": [
+      "skip",
+      "corrupt"
+     ]
+    },
+    {
+     "name": "byte",
+     "kind": "int",
+     "default": 0
+    },
+    {
+     "name": "xor",
+     "kind": "int",
+     "default": 255
+    },
+    {
+     "name": "count",
+     "kind": "int",
+     "default": 0
+    },
+    {
+     "name": "every",
+     "kind": "int",
+     "default": 1
+    },
+    {
+     "name": "ext",
+     "kind": "bool",
+     "default": false
+    },
+    {
+     "name": "mask",
+     "kind": "int",
+     "optional": true
+    }
+   ],
+   "request": {
+    "id": "$id",
+    "ext": "$ext",
+    "action": "$action",
+    "byte": "$byte",
+    "xor": "$xor",
+    "count": "$count",
+    "every": "$every",
+    "mask": "$mask"
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "CanBus.fault"
+  },
+  {
+   "name": "can.fault_remove",
+   "verb": "can_fault",
+   "args": [
+    {
+     "name": "id",
+     "kind": "int"
+    },
+    {
+     "name": "action",
+     "kind": "string",
+     "values": [
+      "skip",
+      "corrupt"
+     ]
+    },
+    {
+     "name": "ext",
+     "kind": "bool",
+     "default": false
+    }
+   ],
+   "request": {
+    "remove": true,
+    "id": "$id",
+    "ext": "$ext",
+    "action": "$action"
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "CanBus.fault"
+  },
+  {
+   "name": "can.fault_clear",
+   "verb": "can_fault",
+   "args": [],
+   "request": {
+    "clear": true
+   },
+   "class": "B",
+   "returns": "none",
+   "sdk": "CanBus.clear_faults"
+  },
+  {
    "name": "can.stop",
    "verb": "can_stop",
    "args": [],
@@ -1160,6 +1264,58 @@
    "class": "F",
    "returns": "none",
    "sdk": "BenchPod.sensors.stop"
+  },
+  {
+   "name": "sensor.set",
+   "verb": "sensor_set",
+   "args": [
+    {
+     "name": "instance",
+     "kind": "string"
+    },
+    {
+     "name": "param",
+     "kind": "string"
+    },
+    {
+     "name": "value",
+     "kind": "number"
+    }
+   ],
+   "request": {
+    "instance": "$instance",
+    "param": "$param",
+    "value": "$value"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.sensors.set"
+  },
+  {
+   "name": "sensor.stimulus_start",
+   "verb": "sensor_stimulus_start",
+   "args": [
+    {
+     "name": "at",
+     "kind": "number",
+     "default": 0
+    }
+   ],
+   "request": {
+    "at_s": "$at"
+   },
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.sensors.stimulus_start"
+  },
+  {
+   "name": "sensor.stimulus_stop",
+   "verb": "sensor_stimulus_stop",
+   "args": [],
+   "request": {},
+   "class": "F",
+   "returns": "none",
+   "sdk": "BenchPod.sensors.stimulus_stop"
   },
   {
    "name": "ping",

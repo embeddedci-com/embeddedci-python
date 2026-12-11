@@ -12,6 +12,9 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
   `assert`, `if`/`for`/`while`, `deadline`, waits for an edge, UART or CAN traffic, `monitor()`, and
   `with task(name=...):` blocks that run next to the body (the body waits for them; `cancel_at_end=True` cancels
   them instead).
+- The sequence compiler, built-in table and error catalog follow pod firmware 4.1.0: sensor and DAC `stimulus()`,
+  fault sets, timelines, and the codes `BP0116` (fault set) and `BP0117` (stimulus). A monitor sample is planned at
+  20 us (GPIO) or 150 us (ADC), with a 50 us lead at t0 when monitors are present.
 - Timing levels `hard`, `bounded`, `best_effort` and `wait`. Options `require=` (`"hard"`, `"bounded"` or a
   tolerance such as `1 * us`), `trigger_out`, `mark_steps`, `allow_overlap`, `capture`, `start_on`, `safe_state_on`,
   `link_timeout`, `timeout`.

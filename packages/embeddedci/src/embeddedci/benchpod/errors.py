@@ -714,6 +714,8 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0113": (FirmwareError, _NO_FIELDS),                   # seq_wait_unavailable {step, line, reason, detail, fix}
     "BP0114": (FirmwareError, _NO_FIELDS),                   # seq_resource_shared {step, line, task, resource, other, other_task, other_line, fix}
     "BP0115": (FirmwareError, _NO_FIELDS),                   # seq_monitor_unavailable {step, line, reason, detail, fix}
+    "BP0116": (FirmwareError, _NO_FIELDS),                   # seq_fault_set_unavailable {step, line, reason, detail, fix}
+    "BP0117": (FirmwareError, _NO_FIELDS),                   # seq_stimulus_unavailable {step, line, reason, detail, fix}
     "BP0118": (FirmwareError, _NO_FIELDS),                   # seq_timeline_stopped {reason}
     "BP0119": (FirmwareError, _NO_FIELDS),                   # seq_timeline_gap {n, expected}
     "BP0120": (FirmwareError, _NO_FIELDS),                   # seq_timeline_full {free}
