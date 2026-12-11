@@ -160,6 +160,21 @@ def test_pipelined_pushes_out_of_order_are_sent_again(monkeypatch):
     assert sum(p.count(3) for p in pushes) == 2
 
 
+def test_pipelined_pushes_carry_full_batches_when_dense(monkeypatch):
+    # bench #357 (USB): with both pipeline slots taken, each command was sent alone once a slot freed,
+    # a round trip for two commands, and the host never caught up. A partial batch now waits for a slot.
+    t, pod, bp = make(monkeypatch, batch_max=4)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    with warnings.catch_warnings(), bp.timeline(lead=50 * ms):
+        warnings.simplefilter("ignore", BenchPodFaultWarning)    # the fake clock runs ahead of the threads
+        for k in range(64):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(200 * us)
+    assert [r["n"] for r in pod.ran] == list(range(1, 65))
+    sizes = [len(q["items"]) for q in pod.requests if q.get("op") == "tl_push"]
+    assert sum(sizes) / len(sizes) >= 3.0, sizes                 # (a push refused for a gap is sent again)
+
+
 def test_the_shipped_catalog_names_the_timeline_codes():
     from embeddedci.benchpod.errors import firmware_error
     from embeddedci.benchpod.sequences.wire import TL_FULL, TL_GAP, TL_STOPPED, error_name

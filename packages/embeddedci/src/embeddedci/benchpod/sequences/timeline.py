@@ -557,18 +557,32 @@ class TimelineSession(PinClaims):
         rtt = self.clock.stats().get("accept_rtt_ms", 0.0) / 1000
         return ahead_us / 1e6 < max(self.lead / 2, 2 * rtt)
 
-    def _flush(self) -> None:
+    def _next_batch(self) -> List[TimelineItem]:
+        batch: List[TimelineItem] = []
+        for it in self._pending:
+            if len(batch) >= self._batch_max:
+                break
+            if batch and push_items_bytes([i.wire() for i in batch + [it]]) > TL_PUSH_BYTES:
+                break
+            batch.append(it)
+        return batch
+
+    def _flush(self, force: bool = False) -> None:
         """Send what is pending. Over a pipelined connection up to :data:`PIPELINE` pushes are on the wire at
-        once and the last ones may still be in flight on return (:meth:`_drain` waits for them)."""
+        once and the last ones may still be in flight on return (:meth:`_drain` waits for them). With every
+        slot taken, a batch that is not full stays pending unless ``force``: the commands recorded meanwhile
+        join it, and the heartbeat or the next command sends it when a reply frees a slot. Waiting for a slot
+        for each command (bench #357) sent one command a push, a round trip for two commands, and a host behind
+        the pod's clock never caught up."""
         with self._lock:
             while self._pending and self._state == "open":
-                batch: List[TimelineItem] = []
-                for it in self._pending:
-                    if len(batch) >= self._batch_max:
-                        break
-                    if batch and push_items_bytes([i.wire() for i in batch + [it]]) > TL_PUSH_BYTES:
-                        break
-                    batch.append(it)
+                self._reap_done()
+                batch = self._next_batch()
+                if self._pusher is not None and len(self._inflight) >= PIPELINE:
+                    if not force and len(batch) < self._batch_max:
+                        return
+                    self._reap_one()      # a full batch waits for a slot: the recording thread waits with it
+                    continue
                 self._make_room(len(batch))
                 if self._state != "open":
                     break
@@ -578,8 +592,6 @@ class TimelineSession(PinClaims):
                 if self._pusher is None:
                     self._absorb_result(self._send_push(batch), batch)
                     continue
-                while len(self._inflight) >= PIPELINE:
-                    self._reap_one()
                 self._inflight.append((self._pusher.submit(self._send_push, batch), batch))
             if self._state != "open":
                 self._pending.clear()     # the pod stopped the timeline: nothing more goes out
@@ -596,11 +608,16 @@ class TimelineSession(PinClaims):
         fut, batch = self._inflight.pop(0)
         self._absorb_result(fut.result(), batch)
 
+    def _reap_done(self) -> None:
+        """Take in the replies that are in, in order, without waiting."""
+        while self._inflight and self._inflight[0][0].done():
+            self._reap_one()
+
     def _push_all(self) -> None:
         """Send everything pending and take in every reply, again while replies send commands back (a gap)."""
         with self._lock:
             while True:
-                self._flush()
+                self._flush(force=True)
                 self._drain()
                 if not self._pending or self._state != "open":
                     return
