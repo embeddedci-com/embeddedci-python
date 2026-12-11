@@ -13,12 +13,12 @@ from .measure import CaptureSpec, SequenceCapture
 from .simulate import SequenceSimulationError
 from .clocksync import ClockModel
 from .timeline import TimelineError, TimelineItem, TimelineResult, TimelineSession
-from .result import (LinkReport, MaxDurationEntry, MonitorStats, PlannedMonitor, SafeStateReport, PlannedStep, PlannedTask, PossibleConflict, SequenceTask, StepRef, SequenceCheck, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
+from .result import (LinkReport, MaxDurationEntry, MonitorStats, PlannedMonitor, SafeStateReport, PlannedStep, PlannedTask, PossibleConflict, SequenceTask, StepRef, SequenceCheck, SequencePrint, SequenceFault, SequenceResult, SequenceStep, SequenceTiming,
                      FpgaTiming, FlowStep, SequenceTimingError, StartOn, StepStats, StepsTruncated, Plan, TriggerOut)
 
 __all__ = [
     "on_pod", "on_pod_source", "OnPodFunction", "CompiledSequence", "SequenceResult", "SequenceStep",
-    "SequenceFault", "SequenceCheck", "SequenceTimingError", "SequenceCompileError", "SequenceSourceError",
+    "SequenceFault", "SequenceCheck", "SequencePrint", "SequenceTimingError", "SequenceCompileError", "SequenceSourceError",
     "SequenceScheduleError", "SequenceLevelError", "SequenceTiming", "FpgaTiming", "TriggerOut", "StartOn",
     "StepStats", "StepsTruncated", "FlowStep", "MonitorStats", "SafeStateReport", "LinkReport",
     "MaxDurationEntry", "PlannedMonitor", "PlannedTask", "PossibleConflict", "SequenceTask", "StepRef",

@@ -35,6 +35,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ..errors import BenchPodError
 from ..pod import UNITS
+from .calls import inline_calls
 
 #: The executor's figures the model uses (seq_run.h, seq_split.h).
 DECIDE_S = 20e-6            # SEQ_DECIDE_NS: a decision to the next step's work
@@ -247,9 +248,11 @@ class _Program:
 
     def __init__(self, source: str, plan: Mapping[str, Any]) -> None:
         tree = ast.parse(source)
-        fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef)), None)
+        fn = next((n for n in reversed(tree.body) if isinstance(n, ast.FunctionDef)), None)
         if fn is None:
             raise SequenceSimulationError("the source has no function definition")
+        if sum(isinstance(n, ast.FunctionDef) for n in tree.body) > 1:
+            fn = inline_calls(tree)             # the sequence calls other functions: walk them where they are called
         self.fn = fn
         self.pod = fn.args.args[0].arg if fn.args.args else "bp"
         self.setup: List[ast.stmt] = []
@@ -328,12 +331,14 @@ class _Program:
         for child in ast.iter_child_nodes(node):
             self._collect(child, out)
 
-    def flow_at(self, line: int, kind: str, **match: Any) -> Optional[Dict[str, Any]]:
-        for f in self.flow:
-            if int(f.get("line") or 0) == line and f.get("kind") == kind and \
-                    all(bool(f.get(k)) == v for k, v in match.items()):
-                return f
-        return None
+    def flow_at(self, line: int, kind: str, nth: int = 0, **match: Any) -> Optional[Dict[str, Any]]:
+        """The flow entry of a statement; ``nth`` says which copy of a called function it is in (each copy has its
+        own entries, in call order)."""
+        found = [f for f in self.flow if int(f.get("line") or 0) == line and f.get("kind") == kind
+                 and all(bool(f.get(k)) == v for k, v in match.items())]
+        if not found:
+            return None
+        return found[nth] if nth < len(found) else found[-1]
 
 
 # ---- the run ---------------------------------------------------------------------------------------------------
@@ -474,6 +479,26 @@ def _output_of(req: Mapping[str, Any]) -> Optional[Tuple[Tuple[str, str], bool]]
     return None
 
 
+MAX_PRINTS = 64            # lines a run keeps (the pod's limit); the rest are counted in ``prints_dropped``
+MAX_PRINT_TEXT = 120       # characters of a line
+
+
+def _print_text(v: Any) -> str:
+    """A value as the pod prints it: whole numbers without a fraction, other numbers to 12 places without trailing
+    zeros, text as it is, bytes as ``b'\\x01'`` and lists as ``[1, 2.5]``."""
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, (int, float)):
+        if float(v) == int(v) if math.isfinite(v) else False:
+            return str(int(v)) if abs(v) < 1e15 else f"{v:.0f}"
+        return f"{v:.12f}".rstrip("0").rstrip(".")
+    if isinstance(v, (bytes, bytearray)):
+        return "b'" + "".join(f"\\x{b:02x}" for b in v) + "'"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_print_text(x) for x in v) + "]"
+    return str(v)
+
+
 def _jnum(v: float) -> Any:
     """A number as the pod prints it: whole numbers without a fraction."""
     if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
@@ -530,7 +555,9 @@ class Simulation:
         self.occ: List[Dict[str, Any]] = []
         self.counts: Dict[int, List[int]] = {}       # i -> [occurrences, faults]
         self.dropped = 0
-        self.checks: Dict[Tuple[int, int], Dict[str, Any]] = {}
+        self.checks: Dict[Tuple[int, int, int], Dict[str, Any]] = {}
+        self.prints: List[Dict[str, Any]] = []
+        self.prints_dropped = 0
         self.fault: Optional[Dict[str, Any]] = None
         self.extra_faults: List[Dict[str, Any]] = []
         self.mon_fault = False
@@ -1064,6 +1091,9 @@ class Simulation:
                 if f == "monitor":
                     self._monitor_start(st.lineno)
                     return
+                if f in ("print", "log"):
+                    self._print(v, st)
+                    return
                 raise SequenceSimulationError(f"line {st.lineno}: {f}() is not something the simulation can run "
                                               f"(calling another function is not modeled)")
             pc = self.prog.pod_call(v)
@@ -1163,9 +1193,22 @@ class Simulation:
             self._fault("fail", _MSG[err], None, line)
             raise _Stop("fault") from None
 
+    def _print(self, call: ast.Call, st: ast.stmt) -> None:
+        """``print(...)`` / ``log(...)``: a line of the result with its time. The values are taken now (a read in them
+        runs first, as on the pod); 64 lines are kept, the rest counted."""
+        parts = [_print_text(self._value_of(a, "set_eval", st.lineno)) for a in call.args]
+        if len(self.prints) >= MAX_PRINTS:
+            self.prints_dropped += 1
+            return
+        line = {"line": st.lineno + self.offset, "sec": "task" if self.active else self.sec}
+        if self.active:
+            line["task"] = self.active
+        line.update({"t_us": _us(self.t), "text": " ".join(parts)[:MAX_PRINT_TEXT]})
+        self.prints.append(line)
+
     def _check(self, call: ast.Call) -> None:
         msg = self._arg(call, 1, "message", "") if (len(call.args) > 1 or _kw(call, "message")) else ""
-        key = (call.lineno, call.col_offset)
+        key = (call.lineno, call.col_offset, getattr(call, "_nth", 0))
         if not call.args:
             raise SequenceSimulationError(f"line {call.lineno}: check() needs a condition")
         vals = self._expr_steps(call.args[0])
@@ -1249,7 +1292,7 @@ class Simulation:
                 raise _Expired(slot, self.now)
 
     def _deadline(self, st: ast.With, call: ast.Call) -> None:
-        f = self.prog.flow_at(st.lineno, "deadline", wait_for=False)
+        f = self.prog.flow_at(st.lineno, "deadline", getattr(st, "_nth", 0), wait_for=False)
         if f is None:
             raise SequenceSimulationError(f"line {st.lineno}: the plan has no deadline here")
         i = int(f["i"])
@@ -1512,7 +1555,7 @@ class Simulation:
 
     def _poll_wait(self, node: ast.Call) -> float:
         """``bp.wait_for(condition, timeout=, every=)``: the condition read every ``every`` until it holds."""
-        f = self.prog.flow_at(node.lineno, "deadline", wait_for=True)
+        f = self.prog.flow_at(node.lineno, "deadline", getattr(node, "_nth", 0), wait_for=True)
         if f is None:
             raise SequenceSimulationError(f"line {node.lineno}: the plan has no polled wait here")
         i = int(f["i"])
@@ -1888,6 +1931,9 @@ class Simulation:
                                           f"{_jnum(round(m.max_gap * 1e6, 1))} us)"})
         doc["faults"] = faults
         doc["checks"] = [self.checks[k] for k in sorted(self.checks)]
+        if self.prints or self.prints_dropped:
+            doc["prints"] = self.prints
+            doc["prints_dropped"] = self.prints_dropped
         if len(self.cursors) > 1:
             doc["tasks"] = [self._task_json(c) for c in self.cursors[1:]]
         if self.monitors:

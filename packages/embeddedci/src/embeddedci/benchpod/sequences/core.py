@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union, o
 
 from ..errors import BenchPodError, FirmwareError, PodBusyError, DeviceBusyError, PodLeaseLostError, TransportError
 from . import faults as _faults
+from .calls import CallsError, collect as _collect_calls, functions_of, sequence_of
 from .engine import load_engine
 from .faults import Resolver
 from .messages import keyword_hint, level_fix, polish, schedule_message
@@ -292,6 +293,9 @@ class Program:
     linemap: Optional[Dict[int, Tuple[str, int]]] = None
     #: ``sleep(..., tol=)``: ``{line of the sleep: seconds}``; the tolerance of the next step.
     step_tols: Dict[int, float] = field(default_factory=dict)
+    #: The sequence's own first line in its file when the source also holds functions it calls (they come
+    #: before it); 0 when the source is the sequence alone.
+    entry_line: int = 0
 
     @property
     def key(self) -> str:
@@ -300,7 +304,7 @@ class Program:
     def where(self, line: Optional[int]) -> Tuple[str, int]:
         """The user's ``(file, line)`` for a line the pod reported."""
         if line is None or line <= 0:
-            return self.filename, max(1, self.line_offset + 1)
+            return self.filename, max(1, self.entry_line or self.line_offset + 1)
         if self.linemap is not None:
             return self.linemap.get(line, (self.filename, 1))
         return self.filename, line
@@ -327,7 +331,7 @@ def _jsonable(v: Any, name: str) -> Any:
 
 def _signature_of_source(source: str) -> inspect.Signature:
     tree = ast.parse(source)
-    fn = next((n for n in tree.body if isinstance(n, (ast.FunctionDef,))), None)
+    fn = sequence_of(tree)
     if fn is None:
         raise SequenceSourceError("the source has no function definition")
     a = fn.args
@@ -534,7 +538,7 @@ class OnPodFunction:
         return result
 
     def __repr__(self) -> str:
-        return f"<on_pod {self._program.name} ({self._program.filename}:{self._program.line_offset + 1})>"
+        return f"<on_pod {self._program.name} ({self._program.filename}:{self._program.entry_line or self._program.line_offset + 1})>"
 
 
 def _plannable_options(options: Mapping[str, Any], wiring: Mapping[str, str]) -> Dict[str, Any]:
@@ -743,10 +747,15 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
                 "function from its file. For text built at run time use on_pod_source(text).") from None
         text = textwrap.dedent("".join(lines))
         filename = inspect.getsourcefile(f) or inspect.getfile(f)
-        return _build(f.__name__, text, filename, first - 1, inspect.signature(f), faults, timeout, async_, f,
+        try:
+            text, line_offset, helpers = _collect_calls(f, text, first, filename)
+        except CallsError as exc:
+            raise SequenceSourceError(f"{f.__name__}: {exc}") from None
+        return _build(f.__name__, text, filename, line_offset, inspect.signature(f), faults, timeout, async_, f,
                       dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
                            allow_overlap=allow_overlap, capture=capture, start_on=start_on,
-                           start_timeout=start_timeout, safe_state_on=safe_state_on, link_timeout=link_timeout))
+                           start_timeout=start_timeout, safe_state_on=safe_state_on, link_timeout=link_timeout),
+                      entry_line=first if helpers else 0)
 
     return wrap(fn) if fn is not None else wrap
 
@@ -777,7 +786,7 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
     async_, faults = _private_options(private, faults, max_misses)
     text = textwrap.dedent(source)
     tree = ast.parse(text)
-    fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef)), None)
+    fn = sequence_of(tree)                  # the last function is the sequence; the others are the ones it calls
     if fn is None:
         raise SequenceSourceError("the source has no function definition")
     return _build(fn.name, text, filename, line_offset, _signature_of_source(text), faults, timeout, async_, None,
@@ -788,7 +797,8 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
 
 def _build(name: str, text: str, filename: str, line_offset: int, signature: inspect.Signature,
            faults: Optional[Mapping[str, Any]], timeout: Optional[float], async_: Optional[bool],
-           wrapped: Optional[Callable[..., Any]], options: Optional[Mapping[str, Any]] = None) -> OnPodFunction:
+           wrapped: Optional[Callable[..., Any]], options: Optional[Mapping[str, Any]] = None,
+           entry_line: int = 0) -> OnPodFunction:
     try:
         sent, step = extract_step_faults(translate(text))
         sent, tols = extract_sleep_tols(sent)
@@ -801,7 +811,7 @@ def _build(name: str, text: str, filename: str, line_offset: int, signature: ins
         raise ValueError(f"{name}: {exc}") from None
     program = Program(name=name, source=sent, filename=filename, line_offset=line_offset,
                       step_faults={ln + line_offset: m for ln, m in step.items()}, signature=signature,
-                      step_tols={ln + line_offset: t for ln, t in tols.items()})
+                      step_tols={ln + line_offset: t for ln, t in tols.items()}, entry_line=entry_line)
     try:
         return OnPodFunction(program, faults=faults, timeout=timeout, async_=async_, wrapped=wrapped,
                              **dict(options or {}))
@@ -930,6 +940,61 @@ def _require_tasks(bp: Any, program: "Program") -> None:
         f"(this pod runs {fw}): update it with `benchpod flash-self`, or write the sequence "
         f"without tasks",
         cmd="sequence", feature="sequence_tasks", firmware_version=fw)
+
+
+def _require_calls(bp: Any, program: "Program") -> None:
+    """Refuse ahead when the program holds more than one function (the sequence calls the others) and the pod's
+    features table says its firmware has no ``sequence_calls`` (rev 45): its compiler would refuse the source."""
+    if len(functions_of(program.source)) < 2:
+        return
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if not getattr(caps, "features_rev", 0) or caps.has("sequence_calls"):
+        return
+    from ..errors import UnsupportedFeatureError
+
+    fw = getattr(caps, "firmware_version", "") or "unknown"
+    raise UnsupportedFeatureError(
+        f"{program.name} calls other functions, which needs pod firmware 4.1.0 or later with `sequence_calls` "
+        f"(this pod runs {fw}): update it with `benchpod flash-self`, or write the called functions' "
+        f"steps in {program.name} itself",
+        cmd="sequence", feature="sequence_calls", firmware_version=fw)
+
+
+def print_features(source: str) -> List[str]:
+    """``print(...)`` and ``log(...)`` calls in a program (they need the pod's ``sequence_print`` feature): one entry per
+    call, like ``'print (line 5)'``. Empty for a program without any (or one Python cannot parse)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    calls = sorted((n for n in ast.walk(tree)
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("print", "log")),
+                   key=lambda n: (n.lineno, n.col_offset))
+    return [f"{n.func.id} (line {n.lineno})" for n in calls]
+
+
+def _require_print(bp: Any, program: "Program") -> None:
+    """Refuse ahead when the program prints and the pod's features table says its firmware has no ``sequence_print``
+    (rev 46): an older pod refuses the program (format 7) with ``BP0107``."""
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if not getattr(caps, "features_rev", 0) or caps.has("sequence_print"):
+        return
+    used = print_features(program.source)
+    if not used:
+        return
+    from ..errors import UnsupportedFeatureError
+
+    fw = getattr(caps, "firmware_version", "") or "unknown"
+    raise UnsupportedFeatureError(
+        f"this sequence prints ({', '.join(used[:3])}), which needs pod firmware 4.1.0 or later with `sequence_print` "
+        f"(this pod runs {fw}): update it with `benchpod flash-self`, or take the print out",
+        cmd="sequence", feature="sequence_print", firmware_version=fw)
 
 
 def _has_safety(bp: Any) -> Optional[bool]:
@@ -1349,6 +1414,8 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     _require_flow(bp, program)
     _require_tasks(bp, program)
     _require_capture_step(bp, program)
+    _require_calls(bp, program)
+    _require_print(bp, program)
     plan: List[Dict[str, Any]] = []
     if capture is not None:
         _require_capture(bp)

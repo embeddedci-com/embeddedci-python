@@ -110,7 +110,7 @@ available it raises `SequenceSourceError`, which says to use `on_pod_source`.
 
 ## What goes in a sequence
 
-A sequence is a strict subset of Python: one function whose body has
+A sequence is a strict subset of Python: one function (and the functions it calls) whose body has
 
 * calls on `bp` that mirror SDK methods: `bp.gpio("WAKE").high()`, `.low()`, `.pulse(1 * ms)`,
   `.release()`, `bp.power_on("3v3")`, `bp.dac_output("5v", volts=1.5)`,
@@ -123,6 +123,10 @@ A sequence is a strict subset of Python: one function whose body has
   backwards)
 * `x = expr` with numbers and strings, `check(cond, "message")`, `fail("message")`, `return`
 * `with prepare():` and `try` / `finally`
+* calls of other functions of the file: `pulse(bp, "A")`, `v = settle(bp)` (pod firmware 4.1.0 or later): see
+  [Calling functions](sequences-how-to.md#calling-functions)
+* `print(...)` / `log(...)`: a line in the result with its time (pod firmware 4.1.0 or later): see
+  [Printing](sequences-how-to.md#printing)
 * control flow (pod firmware 4.1.0 or later): `if` / `elif` / `else`, `for i in range(...)`, `while` inside
   `with deadline(T):`, `break`, `continue`, variables and bit operators: see [Control flow](sequences-how-to.md#control-flow)
 * safety (pod firmware 4.1.0 or later): `with safe_state():`, `monitor(...)` and `max_duration=` on output
@@ -152,7 +156,7 @@ test_wake.py:12:5: time.sleep runs on the PC; use sleep(1 * ms) here
 
 ## Where next
 
-* [How-to guides](sequences-how-to.md): waiting for an edge, control flow, UART and CAN, safety, tasks, checking without a pod, the fault policy, measured runs, timeline mode.
+* [How-to guides](sequences-how-to.md): waiting for an edge, control flow, calling functions, printing, UART and CAN, safety, tasks, checking without a pod, the fault policy, measured runs, timeline mode.
 * [Reference](sequences-reference.md): timing levels, run options, the result, limits.
 * [How it works](sequences-how-it-works.md): hard timing.
 

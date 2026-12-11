@@ -159,7 +159,7 @@ def parse_guard(fn: Any) -> Guard:
         tree = ast.parse(program.source)
     except SyntaxError as exc:
         raise GuardError(f"the alongside function {program.name} is not valid Python: {exc}") from None
-    fdef = next((n for n in tree.body if isinstance(n, ast.FunctionDef)), None)
+    fdef = next((n for n in reversed(tree.body) if isinstance(n, ast.FunctionDef)), None)
     if fdef is None:
         raise GuardError(f"the alongside function {program.name} has no function definition")
     body = list(fdef.body)

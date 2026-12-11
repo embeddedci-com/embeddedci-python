@@ -123,6 +123,16 @@ A sequence is one Python `def` (optionally `@on_pod` above it) whose first param
 on its own clock: every step starts at its planned time, counted from the start of the body (t0), so waits never add up
 drift. Line 1 is the first line of the text you send; every line number in a result refers to it.
 
+The text may hold more `def`s above the sequence (the last `def` is the sequence). The sequence calls them with the pod
+first, as a statement, `v = f(bp, ...)` or `return f(bp, ...)`; the pod copies each body to its call, so the timing is
+the same as if you had written the steps there. A called `def` sees only its own names, its `return value` is its last
+statement, and it has no monitor or task blocks. Not allowed: recursion, a `def` nobody calls, a call inside an
+expression. At most 8 `def`s, calls 3 deep. Needs pod firmware 4.1.0 or later with `sequence_calls`.
+
+print(...) or log(...) records a line in the result (`prints`, each with its line, section and time since t0; at most 8
+values of which 4 numbers, 64 lines a run, the rest in `prints_dropped`). Allowed in setup, the body, tasks, called defs and
+finally, not in safe_state or fault sets. Needs pod firmware 4.1.0 or later with `sequence_print`.
+
 Calls (they mirror the SDK): bp.gpio('BOOT0').high() / .low() / .pulse(2 * ms) / .release(), bp.power_on('3v3'),
 bp.power_off(), bp.can.write(0x7F, b'\x01'), bp.i2c.write_read(0x48, b'\x00', 2), bp.adc_read('ext'),
 bp.trigger_out(pin, pulse=1 * us). Time: sleep(5 * ms), at(10 * ms) (absolute from t0). Units: s ms us ns V mV A mA uA
