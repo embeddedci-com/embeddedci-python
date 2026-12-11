@@ -649,7 +649,9 @@ class TcpTransport(RequestIds, Transport):
             self._cmd_sock = self._dial(timeout)
             self.command_dials += 1
             self._cmd_gen += 1
-            self._cmd_next_ticket = self._cmd_next_read = 0
+            # A new connection has nothing in flight, whatever a request lost with the old one
+            # left behind.
+            self._cmd_next_ticket = self._cmd_next_read = self._cmd_inflight = 0
         return self._cmd_sock, self._cmd_gen, reused
 
     def _command_kept(self, req: dict, timeout: float) -> Any:
@@ -715,7 +717,11 @@ class TcpTransport(RequestIds, Transport):
                     raise
                 ticket = self._cmd_next_ticket
                 self._cmd_next_ticket += 1
-                self._cmd_inflight += 1
+                with self._cmd_turn:
+                    # Another thread may have broken this connection since the send (it reset the
+                    # count then): count only a request on the live one.
+                    if self._cmd_gen == gen:
+                        self._cmd_inflight += 1
                 self._cmd_last = req.get("cmd")
                 self._staged_pending = False
             try:

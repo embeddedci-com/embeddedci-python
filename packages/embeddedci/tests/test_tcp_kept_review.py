@@ -266,3 +266,32 @@ def test_a_forked_child_gets_fresh_locks_and_its_own_connection(pod):
     assert t.command({"cmd": "ping"}) == "ping"             # the parent's connection is intact
     assert p.on_conn("child") == [2]
     assert p.on_conn("ping") == [1, 1]
+
+
+def test_a_break_between_send_and_count_does_not_leave_a_command_in_flight(pod):
+    """Another thread drops the connection after this command's send but before it is counted:
+    the count must not stay at 1, or the next connection loses its peer-closed check and the
+    lone-command retry."""
+    p, t = pod()
+    t.command({"cmd": "ping"})
+    real_sock = t._cmd_sock
+
+    class BreakAfterSend:
+        def __getattr__(self, name):
+            return getattr(real_sock, name)
+
+        def sendall(self, data):
+            real_sock.sendall(data)
+            # A drop on another thread: it moves the connection on at once, then waits for the
+            # I/O lock this send holds to close the socket.
+            gen = t._cmd_gen
+            threading.Thread(target=t.drop_connection, daemon=True).start()
+            while t._cmd_gen == gen:
+                time.sleep(0.001)
+
+    t._cmd_sock = BreakAfterSend()
+    with pytest.raises(Exception):
+        t.command({"cmd": "ping"})
+    assert t._cmd_inflight == 0
+    assert t.command({"cmd": "ping"}) == "ping"     # a new connection, nothing in flight
+    assert t._cmd_inflight == 0
