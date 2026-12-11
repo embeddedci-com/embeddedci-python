@@ -961,7 +961,13 @@ class Simulation:
             for op, right_node in zip(node.ops, node.comparators):
                 right = self._eval(right_node, reads)
                 if isinstance(op, (ast.Eq, ast.NotEq)):
-                    eq = left == right if type(left) is type(right) else False
+                    # the pod: numbers by value, text and bytes by content; a list (or a mixed pair) is never equal
+                    if isinstance(left, float) and isinstance(right, float):
+                        eq = left == right
+                    elif type(left) is type(right) and isinstance(left, (str, bytes)):
+                        eq = left == right
+                    else:
+                        eq = False
                     ok = eq if isinstance(op, ast.Eq) else not eq
                 else:
                     if not isinstance(left, float) or not isinstance(right, float):
@@ -1029,7 +1035,17 @@ class Simulation:
             if f == "abs":
                 return abs(vals[0])
             if f == "round":
-                return float(round(vals[0], int(vals[1]))) if len(vals) > 1 else float(round(vals[0]))
+                if len(vals) == 1:
+                    return float(round(vals[0]))
+                # the pod's way (seq_eval.c): digits -15..15, scaled and rounded half to even, then scaled back;
+                # Python's round(x, n) can differ in the last digit
+                digits = vals[1]
+                if not -15.0 <= digits <= 15.0:
+                    raise _EvalError("round: digits must be -15..15")
+                scale = 10.0 ** int(abs(digits))
+                if digits >= 0:
+                    return float(round(vals[0] * scale)) / scale
+                return float(round(vals[0] / scale)) * scale
             return float(min(vals) if f == "min" else max(vals))
         if isinstance(node, ast.IfExp):
             return self._eval(node.body if self._truthy(self._eval(node.test, reads)) else node.orelse, reads)
@@ -1233,6 +1249,10 @@ class Simulation:
             vals = [self._eval(a, {}) for a in it.args]
         except _EvalError as exc:
             raise SequenceSimulationError(f"line {st.lineno}: {exc}") from None
+        if not vals or len(vals) > 3 or any(v != v or abs(v) == float("inf") or not float(v).is_integer() for v in vals) \
+                or (len(vals) == 3 and vals[2] == 0):
+            raise SequenceSimulationError(
+                f"line {st.lineno}: range() needs whole numbers known before the run, and a step other than 0")
         return range(*[int(v) for v in vals])
 
     def _for(self, st: ast.For) -> None:
