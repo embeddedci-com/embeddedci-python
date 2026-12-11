@@ -1650,3 +1650,25 @@ def test_can_respond_drops_the_fault_rule_when_the_responder_is_refused(connecte
     with pytest.raises(ToolError):
         call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
     assert connected.can_faults == []                            # the fault rule was taken back
+
+
+def test_can_write_names_both_failures_when_the_write_and_the_cleanup_fail(connected, monkeypatch):
+    from embeddedci.benchpod.errors import firmware_error
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, remove=True)
+    monkeypatch.setattr(connected, "_cmd_can_write",
+                        lambda req: (_ for _ in ()).throw(firmware_error("tx queue full", cmd="can_write", code="BP0999", values={})))
+    with pytest.raises(ToolError, match=r"tx queue full.*may still be active"):
+        call("can_write", can_id=0x100, data=[1], fault={"action": "corrupt", "count": 0})
+    assert connected.can_faults
+
+
+def test_can_respond_names_both_failures_when_the_responder_and_the_cleanup_fail(connected, monkeypatch):
+    from embeddedci.benchpod.errors import firmware_error
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, remove=True)
+    monkeypatch.setattr(connected, "_cmd_can_respond",
+                        lambda req: (_ for _ in ()).throw(firmware_error("no room", cmd="can_respond", code="BP0999", values={})))
+    with pytest.raises(ToolError, match=r"no room.*may still be active"):
+        call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
+    assert connected.can_faults

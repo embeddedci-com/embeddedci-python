@@ -3761,22 +3761,17 @@ async def can_write(
             r = r if isinstance(r, dict) else {}
             return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"))
         bus.add_fault(can_id, fault.action, ext=ext, **_fault_args(fault, default_count=1))
-        remove_error: Optional[BaseException] = None
         try:
             r = bus.write(can_id, data or [], ext=ext, rtr=rtr, fd=fd, brs=brs)
             info = _fault_info(bus, can_id, fault.action, ext, remaining=False)
-        finally:
-            try:
-                bus.remove_fault(can_id, fault.action, ext=ext)
-            except BenchPodError as exc:
-                # a rule that spent its count is gone already: that is fine. Otherwise the rule may still be
-                # on the pod and would corrupt later frames: say so.
-                if _fault_rule_listed(bus, can_id, fault.action):
-                    remove_error = exc
-        if remove_error is not None:
+        except BaseException as exc:
+            _raise_with_rule_left(exc, _drop_fault_rule(bus, can_id, fault.action, ext), can_id, fault.action)
+            raise
+        left = _drop_fault_rule(bus, can_id, fault.action, ext)
+        if left is not None:
             raise ValueError(f"the frame was written, but the temporary fault rule ({fault.action} on id {can_id:#x}) "
-                             f"could not be removed and may still be active: {remove_error}. Call can_respond "
-                             f"clear=true or can_close to remove it.") from remove_error
+                             f"could not be removed and may still be active: {left}. Use can_respond clear=true "
+                             f"or can_close to remove it.") from left
         r = r if isinstance(r, dict) else {}
         return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"), fault=info)
 
@@ -3789,6 +3784,24 @@ def _fault_args(fault: "m.CanFaultSpec", default_count: int) -> Dict[str, Any]:
     if fault.mask is not None:
         out["mask"] = fault.mask
     return out
+
+
+def _drop_fault_rule(bus: Any, can_id: int, action: str, ext: bool) -> Optional[BaseException]:
+    """Remove a temporary fault rule. None when it is gone (a rule that spent its count is gone already: a refused
+    removal is fine then); otherwise the error: the rule may still be on the pod."""
+    try:
+        bus.remove_fault(can_id, action, ext=ext)
+    except BenchPodError as exc:
+        if _fault_rule_listed(bus, can_id, action):
+            return exc
+    return None
+
+
+def _raise_with_rule_left(original: BaseException, left: Optional[BaseException], can_id: int, action: str) -> None:
+    """The call failed (`original`); when the cleanup failed too, raise one error naming both."""
+    if left is not None:
+        raise ValueError(f"{original}; also the temporary fault rule ({action} on id {can_id:#x}) could not be removed "
+                         f"and may still be active ({left}): use can_respond clear=true or can_close") from original
 
 
 def _fault_rule_listed(bus: Any, can_id: int, action: str) -> bool:
@@ -3870,12 +3883,9 @@ async def can_respond(
         try:
             reply = bus.add_responder(match_id, reply_id, reply_data or [], match_ext=match_ext,
                                       reply_ext=reply_ext, reply_fd=reply_fd, reply_brs=reply_brs)
-        except BaseException:
+        except BaseException as exc:
             if fault is not None:
-                try:
-                    bus.remove_fault(reply_id, fault.action, ext=reply_ext)
-                except BenchPodError:
-                    pass
+                _raise_with_rule_left(exc, _drop_fault_rule(bus, reply_id, fault.action, reply_ext), reply_id, fault.action)
             raise
         rules = reply.get("rules") if isinstance(reply, dict) else None
         info = None
