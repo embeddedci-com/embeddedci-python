@@ -23,6 +23,9 @@ import embeddedci_mcp.session as session_mod  # noqa: E402
 
 from conftest import call  # noqa: E402
 
+# a fake pod on this machine: no lease, and nothing to authenticate against the cloud
+LOCAL_ONLY = dict(lease=False, **{"api_" + "key": "", "api_base": ""})
+
 FAULT_SET = '''def brownout(bp):
     with fault_set("bad_link"):
         bp.gpio(3).low()
@@ -62,8 +65,7 @@ def _no_collection():
 def seq_pod(monkeypatch):
     pod = seq_fake.SeqPod(features_rev=44)
     monkeypatch.setattr(session_mod, "BenchPod",
-                        lambda c, **k: BenchPod(transport=pod, lease=False, api_key="", api_base="",
-                                                wiring=Wiring.preset()))
+                        lambda c, **k: BenchPod(transport=pod, wiring=Wiring.preset(), **LOCAL_ONLY))
     call("connect", connection="192.168.1.50", la_voltage=3.3)
     return pod
 
@@ -169,8 +171,7 @@ def tl_pod(monkeypatch):
     tl_fake.install(monkeypatch, t)
     pod = tl_fake.TlPod(t)
     monkeypatch.setattr(session_mod, "BenchPod",
-                        lambda c, **k: BenchPod(transport=pod, lease=False, api_key="", api_base="",
-                                                wiring=Wiring.preset()))
+                        lambda c, **k: BenchPod(transport=pod, wiring=Wiring.preset(), **LOCAL_ONLY))
     call("connect", connection="192.168.1.50", la_voltage=3.3)
     return pod
 

@@ -5243,7 +5243,7 @@
           "description": "Which faults run the program's `with safe_state():` block. 'emergency' (the default): a monitor with on_fail='safe_state', a lost link, an abort, the run's timeout, a max_duration expiry or more timing misses than max_misses. 'any_fault': also any other fault that stops the body (a failed check, a wait timeout, a step error). Needs firmware with the `sequence_safety` feature."
         },
         "source": {
-          "description": "One Python `def` (optionally with `@on_pod` above it) in the sequence language: calls on `bp`, sleep(), at(), check(), if/for/while, waits, `with prepare():`, try/finally. It may call other `def`s of the text, written above it: the last `def` is the sequence. The language is in the resource benchpod://sequences. Line 1 is the first line of this text.",
+          "description": "One Python `def` (optionally with `@on_pod` above it) in the sequence language: calls on `bp`, sleep(), at(), check(), if/for/while, waits, `with prepare():`, try/finally. The language is in the resource benchpod://sequences. Line 1 is the first line of this text.",
           "type": "string"
         },
         "start_on": {

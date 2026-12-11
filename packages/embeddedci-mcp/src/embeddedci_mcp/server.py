@@ -3761,14 +3761,22 @@ async def can_write(
             r = r if isinstance(r, dict) else {}
             return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"))
         bus.add_fault(can_id, fault.action, ext=ext, **_fault_args(fault, default_count=1))
+        remove_error: Optional[BaseException] = None
         try:
             r = bus.write(can_id, data or [], ext=ext, rtr=rtr, fd=fd, brs=brs)
             info = _fault_info(bus, can_id, fault.action, ext, remaining=False)
         finally:
             try:
                 bus.remove_fault(can_id, fault.action, ext=ext)
-            except BenchPodError:
-                pass                                    # a spent rule is gone already
+            except BenchPodError as exc:
+                # a rule that spent its count is gone already: that is fine. Otherwise the rule may still be
+                # on the pod and would corrupt later frames: say so.
+                if _fault_rule_listed(bus, can_id, fault.action):
+                    remove_error = exc
+        if remove_error is not None:
+            raise ValueError(f"the frame was written, but the temporary fault rule ({fault.action} on id {can_id:#x}) "
+                             f"could not be removed and may still be active: {remove_error}. Call can_respond "
+                             f"clear=true or can_close to remove it.") from remove_error
         r = r if isinstance(r, dict) else {}
         return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"), fault=info)
 
@@ -3781,6 +3789,14 @@ def _fault_args(fault: "m.CanFaultSpec", default_count: int) -> Dict[str, Any]:
     if fault.mask is not None:
         out["mask"] = fault.mask
     return out
+
+
+def _fault_rule_listed(bus: Any, can_id: int, action: str) -> bool:
+    """True unless can_status shows the rule gone (a status that cannot be read counts as: still there)."""
+    try:
+        return any(r.get("id") == can_id and r.get("action") == action for r in bus.status().get("faults") or [])
+    except BenchPodError:
+        return True
 
 
 def _fault_info(bus: Any, can_id: int, action: str, ext: bool, remaining: bool) -> "m.CanFaultInfo":
@@ -3842,7 +3858,7 @@ async def can_respond(
             bus.clear_responders()
             try:
                 bus.clear_faults()
-            except BenchPodError:
+            except _errors.UnsupportedFeatureError:
                 pass                                    # firmware before 4.1.0 has no fault rules
             return m.CanRespondResult(cleared=True)
         if match_id is None or reply_id is None:

@@ -1582,3 +1582,42 @@ def test_can_respond_fault_stays_until_clear(connected):
     assert call("can_respond", clear=True)["cleared"] is True
     assert connected.can_faults == []
     call("can_close")
+
+
+def _refuse_can_fault(connected, monkeypatch, *, remove=False, clear=False, code="BP0999", spent=False):
+    from embeddedci.benchpod.errors import firmware_error
+    real = type(connected)._cmd_can_fault.__get__(connected)
+
+    def refuse(req):
+        if (remove and req.get("remove")) or (clear and req.get("clear")):
+            if spent:
+                connected.can_faults.clear()                    # the rule spent its count: gone, and "not found" on remove
+            raise firmware_error("can_fault refused", cmd="can_fault", code=code, values={})
+        return real(req)
+
+    monkeypatch.setattr(connected, "_cmd_can_fault", refuse)
+
+
+def test_can_write_fault_reports_a_rule_that_could_not_be_removed(connected, monkeypatch):
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, remove=True)
+    # a rule that is still on the pod after the failed removal: an error, not a success
+    with pytest.raises(ToolError, match="may still be active"):
+        call("can_write", can_id=0x100, data=[1], fault={"action": "corrupt", "count": 0})
+    assert connected.can_faults                                 # it really is still there
+
+
+def test_can_write_fault_ignores_a_failed_removal_of_a_spent_rule(connected, monkeypatch):
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, remove=True, spent=True)
+    r = call("can_write", can_id=0x100, data=[1], fault={"action": "skip", "count": 1})   # spent by the frame
+    assert r["fault"]["action"] == "skip"
+
+
+def test_can_respond_clear_only_ignores_an_old_firmware(connected, monkeypatch):
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, clear=True, code="BP0002")     # unknown command: firmware before 4.1.0
+    assert call("can_respond", clear=True)["cleared"] is True
+    _refuse_can_fault(connected, monkeypatch, clear=True, code="BP0999")     # any other refusal is an error
+    with pytest.raises(ToolError):
+        call("can_respond", clear=True)
