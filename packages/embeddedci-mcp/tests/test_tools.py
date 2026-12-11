@@ -1672,3 +1672,15 @@ def test_can_respond_names_both_failures_when_the_responder_and_the_cleanup_fail
     with pytest.raises(ToolError, match=r"no room.*may still be active"):
         call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
     assert connected.can_faults
+
+
+def test_a_corrupt_fault_needs_a_byte_the_frame_has(connected):
+    call("can_open", mode="internal")
+    with pytest.raises(ToolError, match="past the end of data"):
+        call("can_write", can_id=0x100, data=[1, 2], fault={"action": "corrupt", "byte": 2})
+    with pytest.raises(ToolError, match="empty"):
+        call("can_write", can_id=0x100, fault={"action": "corrupt"})
+    with pytest.raises(ToolError, match="past the end of reply_data"):
+        call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "corrupt", "byte": 1})
+    assert not getattr(connected, "can_faults", []) and connected.rules == 0           # nothing was installed
+    call("can_write", can_id=0x100, data=[1, 2], fault={"action": "corrupt", "byte": 1})   # the last byte is fine

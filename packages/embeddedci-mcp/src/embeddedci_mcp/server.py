@@ -3760,6 +3760,7 @@ async def can_write(
             r = bus.write(can_id, data or [], ext=ext, rtr=rtr, fd=fd, brs=brs)
             r = r if isinstance(r, dict) else {}
             return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"))
+        _check_corrupt_byte(fault, data or [], "data")
         bus.add_fault(can_id, fault.action, ext=ext, **_fault_args(fault, default_count=1))
         try:
             r = bus.write(can_id, data or [], ext=ext, rtr=rtr, fd=fd, brs=brs)
@@ -3784,6 +3785,14 @@ def _fault_args(fault: "m.CanFaultSpec", default_count: int) -> Dict[str, Any]:
     if fault.mask is not None:
         out["mask"] = fault.mask
     return out
+
+
+def _check_corrupt_byte(fault: "m.CanFaultSpec", payload: List[int], name: str) -> None:
+    """A corrupt rule on a byte the frame does not have changes nothing (and would still report as applied)."""
+    if fault.action == "corrupt" and fault.byte >= len(payload):
+        raise ValueError(f"fault.byte {fault.byte} is past the end of {name} ({len(payload)} byte(s)): bytes count from 0, "
+                         f"so the last one is {max(len(payload) - 1, 0)}" if payload else
+                         f"fault.byte {fault.byte}: {name} is empty, so there is no byte to corrupt")
 
 
 def _drop_fault_rule(bus: Any, can_id: int, action: str, ext: bool) -> Optional[BaseException]:
@@ -3879,6 +3888,7 @@ async def can_respond(
         # the fault rule first: when the pod refuses it (firmware before 4.1.0, no room) nothing is installed;
         # when the responder is refused, the fault rule goes again, so a failed call leaves nothing behind
         if fault is not None:
+            _check_corrupt_byte(fault, reply_data or [], "reply_data")
             bus.add_fault(reply_id, fault.action, ext=reply_ext, **_fault_args(fault, default_count=0))
         try:
             reply = bus.add_responder(match_id, reply_id, reply_data or [], match_ext=match_ext,
