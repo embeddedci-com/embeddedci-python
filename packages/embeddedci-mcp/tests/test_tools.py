@@ -1621,3 +1621,32 @@ def test_can_respond_clear_only_ignores_an_old_firmware(connected, monkeypatch):
     _refuse_can_fault(connected, monkeypatch, clear=True, code="BP0999")     # any other refusal is an error
     with pytest.raises(ToolError):
         call("can_respond", clear=True)
+
+
+def test_can_respond_leaves_nothing_when_the_fault_rule_is_refused(connected, monkeypatch):
+    call("can_open", mode="internal")
+    from embeddedci.benchpod.errors import firmware_error
+    real = type(connected)._cmd_can_fault.__get__(connected)
+
+    def refuse(req):
+        if "action" in req and not req.get("remove"):
+            raise firmware_error("no room", cmd="can_fault", code="BP0999", values={})
+        return real(req)
+
+    monkeypatch.setattr(connected, "_cmd_can_fault", refuse)
+    with pytest.raises(ToolError):
+        call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
+    assert connected.rules == 0                                  # no responder was installed
+
+
+def test_can_respond_drops_the_fault_rule_when_the_responder_is_refused(connected, monkeypatch):
+    call("can_open", mode="internal")
+    from embeddedci.benchpod.errors import firmware_error
+
+    def refuse(req):
+        raise firmware_error("no room", cmd="can_respond", code="BP0999", values={})
+
+    monkeypatch.setattr(connected, "_cmd_can_respond", refuse)
+    with pytest.raises(ToolError):
+        call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
+    assert connected.can_faults == []                            # the fault rule was taken back

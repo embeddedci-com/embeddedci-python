@@ -3863,12 +3863,23 @@ async def can_respond(
             return m.CanRespondResult(cleared=True)
         if match_id is None or reply_id is None:
             raise ValueError("pass match_id and reply_id (or clear=true)")
-        reply = bus.add_responder(match_id, reply_id, reply_data or [], match_ext=match_ext,
-                                  reply_ext=reply_ext, reply_fd=reply_fd, reply_brs=reply_brs)
+        # the fault rule first: when the pod refuses it (firmware before 4.1.0, no room) nothing is installed;
+        # when the responder is refused, the fault rule goes again, so a failed call leaves nothing behind
+        if fault is not None:
+            bus.add_fault(reply_id, fault.action, ext=reply_ext, **_fault_args(fault, default_count=0))
+        try:
+            reply = bus.add_responder(match_id, reply_id, reply_data or [], match_ext=match_ext,
+                                      reply_ext=reply_ext, reply_fd=reply_fd, reply_brs=reply_brs)
+        except BaseException:
+            if fault is not None:
+                try:
+                    bus.remove_fault(reply_id, fault.action, ext=reply_ext)
+                except BenchPodError:
+                    pass
+            raise
         rules = reply.get("rules") if isinstance(reply, dict) else None
         info = None
         if fault is not None:
-            bus.add_fault(reply_id, fault.action, ext=reply_ext, **_fault_args(fault, default_count=0))
             info = _fault_info(bus, reply_id, fault.action, reply_ext, remaining=True)
         return m.CanRespondResult(rules=int(rules) if rules is not None else None, fault=info)
 
