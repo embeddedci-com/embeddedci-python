@@ -4,7 +4,7 @@
   "revision": 44,
   "api": 2,
   "min_client_api": 2,
-  "table_sha256": "2436946dd53eef8a7bf3e591cee6231fde24f6112c67f1d30dab488da8ea7564",
+  "table_sha256": "226ea8799f3abc4b42e894dc53c1616f868e1a55e7b5baf1ba7c01485d3b8251",
   "floor": "3.9.2",
   "docs_base": "https://github.com/embeddedci-com/benchpod-firmware/blob/main/docs/",
   "facts": {
@@ -1048,6 +1048,18 @@
       "firmware": "next",
       "board": "any",
       "docs": "API.md#fault-sets"
+    },
+    "sequence_stimulus": {
+      "rev": 40,
+      "firmware": "next",
+      "board": "any",
+      "docs": "API.md#stimulus"
+    },
+    "sequence_stimulus_dac": {
+      "rev": 41,
+      "firmware": "next",
+      "board": "any",
+      "docs": "API.md#stimulus-dac"
     },
     "request_ids": {
       "rev": 38,
