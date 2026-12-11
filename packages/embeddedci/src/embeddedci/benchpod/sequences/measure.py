@@ -118,6 +118,16 @@ def _f(v: Any) -> Optional[float]:
     return None if v is None or isinstance(v, bool) else float(v)
 
 
+def _opt_int(v: Any) -> Optional[int]:
+    return None if v is None or isinstance(v, bool) else int(v)
+
+
+def _window(v: Any) -> Optional[List[float]]:
+    if isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v):
+        return [float(v[0]), float(v[1])]
+    return None
+
+
 @dataclass
 class SequenceCapture:
     """What a run's capture holds: the pod's report (``la_rate_hz``, ``la_t0_sample``, ``error``, ...)
@@ -141,6 +151,12 @@ class SequenceCapture:
     truncated: bool = False
     #: None, or ``{"reason": ..., "message": ...}`` (the pod's capture error).
     error: Optional[Dict[str, Any]] = None
+    #: A capture step (``bp.capture(...)``): the number of the step, the window it kept as ``(from, to)`` seconds
+    #: from t0, and the trigger's report (``{"kind", "la", "timeout_us", "triggered", "exact", "t_us", "sample"}``).
+    #: None for the run option's capture.
+    step: Optional[int] = None
+    window_us: Optional[List[float]] = None
+    trigger: Optional[Dict[str, Any]] = None
     #: The channels the run asked about.
     la_channels: List[int] = field(default_factory=list)
     la: Optional[LaCapture] = None
@@ -165,7 +181,9 @@ class SequenceCapture:
                    pre_us=_f(d.get("pre_us")), post_us=_f(d.get("post_us")), start_us=_f(d.get("start_us")),
                    stop_us=_f(d.get("stop_us")), t0_uncertainty_ns=_f(d.get("t0_uncertainty_ns")),
                    truncated=bool(d.get("truncated", False)), ppm=_f(d.get("ppm")),
-                   error=dict(err) if isinstance(err, dict) else None, la_channels=chans, raw=dict(d))
+                   error=dict(err) if isinstance(err, dict) else None, la_channels=chans, raw=dict(d),
+                   step=_opt_int(d.get("step")), window_us=_window(d.get("window_us")),
+                   trigger=dict(d["trigger"]) if isinstance(d.get("trigger"), dict) else None)
 
     # -- state ---------------------------------------------------------------------------------
 

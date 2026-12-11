@@ -693,3 +693,67 @@ def test_real_plan_drives_the_matching():
     assert pod.capture_requests[0]["la"] == ["LA3"]
     assert r.plan and r.steps[0].measured == pytest.approx(0.0, abs=2e-6)
     assert r.steps[1].measured_offset == pytest.approx(0.4e-6, abs=1.5e-6)
+
+
+# -- capture as a step, fault sets and stimulus in the result ------------------------------------
+
+CAPTURE_STEP = '''def alarm(bp):
+    bp.gpio("WAKE").high()
+    sleep(10 * ms)
+    bp.capture(la=["HB"], trigger=rising("HB"), pre=1 * ms, post=2 * ms, timeout=50 * ms)
+    bp.gpio("WAKE").low()
+'''
+
+
+def test_capture_step_needs_the_feature():
+    pod, bp = make(features_rev=41)
+    from embeddedci.benchpod.sequences import on_pod_source
+    fn = on_pod_source(CAPTURE_STEP)
+    with pytest.raises(UnsupportedFeatureError, match="bp.capture"):
+        fn(bp)
+
+
+def test_capture_step_result_has_its_window_and_trigger():
+    pod, bp = make(features_rev=44)
+    from embeddedci.benchpod.sequences import on_pod_source
+    pod.capture_words = words(N, {7: [(0.0105, 1)]})
+    rep = report(N)
+    rep.update({"step": 2, "window_us": [9500.0, 12512.5],
+                "trigger": {"kind": "rising", "la": 7, "timeout_us": 50000, "triggered": True, "exact": True,
+                            "t_us": 10512.5, "sample": 10612}})
+    pod.capture_report = rep
+    pod.result_extra = {"capture": rep}
+    r = on_pod_source(CAPTURE_STEP)(bp)
+    cap = r.capture
+    assert cap.step == 2 and cap.window_us == [9500.0, 12512.5]
+    assert cap.trigger["triggered"] is True and cap.trigger["t_us"] == 10512.5
+    assert not [f for f in r.faults if f.category == "capture"]       # no "step times were not measured"
+
+
+def test_capture_timeout_is_a_dut_fault_that_fails():
+    from embeddedci.benchpod.sequences.faults import DEFAULTS
+    from embeddedci.benchpod.sequences.result import SequenceFault
+    assert DEFAULTS["capture_timeout"] == "fail"
+    assert SequenceFault(category="capture_timeout", message="no edge").owner == "dut"
+
+
+def test_result_gives_fault_sets_stimuli_and_the_sensor_tick():
+    pod, bp = make(features_rev=44)
+    pod.result_extra = {
+        "fault_sets": [{"name": "bad_link", "line": 3, "switches": [{"on": True, "source": "step", "t_us": 10000.0,
+                                                                      "step": 4, "took_us": 310.0}],
+                        "switch_count": 1, "noop": 0}],
+        "stimuli": [{"target": "env.temperature_c", "name": "warm", "line": 5, "start_us": 0.0, "duration_us": 1e6,
+                     "ticks": 20, "late_ticks": 0, "stopped": "run_end", "last": 31.5}],
+        "sensor_tick": {"tick_hz": 50, "ticks": 20, "slipped": 0, "max_slip_us": 3, "max_us": 2600,
+                        "planned_us": 3200, "errors": 0}}
+
+    @on_pod
+    def f(bp):
+        bp.gpio("WAKE").high()
+
+    r = f(bp)
+    assert r.fault_sets[0]["name"] == "bad_link" and r.stimuli[0]["target"] == "env.temperature_c"
+    assert r.sensor_tick["tick_hz"] == 50 and r.sensor_tick["planned_us"] == 3200
+    plain = make()[1]
+    assert f(plain).fault_sets == [] and f(plain).stimuli == [] and f(plain).sensor_tick is None

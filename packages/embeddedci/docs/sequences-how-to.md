@@ -621,6 +621,7 @@ The pod reports every fault of a run; the SDK decides what each one means for th
 | `start_timeout` | a start trigger never came | bench | fail |
 | `timing` | a bounded step started more than 2 us after its planned time; a step outside a tolerance you gave; a hard step that broke its guarantee | bench | warn (fail for a tolerance you gave, and for a broken hard guarantee) |
 | `capture` | the run's capture failed or could not be read back | bench | warn |
+| `capture_timeout` | a capture step with `require_trigger=True` saw no edge within its `timeout` | DUT | fail |
 | `unsplit` | a step ran its whole command at its deadline | bench | ignore |
 | `expect` | a `check` or `fail` in the sequence | DUT | fail |
 | `bus` | I2C NACK, CAN error frames, UART framing error | DUT | fail |
@@ -872,6 +873,121 @@ not work with `pytest-xdist` workers (each worker would see only its own tests);
 for the report, or make the report afterwards from the saved runs of a run folder
 (`--embeddedci-run-dir`) with the command above. The `benchpod seq show FILE` command of the CLI prints a
 saved run as text.
+
+## Capture as a step
+
+Needs pod firmware with the `sequence_capture_step` feature. `bp.capture(...)` in the body records like the run's
+`capture=` option, but around its own step: the window counts from the step's planned time `T`, not from t0.
+
+```python
+@on_pod
+def alarm_latency(bp):
+    try:
+        bp.gpio("FAULT_IN").high()
+        sleep(10 * ms)
+        bp.capture(la=["ALARM", "LA6"], trigger=rising("ALARM"), pre=1 * ms, post=2 * ms, timeout=50 * ms)
+        bp.gpio("FAULT_IN").low()
+        sleep(60 * ms)
+    finally:
+        bp.gpio("FAULT_IN").low()
+
+r = alarm_latency(benchpod)
+print(r.capture.window_us, r.capture.trigger)    # [from, to] after t0; {"triggered": True, "t_us": ...}
+```
+
+| Argument | Value | Default |
+|---|---|---|
+| `la` | LA channels: numbers, `"LA5"` or wiring names | none |
+| `adc` | `True` (as routed) or a source: `"ext"`, `"cal1"`, `"cal2"`, `"current_in"` | no ADC |
+| `rate_hz`, `adc_rate_hz` | the LA and ADC rates (at most 12 MS/s and 400 kS/s) | the fastest LA rate that holds the window; ADC 400 kS/s |
+| `pre`, `post` | seconds before and after: without a trigger the window is `[T - pre, T + post]`; with one, `post` after the edge and up to `pre` before it | 0, 1 ms |
+| `trigger` | `rising(pin)`, `falling(pin)` or `edge(pin)` | none |
+| `timeout` | with `trigger`: how long from `T` it waits for the edge (needed with `trigger`) | |
+| `require_trigger` | `True`: no edge within `timeout` is a `capture_timeout` fault (DUT-owned, fails by default) | `False` |
+
+`la` or `adc` must be given, and every value must be known before the run. The body's steps go on while it
+records. One capture per program: the step or the option, not both. The pod refuses what it cannot arm with
+`BP0112` and a `reason` (`one_capture`, `memory`, `pre_before_t0`, `anchor` for a wait or control flow before the
+step or `start_on`, `latch_in_use`, `engine`, `schedule`, `args`); nothing ran. In the result `r.capture` has
+`step` (the step's number), `window_us` (`[from, to]` microseconds after t0, which may start before it) and, with
+a trigger, `trigger` (`kind`, `la`, `timeout_us`, `triggered`, `exact`, `t_us`, `sample`). A capture step does not
+match the other steps to the capture (`measured` stays `None`).
+
+## Fault sets
+
+Needs pod firmware with the `sequence_faults` feature. A fault set groups faults that one statement switches on
+and off together; the pod puts back what they changed. Declare the sets at the top of the function, after
+`with setup():` and `with safe_state():`:
+
+```python
+@on_pod
+def brownout_test(bp):
+    with setup():
+        bp.can.start(500_000)
+    with fault_set("bad_link"):             # nothing runs here: the set is only declared
+        bp.gpio("READY").low()
+        bp.sensor.fault("env", "no_response")
+        bp.can.fault(0x100, "skip")
+    try:
+        sleep(10 * ms)
+        fault_on("bad_link")                # the actions, in order
+        bp.gpio("RESET").wait_for("rising", timeout=200 * ms)
+        if fault_active("bad_link"):
+            fault_off("bad_link")           # the restores, in reverse order
+    finally:
+        fault_off("bad_link")
+```
+
+A set holds at most 8 actions (`bp.gpio(pin)` writes, `bp.sensor.fault`, `bp.can.fault`), a program at most 4 sets
+and 16 actions in all. Every set still on is switched off when the body ends, before `finally`. A set can switch
+itself: `with fault_set("stuck_low", when=bp.adc_read("ext") > 1.5, until=bp.gpio("ACK").read() == 1,
+duration=5 * ms, every=500 * us, confirm=2):`. `when` switches it on (once a run), `until` off, `duration` off
+that long after each switch-on (up to an hour); the conditions are sampled like a `monitor`'s and count against
+the same budget. With gateware 71 or later `when` and `until` may be an edge, `rising(pin)`, `falling(pin)` or
+`edge(pin)`, which the FPGA replays within a few clocks (one such set per program; no step then runs hard, and
+`bp.wait_for` on an edge and `start_on` are refused). A set that cannot run is refused with `BP0116`
+(`seq_fault_set_unavailable`) and a `reason`: `too_many`, `action`, `restore`, `latch_in_use` or `gateware`.
+
+`bp.can.fault(id, action, byte=0, xor=255, count=0, every=1, ext=False, mask=None)`,
+`bp.can.fault_remove(id, action, ext=False)` and `bp.can.fault_clear()` also work outside a set
+(see `BenchPod.can_fault`).
+
+The result has `r.fault_sets`: per set `name`, `line`, `duration_us`, `switches` (the first 8: `on`, `source`
+(`step`, `when`, `until`, `duration` or `end`), `t_us` after t0, `step`, `took_us`; an edge adds `edge`, `level`
+and `deferred`), `switch_count` and `noop`.
+
+## Stimulus on sensors and DAC outputs
+
+Needs pod firmware with the `sequence_stimulus` (sensors) or `sequence_stimulus_dac` feature.
+`stimulus(target, *segments, repeat=False, name=None)` plays values over time from the step's planned time. The
+target is `"instance.param"` of a running sensor emulation, or a DAC output (`"3v3"`, `"5v"`, `"12v"`, `"cal1"`;
+add `rate=` there):
+
+```python
+@on_pod
+def heat(bp):
+    try:
+        stimulus("env.temperature_c", hold(25, 100 * ms), ramp(25, 85, 1.0), name="warm")
+        bp.wait_for(rising("ALERT"), timeout=2.0)
+        stimulus("env.temperature_c", step(25))        # restarts the target: the ramp stops
+    finally:
+        stimulus_stop("env.temperature_c")
+```
+
+Segments: `hold(value, duration)`, `step(value)`, `ramp(start, end, duration)`, `sine(offset, amplitude, period,
+phase_deg, duration)`, `saw(low, high, period, duration)`, `pulse(low, high, period, duty, duration)`,
+`noise(mean, sigma, duration, seed=1)`, `data(times, values, interpolate="linear")` and `seg_repeat(count,
+*segments)`. At most 4 stimuli, 64 segments and 256 data points. `stimulus_done(target)` is a condition,
+`stimulus_stop(target)` a statement (also in `finally`). A DAC output must be routed first (`bp.dac_output`
+in `setup()`), only one DAC stimulus runs at a time, and nothing else may move the DAC while it can play
+(`BP0114`). A refused stimulus is `BP0117` (`seq_stimulus_unavailable`) with a `reason`: `target`, `segments`,
+`too_many`, `stim_loaded`, `resolution` or `engine_busy`.
+
+On sensors a tick steps the stimuli (10 to 100 Hz, planned at up to 25 % of the executor). The result has
+`r.sensor_tick` (`tick_hz`, `ticks`, `slipped`, `max_slip_us`, `max_us`, `planned_us`, `errors`) and
+`r.stimuli`, one entry per `stimulus()`: `target`, `name`, `line`, `start_us`, `duration_us`, `ticks`,
+`late_ticks`, `stopped` (`end`, `step`, `restart`, `run_end`, `dac_stop`), `last` and, for a DAC output,
+`dac` (`rate_hz`, `samples`).
 
 ## Timeline mode
 
