@@ -4208,10 +4208,7 @@ def _timeline_pins(pod: Any, specs: List["m.TimelineItemSpec"]) -> Dict[str, Any
             raise ValueError(f"{spec.call} needs the argument 'pin'")
         key = str(spec.args["pin"])
         first.setdefault(key, spec.args["pin"])
-        if spec.call != "gpio.read":
-            modes[key] = "output"
-        else:
-            modes.setdefault(key, "input")
+        modes[key] = "output"
     return {key: pod.gpio(first[key], mode) for key, mode in modes.items()}
 
 
@@ -4274,7 +4271,7 @@ async def run_timeline(
 
     The pod must be on firmware 4.1.0 or later. Density: over USB and the LAN, commands 2 ms apart run on time; over
     the cloud about 40 commands a second (use USB or the LAN for more). A command that reaches the pod after its
-    time runs at once and is a timing fault (late_arrival). A read (gpio.read, adc_read) waits for its value and
+    time runs at once and is a timing fault (late_arrival). A read (adc_read) waits for its value and
     restarts the timeline from the pod's clock plus the lead: the time after it is not planned. Claim the pins
     (gpio_mode) before the call; the pod answers no pin questions while a timeline runs. The result is the one
     of run_sequence, with `timeline` (items, lead_s, late_arrivals, clock_drift_ppm) and `reads`.
@@ -4326,7 +4323,7 @@ async def run_timeline(
                         elif spec.after_s:
                             tl.sleep(spec.after_s)
                         value = _timeline_call(pod, pins, spec)
-                        if spec.call in ("gpio.read", "adc_read"):
+                        if spec.call == "adc_read":
                             v = getattr(value, "voltage", value)
                             reads.append({"item": i, "call": spec.call, "value": v})
                 result = tl.result

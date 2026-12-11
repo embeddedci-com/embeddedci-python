@@ -1436,17 +1436,17 @@ class SequenceCaptureRow(Compact):
     trigger: Optional[Dict[str, Any]] = Field(None, description="A capture step with a trigger: {kind, la, timeout_us, triggered, exact, t_us (the edge, after t0), sample}.")
 
 
-TIMELINE_CALLS = ("gpio.high", "gpio.low", "gpio.set", "gpio.pulse", "gpio.release", "gpio.read", "power_on",
+TIMELINE_CALLS = ("gpio.high", "gpio.low", "gpio.set", "gpio.pulse", "gpio.release", "power_on",
                   "power_off", "can.write", "dac_output", "dac_stop", "current_out", "adc_read", "reset_target")
 
 
 class TimelineItemSpec(BaseModel):
     """One command of a timeline: what to run and when."""
 
-    call: Literal["gpio.high", "gpio.low", "gpio.set", "gpio.pulse", "gpio.release", "gpio.read", "power_on",
+    call: Literal["gpio.high", "gpio.low", "gpio.set", "gpio.pulse", "gpio.release", "power_on",
                   "power_off", "can.write", "dac_output", "dac_stop", "current_out", "adc_read",
                   "reset_target"] = Field(description=(
-        "The command. Args: gpio.high/low/release/read {pin}, gpio.set {pin, level}, gpio.pulse {pin, width_s, "
+        "The command. Args: gpio.high/low/release {pin}, gpio.set {pin, level}, gpio.pulse {pin, width_s, "
         "count}, power_on/power_off {supply}, can.write {id, data, ext}, dac_output {path, volts}, dac_stop {}, "
         "current_out {current_a}, adc_read {source}, reset_target {pulse_s}. A pin is 1-14, 'LA5' or a wiring name."))
     args: Dict[str, Any] = Field(default_factory=dict)
@@ -1584,7 +1584,7 @@ class SequenceRunResult(Compact):
     start_on: Optional[SequenceStartOn] = None
     steps_truncated: Optional[Dict[str, Any]] = Field(None, description="Control flow: the pod listed its first 128 step occurrences; `dropped` were not listed and per_step has the counts and lateness of every step that ran more than once. Faults and checks cover every occurrence.")
     timeline: Optional[Dict[str, Any]] = Field(None, description="run_timeline only: items sent, lead_s, late_arrivals (commands that reached the pod after their time) and clock_drift_ppm.")
-    reads: List[Dict[str, Any]] = Field(default_factory=list, description="run_timeline only: the values of gpio.read and adc_read items, in order ({item, call, value}).")
+    reads: List[Dict[str, Any]] = Field(default_factory=list, description="run_timeline only: the values of adc_read items, in order ({item, call, value}).")
     fault_sets: List[Dict[str, Any]] = Field(default_factory=list, description="One entry per `with fault_set(...)`: name, line, switches (on, source step/when/until/duration/end, t_us, took_us; edge, level, deferred for an edge), switch_count, noop.")
     stimuli: List[Dict[str, Any]] = Field(default_factory=list, description="One entry per stimulus(): target, name, line, start_us, duration_us, ticks, late_ticks, stopped, last; dac for a DAC output (rate_hz, samples).")
     sensor_tick: Optional[Dict[str, Any]] = Field(None, description="The tick that stepped sensor stimuli: tick_hz, ticks, slipped, max_slip_us, max_us, planned_us, errors.")

@@ -5373,14 +5373,13 @@
               "description": "Run at this time, seconds after the first item (not before the previous item). Not for the first item."
             },
             "call": {
-              "description": "The command. Args: gpio.high/low/release/read {pin}, gpio.set {pin, level}, gpio.pulse {pin, width_s, count}, power_on/power_off {supply}, can.write {id, data, ext}, dac_output {path, volts}, dac_stop {}, current_out {current_a}, adc_read {source}, reset_target {pulse_s}. A pin is 1-14, 'LA5' or a wiring name.",
+              "description": "The command. Args: gpio.high/low/release {pin}, gpio.set {pin, level}, gpio.pulse {pin, width_s, count}, power_on/power_off {supply}, can.write {id, data, ext}, dac_output {path, volts}, dac_stop {}, current_out {current_a}, adc_read {source}, reset_target {pulse_s}. A pin is 1-14, 'LA5' or a wiring name.",
               "enum": [
                 "gpio.high",
                 "gpio.low",
                 "gpio.set",
                 "gpio.pulse",
                 "gpio.release",
-                "gpio.read",
                 "power_on",
                 "power_off",
                 "can.write",
