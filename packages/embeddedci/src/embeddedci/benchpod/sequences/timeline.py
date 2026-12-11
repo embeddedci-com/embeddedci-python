@@ -500,12 +500,12 @@ class TimelineSession(PinClaims):
         before the run (the pod will not answer later)."""
         if self._modes_loaded:
             return
-        self._modes_loaded = True
         try:
             reply = self._pod.command({"cmd": "la_pins", "la": list(range(1, 15))})
             for p in (reply.get("pins") if isinstance(reply, Mapping) else None) or []:
                 if isinstance(p, Mapping) and isinstance(p.get("la"), int) and p.get("gpio") in ("output", "open_drain"):
                     self._modes[int(p["la"])] = str(p["gpio"])
+            self._modes_loaded = True                   # a failed question is asked again when the run opens
         except (BenchPodError, OSError):
             pass
 
