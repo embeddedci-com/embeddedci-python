@@ -147,7 +147,8 @@ class RequestIds:
             deadline = time.monotonic() + request_timeout(req, getattr(self, "timeout", 30.0))
             while state == "running":
                 st = self.command({"cmd": "sequence", "op": "status", "run_id": run_id})  # type: ignore[attr-defined]
-                if isinstance(st, dict) and st.get("done"):
+                if isinstance(st, dict) and st.get("done") and not st.get("running") \
+                        and st.get("status") != "running":
                     break
                 if time.monotonic() > deadline:
                     raise ConnectionClosedError(

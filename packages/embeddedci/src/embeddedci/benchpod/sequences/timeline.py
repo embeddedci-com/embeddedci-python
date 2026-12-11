@@ -149,6 +149,9 @@ class TimelineResult(SequenceResult):
     lead: float = 0.0
     clock: ClockModel = field(default_factory=ClockModel)
     sites: Dict[int, Tuple[str, int]] = field(default_factory=dict, repr=False)
+    #: Records the pod dropped because they were not polled in time (step records and faults of its 2 KB outbox).
+    #: 0 normally; a timing fault says so when it is not.
+    records_lost: int = 0
 
 
 class _Direct:
@@ -253,6 +256,7 @@ class TimelineSession(PinClaims):
         self._sent_upto = 0                 # the last n the pod accepted
         self._done = 0                      # the last n the pod ran
         self._ack = 0
+        self._lost = 0                      # the pod's count of records dropped from its outbox
         self._state = "new"                 # new, open, stopped, closed
         self._stop_reason = ""
         self._new_faults: List[SequenceFault] = []
@@ -300,7 +304,12 @@ class TimelineSession(PinClaims):
                 if exc_type is not None:
                     self._abandon()
                     return False
-                self._finish()
+                try:
+                    self._finish()
+                except BaseException:
+                    if self._state in ("open", "stopped"):
+                        self._abandon()         # the pod's timeline must not stay open when the end failed
+                    raise
             elif exc_type is None and self._state == "new":
                 self.result = TimelineResult(status="done", source="", lead=self.lead)
         finally:
@@ -730,6 +739,14 @@ class TimelineSession(PinClaims):
                     if isinstance(fd, Mapping):
                         self._ack = max(self._ack, int(fd.get("o") or 0))
                         self._add_fault(self._fault(fd))
+                lost = d.get("lost")
+                if isinstance(lost, int) and not isinstance(lost, bool) and lost > self._lost:
+                    self._add_fault(SequenceFault(
+                        category="timing", message=(
+                            f"the pod dropped {lost - self._lost} step records and faults because they were not "
+                            f"polled in time ({lost} in all): some late commands may be missing from the result; "
+                            f"read a value or call tl.sync() more often, or use fewer commands between sync points")))
+                    self._lost = lost
                 if d.get("state") in ("stopped", "done") and self._state == "open":
                     self._state = "stopped"
                     self._stop_reason = str(d.get("reason") or "")
@@ -981,7 +998,7 @@ class TimelineSession(PinClaims):
                     t.line = site[1]
         r = TimelineResult(
             status=status, steps=steps, faults=list(self._all_faults), source=self._source, run_id=self.run_id,
-            items=self._n, late_arrivals=sum(1 for f in self._all_faults if f.raw.get("late_arrival") is True),
+            items=self._n, records_lost=self._lost, late_arrivals=sum(1 for f in self._all_faults if f.raw.get("late_arrival") is True),
             lead=self.lead, clock=ClockModel.from_stats(self.clock.stats(_clock())) if self.clock.fitted else ClockModel(),
             sites={n: it.site for n, it in self._items.items()})
         if run is not None:

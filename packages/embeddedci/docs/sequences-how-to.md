@@ -193,7 +193,11 @@ for s in r.steps:
   `r.steps_truncated` (`StepsTruncated`) has `dropped` and, for every step that ran more than once, `per_step`
   (`StepStats`: `count`, `faults`, `late_min`, `late_max`, `late_mean`; `r.steps_truncated.stats(4)`). When the
   listed occurrences do not fit in the reply, `r.steps_cut` says how many at the end are left out. The faults and
-  checks of the run cover every occurrence.
+  checks of the run cover every occurrence, and `assert_timing()` compares each step's `late_min` and `late_max` in
+  `per_step` with its tolerance too.
+* A result too large for the pod's reply buffer comes back with no steps (`r.steps_unavailable`): the run has a
+  `step_error` fault and fails, because nothing in it says whether the steps were on time. Shorten the run, or
+  print less and use fewer steps in loops.
 * `r.table()` has an `iter` column and a note for decisions, deadlines and waits; the counts of a truncated
   run are printed under it.
 * Faults: `deadline` (a `fault=True` deadline ran out: owner DUT, **fails by default**, like `wait_timeout`;
@@ -1191,8 +1195,9 @@ def test_charge(benchpod):
 * A monitor watches from the timeline's start to its end, with the rules in [Safety](#safety): at most 4, 40 % of the
   pod's time together, timed commands first (a sample due during a command's window runs right after it).
   `with monitor(...):` (a block) is refused in a guard.
-* A task starts when the timeline opens and runs next to its commands. At most 3 tasks; when the timeline ends a task
-  still running is cancelled, unless `join=True` (the end waits for it). A command on a pin or bus a task uses is
+* A task starts when the timeline opens and runs next to its commands. At most 3 tasks; when the timeline ends, the end
+  waits for a task still running (the default, as in a sequence; a watchdog task that loops for seconds delays the end
+  by that long). `cancel_at_end=True` cancels it instead. A command on a pin or bus a task uses is
   refused (`BP0114`, a `step_error` at the command's line); a command that collides with a task's step at run time is
   a `timing` fault.
 * A monitor with `on_fail="safe_state"` (or `"abort"`) stops the timeline on the pod at once: the queued commands are
@@ -1223,6 +1228,7 @@ r.steps            # the commands the pod reported (reads, failures; every one w
 r.faults           # every fault, with its action; step is the command's number, line its line
 r.items            # commands sent
 r.late_arrivals    # timing faults with late_arrival
+r.records_lost     # step records and faults the pod dropped because they were not polled in time (a timing fault says so)
 r.lead             # seconds
 r.clock            # the clock model: min_rtt, accept_rtt, sigma, drift_ppm, drift_unc_ppm, margin ... (seconds)
 r.sites            # {command number: (file, line)}

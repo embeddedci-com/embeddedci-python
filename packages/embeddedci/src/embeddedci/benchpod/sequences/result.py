@@ -993,6 +993,10 @@ class SequenceResult:
     #: (Last, so that a result built with positional arguments keeps its field order.)
     prints: List[SequencePrint] = field(default_factory=list)
     prints_dropped: int = 0
+    #: True when the pod's result did not fit its buffer and the pod sent it with no steps (``steps_unavailable``),
+    #: or sent no steps although its timing counts bounded or hard steps. The result then has a ``step_error``
+    #: fault: nothing in it says whether the steps were on time.
+    steps_unavailable: bool = False
 
     def __post_init__(self) -> None:
         #: The fault policy of the run (kept so a later check applies it); not saved.
@@ -1004,7 +1008,7 @@ class SequenceResult:
         cap, so = doc.get("capture"), doc.get("start_on")
         trunc = doc.get("steps_truncated")
         ss, lk = doc.get("safe_state"), doc.get("link")
-        return cls(monitors=[MonitorStats.from_json(x) for x in doc.get("monitors") or [] if isinstance(x, dict)],
+        res = cls(monitors=[MonitorStats.from_json(x) for x in doc.get("monitors") or [] if isinstance(x, dict)],
                    tasks=[SequenceTask.from_json(x) for x in doc.get("tasks") or [] if isinstance(x, dict)],
                    safe_state=SafeStateReport.from_json(ss) if isinstance(ss, dict) else None,
                    link=LinkReport.from_json(lk) if isinstance(lk, dict) else None,
@@ -1024,6 +1028,26 @@ class SequenceResult:
                    prints=[SequencePrint.from_json(c) for c in doc.get("prints") or [] if isinstance(c, dict)],
                    prints_dropped=int(doc.get("prints_dropped", 0) or 0),
                    source=source, run_id=int(doc.get("run_id", 0) or 0), raw=dict(doc))._with_clock()._with_tasks()
+        if doc.get("steps_unavailable") is True:
+            res._flag_missing_steps(doc)
+        return res
+
+    def _flag_missing_steps(self, doc: Optional[Mapping[str, Any]] = None) -> None:
+        """A result that came back with no steps because it outgrew the pod's buffer (or with none although
+        the timing counts steps that ran) cannot show lateness, faults or checks: fail it instead of passing."""
+        tm = self.timing
+        counted = tm is not None and (tm.bounded_steps + tm.hard_steps) > 0
+        flagged = doc is not None and doc.get("steps_unavailable") is True
+        if not (flagged or (not self.steps and counted and self.status not in ("refused",))):
+            return
+        self.steps_unavailable = True
+        text = ("the pod's result did not fit its reply buffer, so it has no steps: late steps, faults and "
+                "checks are not in it and the run cannot be judged; shorten the run, or print less and use fewer "
+                "steps in loops")
+        if not any(f.message == text for f in self.faults):
+            self.faults.append(SequenceFault(category="step_error", message=text))
+        if self.verdict == "passed":
+            self.verdict = "failed"
 
     @property
     def fault_sets(self) -> List[Dict[str, Any]]:
@@ -1200,6 +1224,9 @@ class SequenceResult:
     def __str__(self) -> str:
         """What ran: :meth:`summary`, the :meth:`table` and one line per fault."""
         out = [self.summary()]
+        if self.steps_unavailable:
+            out.append("steps unavailable: the pod's result did not fit its buffer, so this run has no steps and "
+                       "cannot be judged")
         if self.steps:
             out.append(self.table())
         out += [f"  {f}" for f in self.faults]

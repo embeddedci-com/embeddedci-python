@@ -1291,6 +1291,63 @@ def _read_capture(bp: Any, result: SequenceResult) -> None:
         result.faults.append(SequenceFault(category="capture", message=cap.read_error))
 
 
+_NOT_STEP_CALLS = frozenset({"sleep", "at", "check", "fail", "print", "log", "range", "len", "abs", "min", "max",
+                             "round", "int", "float", "monitor", "setup", "safe_state", "task", "deadline"})
+
+
+def _tol_targets(program: Program, plan: List[Dict[str, Any]]) -> Dict[int, Optional[int]]:
+    """For each ``sleep(tol=)`` (by its line): the plan index of the step after it, found from the source
+    and the plan, not from line numbers alone. The statement after the sleep that calls a built-in or a helper
+    gives the position: a built-in's line is a planned step's line; a helper's steps carry lines above the
+    sequence, so the step is the one that follows the last planned step of an earlier line of the sequence.
+    Empty when there is no usable plan (the caller then goes by line numbers)."""
+    steps = sorted((p for p in plan if p.get("section", "body") == "body" and isinstance(p.get("i"), int)),
+                   key=lambda p: p["i"])
+    if not steps or not any(p.get("line") for p in steps):
+        return {}
+    try:
+        tree = ast.parse(program.source)
+    except SyntaxError:
+        return {}
+    fn = sequence_of(tree)
+    if fn is None:
+        return {}
+    shift = program.line_offset
+    own = (fn.lineno + shift, (fn.end_lineno or fn.lineno) + shift)
+    helpers = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
+    first = fn.args.args[0].arg if fn.args.args else "bp"
+
+    def steps_call(stmt: ast.stmt) -> bool:
+        for n in ast.walk(stmt):
+            if isinstance(n, ast.Call):
+                f = n.func
+                while isinstance(f, (ast.Attribute, ast.Call, ast.Subscript)):
+                    f = f.func if isinstance(f, ast.Call) else f.value
+                if isinstance(f, ast.Name) and f.id not in _NOT_STEP_CALLS and (f.id == first or f.id in helpers):
+                    return True
+        return False
+
+    simple = sorted((n for n in ast.walk(fn) if isinstance(n, (ast.Expr, ast.Assign, ast.AugAssign, ast.Return,
+                                                                ast.AnnAssign)) and steps_call(n)),
+                    key=lambda n: (n.lineno, n.col_offset))
+    out: Dict[int, Optional[int]] = {}
+    for sleep_line in program.step_tols:
+        rel = sleep_line - shift
+        nxt = next((n for n in simple if n.lineno > rel), None)
+        if nxt is None:
+            out[sleep_line] = None
+            continue
+        line = nxt.lineno + shift
+        direct = [p["i"] for p in steps if p.get("line") == line and own[0] <= line <= own[1]]
+        if direct:
+            out[sleep_line] = min(direct)
+            continue
+        before = [p["i"] for p in steps if own[0] <= (p.get("line") or 0) < line]
+        after = [p["i"] for p in steps if p["i"] > (max(before) if before else -1)]
+        out[sleep_line] = min(after) if after else None
+    return out
+
+
 def _check_tolerances(result: SequenceResult, program: Program) -> None:
     """Steps with ``sleep(..., tol=)``: assign each tolerance to the step after its sleep, then, after a
     captured run, check the steps against it. A step that was not measured is missing evidence (the
@@ -1298,10 +1355,26 @@ def _check_tolerances(result: SequenceResult, program: Program) -> None:
     if not program.step_tols:
         return
     body = sorted((s for s in result.steps if s.section == "body"), key=lambda s: s.line)
+    targets = _tol_targets(program, result.plan)
     for sleep_line, tol in sorted(program.step_tols.items()):
+        if targets:
+            # by the step's index in the plan: the same step in every loop pass, a helper's steps by position
+            idx = targets.get(sleep_line)
+            hit = [s for s in body if idx is not None and s.i == idx]
+            for s in hit:
+                s.tol = tol
+            if not hit and result.capture is not None and result.status == "done":
+                warnings.warn(_faults.BenchPodFaultWarning(
+                    f"sleep(..., tol=) at line {sleep_line} has no step after it that ran: its tolerance is not "
+                    f"checked"), stacklevel=6)
+            continue
         target = next((s for s in body if s.line > sleep_line), None)
         if target is not None:
             target.tol = tol
+        elif result.capture is not None and result.status == "done":
+            warnings.warn(_faults.BenchPodFaultWarning(
+                f"sleep(..., tol=) at line {sleep_line} has no step after it: its tolerance is not checked"),
+                stacklevel=6)
     tolerant = [s for s in body if s.tol is not None]
     if not tolerant:
         return
@@ -1492,6 +1565,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
                 category="step_error", code=exc.code, message=str(exc), step=v.get("step"), line=v.get("line")))
         raise
     result = SequenceResult.from_json(doc, source=program.source)
+    result._flag_missing_steps()        # no steps although the timing counts some: the result was cut
     result.name, result.args, result.wiring_names = program.name, dict(args), dict(names)
     result.options, result.plan = {k: v for k, v in opts.items()}, plan
     result.filename, result.line_offset = program.filename, program.line_offset

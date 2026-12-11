@@ -341,6 +341,13 @@ def cycle_time(result: Any, signal: Any, period: float, tol: float,
     return out
 
 
+class _StatRow:
+    """A step known only from the pod's per-step counts (``steps_truncated``): its worst lateness."""
+
+    def __init__(self, i: int, line: Any, cmd: str, planned: Any, late: float, count: int) -> None:
+        self.i, self.line, self.cmd, self.planned, self.late, self.count = i, line, cmd, planned, late, count
+
+
 def timing(result: Any, tol: float, steps: Optional[Sequence[Any]] = None) -> CheckResult:
     """Every step with a time is within ``tol`` of its plan: by the capture when the step was measured,
     else by how late the pod started it."""
@@ -367,6 +374,20 @@ def timing(result: Any, tol: float, steps: Optional[Sequence[Any]] = None) -> Ch
                           f"lateness is known")
         elif s.late is not None:
             rows.append((abs(s.late), abs(s.late), s, "late"))
+    trunc = getattr(result, "steps_truncated", None)
+    if steps is None and trunc is not None:
+        # Occurrences the pod counted but did not list: its per-step lateness covers all of them.
+        by_i = {s.i: s for s in result.steps}
+        for st in trunc.per_step:
+            vals = [abs(v) for v in (st.late_min, st.late_max) if v is not None]
+            if not vals:
+                continue
+            listed = by_i.get(st.i)
+            if listed is not None and listed.section != "body":
+                continue
+            worst = max(vals)
+            rows.append((worst, worst, _StatRow(st.i, getattr(listed, "line", None), getattr(listed, "cmd", "step"),
+                                                getattr(listed, "planned", None), worst, st.count), "stats"))
     bad = sorted((r for r in rows if r[1] > tol), key=lambda r: r[0], reverse=True)
     if rows:
         out.measured = max(r[0] for r in rows)
@@ -378,6 +399,10 @@ def timing(result: Any, tol: float, steps: Optional[Sequence[Any]] = None) -> Ch
     what = "late" if n_meas == 0 else "from plan"
     lines = [f"{len(bad)} of {len(rows)} steps started more than {_fmt(tol)} {what} (worst first):"]
     for dev, _, s, basis in bad[:5]:
+        if basis == "stats":
+            lines.append(f"  step {s.i} line {s.line} {s.cmd}: up to {_fmt(s.late)} late in {s.count} runs "
+                         f"(the pod counted them but did not list each one)")
+            continue
         extra = (f"measured {_fmt(s.measured)}, error {_fmt(s.measured_offset)}" if basis == "measured"
                  else f"started {_fmt(s.started)}, late {_fmt(s.late)}")
         lines.append(f"  step {s.i} line {s.line} {s.cmd}: planned {_fmt(s.planned)}, {extra}")

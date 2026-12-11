@@ -452,7 +452,7 @@
             }
           ],
           "default": null,
-          "description": "Skip or corrupt the replies this rule sends (a missing or wrong answer from the simulated ECU). Applies to every reply, or to `count` of them, until clear=true or can_close. Needs firmware 4.1.0 or later."
+          "description": "Skip or corrupt the frames the pod sends with this rule's CAN id, which includes this rule's replies (a missing or wrong answer from the simulated ECU). Applies to every reply, or to `count` of them, until clear=true or can_close. Needs firmware 4.1.0 or later."
         },
         "match_ext": {
           "default": false,

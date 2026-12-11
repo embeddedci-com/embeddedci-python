@@ -555,7 +555,9 @@ class SequenceWire:
             if got >= total or not data:
                 break
         try:
-            doc = json.loads(b"".join(parts).decode("utf-8"))
+            # errors="replace": the pod cuts text at a byte count and may split a character; one bad byte
+            # must not lose the whole result.
+            doc = json.loads(b"".join(parts).decode("utf-8", errors="replace"))
         except ValueError as exc:
             raise BenchPodError(f"sequence result is not JSON ({exc})") from exc
         if not isinstance(doc, dict):
@@ -713,12 +715,13 @@ class SequenceWire:
                     if abort and not aborted:
                         self.abort(run_id)
                         aborted = self._abort_sent = True
-                    if st.get("done"):
+                    if st.get("done") and not st.get("running") and st.get("status") != "running":
                         return self.read_result(run_id)
                 except FirmwareError as exc:
                     if error_name(exc) == RESULT_GONE:
+                        pass                                # the pod stores the result a moment after the run ends
+                    else:
                         return None
-                    return None
                 except (TransportError, BenchPodError):
                     pass                                    # not reachable yet: try again
                 if _clock() + RECOVER_PAUSE_S > end:
