@@ -241,12 +241,12 @@ def settle(bp, src="ext"):
 def boot(bp, n=3):
     try:
         for i in range(n):
-            pulse(bp, "STROBE", width=50 * us)
+            pulse(bp, "WAKE", width=50 * us)
         v = settle(bp)
         check(v > 3.0, "rail low")
         return settle(bp, "cal1")
     finally:
-        pulse(bp, "RESET")
+        pulse(bp, "NRST")
 ```
 
 `@on_pod` collects the functions the sequence calls as `name(bp, ...)` (and the ones they call), sends them before

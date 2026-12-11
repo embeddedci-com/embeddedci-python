@@ -170,6 +170,15 @@ def test_the_examples_in_the_guide_compile_and_plan_on_the_real_compiler():
                     continue        # a timeline guard: its body is the timeline, so it is not a program alone
                 helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and not n.decorator_list
                            and n.end_lineno < node.lineno]
+                texts = {h.name: "\n".join(block.splitlines()[h.lineno - 1:h.end_lineno]) for h in helpers}
+                used, grew = [], True
+                while grew:         # only the ones the sequence calls, and the ones they call
+                    grew = False
+                    for h in helpers:
+                        if h.name not in used and re.search(rf"\b{h.name}\(bp\b", src + "".join(texts[u] for u in used)):
+                            used.append(h.name)
+                            grew = True
+                helpers = [h for h in helpers if h.name in used]
                 if helpers:         # "Calling functions": the functions it calls come first, in one source
                     if not _engine_takes_calls():
                         continue
