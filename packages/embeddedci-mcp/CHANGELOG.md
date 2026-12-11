@@ -1,6 +1,6 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.1.0
 
 Needs the embeddedci 4.1.0 release, which has timed sequences (the `embeddedci` pin is `>=4.1.0,<5`) and pod
 firmware 4.1.0 or later for them.
@@ -10,7 +10,7 @@ firmware 4.1.0 or later for them.
   function's default arguments when you pass none (`planned: false` says when it cannot). It falls back to a pod
   dry-run compile without the engine.
 - Errors read `BP0110 schedule conflict, line 4, column 9: message. Fix: ...` (the code and the catalog's MCP fix); fault rows have a `fix`. Arguments: `capture_checks` (checks on the capture; the program's own `check()` calls come back in `program_checks`), `link_timeout_s` (seconds like the others), `detail="debug"` for the executor's numbers and the pod's JSON per planned step, and `simulate={inputs, replies}` on `check_sequence` to run the program on a model of the pod.
-- Firmware 17005683 features in the sequence language (`source` of `run_sequence` and `check_sequence`, described in
+- Pod firmware 4.1.0 features in the sequence language (`source` of `run_sequence` and `check_sequence`, described in
   `benchpod://sequences`): fault sets (`with fault_set(...)`, `fault_on`, `fault_off`, switched by a sampled
   condition, an LA edge or a duration; `BP0116`), `stimulus()` on emulated sensors and DAC outputs (`BP0117`) and
   `bp.capture(...)` as a step. The result gets `fault_sets`, `stimuli`, `sensor_tick`, and `capture.step`,
@@ -34,6 +34,10 @@ firmware 4.1.0 or later for them.
   replace `issued_us`, `data` and `error_us`; sections are `prepare`, `body`, `finally`.
 - Measured runs: `capture` and `checks` (assert_timing, stays_in, settles_within, responds_within, cycle_time).
 - Safety: `with safe_state():`, `monitor()`, `max_duration=`, `safe_state_on`, `link_timeout`.
+- A sequence can call other functions of its source (`source` may hold several functions, the last is the sequence), and
+  `print(...)` and `log(...)` lines come back in the result with their time. Both follow the SDK.
+- Fixes from the 4.1.0 review, and the new error `BP0121` (a timeline option that is missing or wrong) comes with the
+  error catalog of the SDK.
 - Smaller tool list: schema titles are gone, `run_sequence` went from 50 KB to 23 KB, the server instructions from
   20.8 KB to 1.6 KB (the rest is the resource `benchpod://help`). Tool names are unchanged.
 
