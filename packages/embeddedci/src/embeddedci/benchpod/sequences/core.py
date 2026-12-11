@@ -1508,11 +1508,21 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
                 h = _compile(bp, wire, program)
                 if h:
                     hashes[program.key] = h
+            resends = getattr(getattr(bp, "_transport", None), "request_resends", 0)
             doc = wire.run(args, timeout_s=timeout, async_=async_, cloud=_is_cloud(bp), wiring=sent,
                            planned_s=planned, options=opts, prog_hash=h, auto_link=safety)
         except FirmwareError as exc:
             if error_name(exc) != NO_PROGRAM:
                 raise
+            if getattr(getattr(bp, "_transport", None), "request_resends", 0) > resends:
+                # The run request was sent again after the link was lost, and the pod now has no program: it
+                # may have restarted, and the first copy may have run. Sending the program and the run once
+                # more could start the sequence a second time: leave that to the user.
+                return _failed(program, "failed", SequenceFault(
+                    category="connection", message=(
+                        "the connection was lost while the run was being started, and the pod then answered that it "
+                        "has no program (it may have restarted): the run was not started again, because it may "
+                        "already have run once. Check the pod (`sequence status`), then run it again")))
             hashes.pop(program.key, None)
             h = _compile(bp, wire, program)              # the pod dropped it or holds another: send it again
             if h:

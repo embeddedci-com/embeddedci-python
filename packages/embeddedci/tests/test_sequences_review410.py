@@ -207,3 +207,34 @@ def test_records_the_pod_dropped_are_reported(monkeypatch):
             bp.sleep(1 * ms)
             bp.set_gpio(3, 0)
     assert tl.result.records_lost == 3
+
+
+# -- L24: a run that was resent after a lost link is not started again after BP0106 ----------------------------
+
+def _no_program_once(pod, *, resent):
+    real = pod.op_run
+    left = [1]
+
+    def run(req):
+        if left[0]:
+            left[0] -= 1
+            if resent:
+                pod.request_resends = getattr(pod, "request_resends", 0) + 1     # the transport sent the line again
+            raise firmware_error("", cmd="sequence", code="BP0106", values={"name": "seq_no_program"})
+        return real(req)
+    pod.op_run = run
+
+
+def test_no_program_after_a_resend_does_not_start_the_sequence_again():
+    pod, bp = make(features_rev=36)
+    _no_program_once(pod, resent=True)
+    with pytest.raises(SequenceBenchError, match="not started again"):
+        on_pod_source(PLAIN)(bp)
+    assert pod.runs == 0 and pod.compiles == 1
+
+
+def test_no_program_without_a_resend_still_compiles_and_runs_again():
+    pod, bp = make(features_rev=36)
+    _no_program_once(pod, resent=False)
+    r = on_pod_source(PLAIN)(bp)
+    assert r.ok and pod.compiles == 2 and pod.runs == 1
