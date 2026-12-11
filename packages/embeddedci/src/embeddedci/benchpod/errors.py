@@ -719,6 +719,7 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0118": (FirmwareError, _NO_FIELDS),                   # seq_timeline_stopped {reason}
     "BP0119": (FirmwareError, _NO_FIELDS),                   # seq_timeline_gap {n, expected}
     "BP0120": (FirmwareError, _NO_FIELDS),                   # seq_timeline_full {free}
+    "BP0121": (FirmwareError, _NO_FIELDS),                   # seq_timeline_option {option, detail}
 }
 
 
