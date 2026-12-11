@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import random
+import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from embeddedci.benchpod.errors import firmware_error
@@ -76,6 +77,13 @@ class TlPod:
         self.last_heard = 0.0
         self.run_faults: List[Dict[str, Any]] = []
         self.max_queue = 0
+        #: Push number (1 = the first push) -> how many of its new items the pod takes (``acc`` stops there).
+        self.take_only: Dict[int, int] = {}
+        self.pushes = 0
+        #: Hold the first push until the second one was answered: pipelined pushes reaching the pod out of order.
+        self.reorder_first_push = False
+        self._second_done = threading.Event()
+        self._mu = threading.RLock()
 
     # -- clocks --
     def pod_us(self, host: Optional[float] = None) -> float:
@@ -96,6 +104,26 @@ class TlPod:
         pass
 
     def command(self, req: dict) -> Any:
+        if req.get("op") == "tl_push" and self.reorder_first_push:
+            with self._mu:
+                first = not any(q.get("op") == "tl_push" for q in self.requests) and not getattr(self, "_held", False)
+                if first:
+                    self._held = True
+            if first:
+                assert self._second_done.wait(5.0), "the second push never came"
+            else:
+                try:
+                    return self._command(req)
+                finally:
+                    self._second_done.set()
+                    self.reorder_first_push = False
+        return self._command(req)
+
+    def _command(self, req: dict) -> Any:
+        with self._mu:
+            return self._command_locked(req)
+
+    def _command_locked(self, req: dict) -> Any:
         self.requests.append(json.loads(json.dumps(req)))
         up = self._delay(self.up)
         if req.get("op") == "tl_push" and self.stall_next_push:
@@ -221,7 +249,14 @@ class TlPod:
         assert len(json.dumps(req)) <= 1536
         now_ns = int(self.pod_us() * 1000) - self.epoch_us * 1000
         refused = []
-        for it in req["items"]:
+        items = [it for it in req["items"] if it["n"] > self.last_n]    # a push sent again is ignored
+        if items and items[0]["n"] != self.last_n + 1:
+            raise firmware_error("a gap in the timeline", code="BP0119",
+                                 values={"n": items[0]["n"], "expected": self.last_n + 1})   # as the pod: no name
+        self.pushes += 1
+        if self.pushes in self.take_only:
+            items = items[:self.take_only[self.pushes]]
+        for it in items:
             assert it["n"] == self.last_n + 1, f"gap: {it['n']} after {self.last_n}"
             assert it["t_ns"] >= self.last_t, "times went backwards"
             assert it["t_ns"] % 4 == 0

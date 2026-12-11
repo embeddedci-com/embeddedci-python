@@ -134,6 +134,86 @@ def test_a_full_queue_waits_for_the_pod(monkeypatch):
     assert any(s > 0 for s in t.sleeps)                          # the SDK waited for room
 
 
+def test_a_push_the_pod_took_in_part_sends_the_rest_again(monkeypatch):
+    t, pod, bp = make(monkeypatch, batch_max=4)
+    pod.take_only = {1: 2}                                       # the first push: acc says 2 of its 4
+    with bp.timeline(lead=50 * ms):
+        for k in range(8):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(1 * ms)
+    assert [r["n"] for r in pod.ran] == list(range(1, 9))
+    sent = [i["n"] for i in pod.pushed()]
+    assert sent.count(3) == 2 and sent.count(4) == 2 and sent.count(1) == 1
+
+
+def test_pipelined_pushes_out_of_order_are_sent_again(monkeypatch):
+    t, pod, bp = make(monkeypatch, batch_max=2)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    pod.reorder_first_push = True                                # push 2 reaches the pod before push 1
+    with bp.timeline(lead=50 * ms):
+        for k in range(8):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(1 * ms)
+    assert [r["n"] for r in pod.ran] == list(range(1, 9))
+    pushes = [[i["n"] for i in q["items"]] for q in pod.requests if q.get("op") == "tl_push"]
+    assert pushes[0] == [3, 4] and pushes[1] == [1, 2]           # refused whole (a gap), then sent again
+    assert sum(p.count(3) for p in pushes) == 2
+
+
+def test_pipelined_pushes_carry_full_batches_when_dense(monkeypatch):
+    # bench #357 (USB): with both pipeline slots taken, each command was sent alone once a slot freed,
+    # a round trip for two commands, and the host never caught up. A partial batch now waits for a slot.
+    t, pod, bp = make(monkeypatch, batch_max=4)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    with warnings.catch_warnings(), bp.timeline(lead=50 * ms):
+        warnings.simplefilter("ignore", BenchPodFaultWarning)    # the fake clock runs ahead of the threads
+        for k in range(64):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(200 * us)
+    assert [r["n"] for r in pod.ran] == list(range(1, 65))
+    sizes = [len(q["items"]) for q in pod.requests if q.get("op") == "tl_push"]
+    assert sum(sizes) / len(sizes) >= 3.0, sizes                 # (a push refused for a gap is sent again)
+
+
+def test_the_shipped_catalog_names_the_timeline_codes():
+    from embeddedci.benchpod.errors import firmware_error
+    from embeddedci.benchpod.sequences.wire import TL_FULL, TL_GAP, TL_STOPPED, error_name
+
+    for code, name in (("BP0118", TL_STOPPED), ("BP0119", TL_GAP), ("BP0120", TL_FULL)):
+        assert error_name(firmware_error("x", code=code, values={})) == name
+
+
+def test_the_cloud_is_never_pipelined(monkeypatch):
+    from embeddedci.benchpod.transport.cloud import CloudTransport
+
+    class P:
+        _transport = CloudTransport.__new__(CloudTransport)
+
+    assert not tl_mod._pipelined(P())
+
+
+@pytest.mark.parametrize("spacing_ms", [50, 20])
+def test_the_cloud_catches_up_after_a_slow_push_with_full_pushes(monkeypatch, spacing_ms):
+    # bench #357 round 4 (cloud, 170 ms round trips): one push took 830 ms, and then the recording thread,
+    # which pushed itself, sent one command a round trip and never caught up (86 pushes for 100 commands).
+    # The cloud's pushes go from a thread of their own, one at a time: what is recorded meanwhile goes next.
+    from embeddedci.benchpod.sequences import core
+
+    monkeypatch.setattr(core, "_is_cloud", lambda bp: True)
+    t, pod, bp = make(monkeypatch, rtt=(0.085, 0.085))
+    with warnings.catch_warnings(), bp.timeline(lead=500 * ms):
+        warnings.simplefilter("ignore", BenchPodFaultWarning)
+        for k in range(100):
+            if k == 16:
+                pod.stall_next_push = 0.66                       # the slow push
+            bp.set_gpio(3, k % 2)
+            bp.sleep(spacing_ms * ms)
+    assert [r["n"] for r in pod.ran] == list(range(1, 101))
+    sizes = [len(q["items"]) for q in pod.requests if q.get("op") == "tl_push"]
+    assert len(sizes) <= 25 and max(sizes) <= 8, sizes
+    assert sum(1 for n in sizes[3:-1] if n == 1) <= 2, sizes
+
+
 def test_a_late_arrival_is_a_timing_warning_at_the_line_of_the_command(monkeypatch):
     t, pod, bp = make(monkeypatch)
     with warnings.catch_warnings(record=True) as caught:

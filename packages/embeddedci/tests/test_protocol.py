@@ -56,3 +56,11 @@ def test_a_reply_cut_inside_a_character_keeps_its_bytes():
     got = parse_reply(line).data["data"]
     assert "\ufffd" not in got and got.encode("utf-8", "surrogateescape") == b"a\xc2"
     assert parse_reply('{"status":"ok","data":"\u00b1"}\n'.encode()).data == "\u00b1"       # valid text is untouched
+
+
+def test_a_push_s_items_go_after_the_stamps():
+    # the pod's dispatcher stops at each short field it looks up; the ~1 KB list comes last
+    line = protocol.encode_request({"cmd": "sequence", "op": "tl_push", "run_id": 3, "items": [{"n": 1}], "req_id": "ab"})
+    text = line.decode()
+    assert text.index('"items"') > max(text.index('"client_api"'), text.index('"req_id"'))
+    assert json.loads(text)["items"] == [{"n": 1}]

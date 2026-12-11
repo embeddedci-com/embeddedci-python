@@ -65,12 +65,18 @@ def stamp_request(req: dict) -> dict:
     name = client_name()
     if name and len(name) <= CLIENT_NAME_MAX and all(" " <= c <= "~" for c in name):
         out.setdefault("client", name)
+    if "items" in out:
+        # A timeline push's list goes last: the pod's dispatcher looks up the short fields (cmd,
+        # client_api, req_id, lease) and stops at each, so they come before the ~1 KB of items.
+        out["items"] = out.pop("items")
     return out
 
 
 def encode_request(req: dict) -> bytes:
     """Encode a request dict as a single newline-terminated JSON line, with this client's
-    ``client_api`` and ``client`` (:func:`stamp_request`)."""
+    ``client_api`` and ``client`` (:func:`stamp_request`). A timeline push's ``items`` go last: the
+    pod's dispatcher looks up the short fields (``cmd``, ``client_api``, ``req_id``, ``lease``) and
+    stops at each, so they come before the ~1 KB list."""
     return (json.dumps(stamp_request(req), separators=(",", ":")) + "\n").encode("utf-8")
 
 

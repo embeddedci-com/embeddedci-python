@@ -736,6 +736,8 @@ TIMELINE_OPTION = "timeline"
 TL_STOPPED = "seq_timeline_stopped"
 #: The pod refuses a push whose ``n`` is not the next one (a lost or repeated batch).
 TL_GAP = "seq_timeline_gap"
+#: The pod refuses a push with more new commands than its queue has room for.
+TL_FULL = "seq_timeline_full"
 #: A push larger than this many bytes of JSON is split (the pod's command buffer is 1536 bytes, and the
 #: cloud relay's frame 1280).
 TL_PUSH_BYTES = 1100
