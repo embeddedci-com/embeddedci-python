@@ -1684,3 +1684,12 @@ def test_a_corrupt_fault_needs_a_byte_the_frame_has(connected):
         call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "corrupt", "byte": 1})
     assert not getattr(connected, "can_faults", []) and connected.rules == 0           # nothing was installed
     call("can_write", can_id=0x100, data=[1, 2], fault={"action": "corrupt", "byte": 1})   # the last byte is fine
+
+
+def test_can_write_refuses_a_temporary_rule_that_would_remove_the_users(connected):
+    call("can_open", mode="internal")
+    call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
+    with pytest.raises(ToolError, match="already on the pod"):
+        call("can_write", can_id=0x7E8, data=[1], fault={"action": "skip"})
+    assert len(connected.can_faults) == 1                       # the user's rule is still there
+    call("can_write", can_id=0x7E8, data=[1], fault={"action": "corrupt"})     # another action: fine

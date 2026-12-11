@@ -3761,6 +3761,10 @@ async def can_write(
             r = r if isinstance(r, dict) else {}
             return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"))
         _check_corrupt_byte(fault, data or [], "data")
+        if _fault_rule_listed(bus, can_id, fault.action, ext, unreadable=False):
+            raise ValueError(f"a {fault.action} fault rule on id {can_id:#x} is already on the pod (from can_respond or "
+                             f"an earlier call): the temporary rule of can_write would remove it too. Clear it first "
+                             f"(can_respond clear=true) or use another action")
         bus.add_fault(can_id, fault.action, ext=ext, **_fault_args(fault, default_count=1))
         try:
             r = bus.write(can_id, data or [], ext=ext, rtr=rtr, fd=fd, brs=brs)
@@ -3813,12 +3817,14 @@ def _raise_with_rule_left(original: BaseException, left: Optional[BaseException]
                          f"and may still be active ({left}): use can_respond clear=true or can_close") from original
 
 
-def _fault_rule_listed(bus: Any, can_id: int, action: str) -> bool:
-    """True unless can_status shows the rule gone (a status that cannot be read counts as: still there)."""
+def _fault_rule_listed(bus: Any, can_id: int, action: str, ext: Optional[bool] = None, *, unreadable: bool = True) -> bool:
+    """True unless can_status shows the rule gone (a status that cannot be read counts as `unreadable`)."""
     try:
-        return any(r.get("id") == can_id and r.get("action") == action for r in bus.status().get("faults") or [])
+        return any(r.get("id") == can_id and r.get("action") == action
+                   and (ext is None or r.get("ext") is None or bool(r.get("ext")) == bool(ext))
+                   for r in bus.status().get("faults") or [])
     except BenchPodError:
-        return True
+        return unreadable
 
 
 def _fault_info(bus: Any, can_id: int, action: str, ext: bool, remaining: bool) -> "m.CanFaultInfo":
@@ -4353,6 +4359,11 @@ async def run_timeline(
                 clock = spec.at_s
             elif spec.after_s:
                 clock += spec.after_s
+        for where, group in (("safe_state", safe_state), ("cleanup", cleanup)):
+            for j, spec in enumerate(group or []):
+                if spec.at_s is not None or spec.after_s is not None:
+                    raise ValueError(f"{where} item {j}: {where} commands have no times (they run when the timeline "
+                                     f"trips or ends): leave out at_s and after_s")
         pins = _timeline_pins(pod, [*items, *(safe_state or []), *(cleanup or [])])
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")

@@ -224,3 +224,10 @@ def test_run_timeline_has_no_gpio_read(tl_pod):
     """A pin level read is not a timed command of the pod (the SDK cannot put it on a timeline): the tool does not offer it."""
     with pytest.raises(ToolError):
         call("run_timeline", items=[{"call": "gpio.read", "args": {"pin": 3}}])
+
+
+def test_run_timeline_refuses_times_on_safe_state_and_cleanup(tl_pod):
+    for key in ("safe_state", "cleanup"):
+        with pytest.raises(ToolError, match=f"{key} item 0: {key} commands have no times"):
+            call("run_timeline", items=[{"call": "gpio.high", "args": {"pin": 3}}],
+                 **{key: [{"call": "gpio.low", "args": {"pin": 3}, "after_s": 0.01}]})
