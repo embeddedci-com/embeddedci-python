@@ -37,7 +37,7 @@ EXPECTED_TOOLS = {
     "save_capture_as_recording",
     "control_loop", "loop_input", "loop_probe", "fpga_image",
     "can_open", "can_write", "can_read", "can_respond", "can_status", "can_close",
-    "la_step", "command", "run_sequence", "check_sequence",
+    "la_step", "command", "run_sequence", "check_sequence", "run_timeline",
     "cloud_list_devices",
     "cloud_runs_list",
     "cloud_run_get",
@@ -1550,3 +1550,35 @@ def test_server_reports_the_package_version_not_the_mcp_librarys():
     opts = server._mcp_server.create_initialization_options()
     assert opts.server_version == embeddedci_mcp.__version__ == version("embeddedci-mcp")
     assert opts.server_version != version("mcp")
+
+
+def test_can_write_fault_corrupts_one_frame_and_removes_the_rule(connected):
+    call("can_open", mode="internal")
+    r = call("can_write", can_id=0x100, data=[1, 2, 3],
+             fault={"action": "corrupt", "byte": 1, "xor": 0xFF})
+    assert r["fault"]["action"] == "corrupt" and r["fault"]["applied"] == 1 and "remaining" not in r["fault"]
+    add = [q for q in connected.requests if q["cmd"] == "can_fault" and "action" in q and not q.get("remove")][-1]
+    assert add["id"] == 0x100 and add["count"] == 1 and add["byte"] == 1 and add["xor"] == 255
+    assert connected.can_faults == []                          # removed after the write
+    assert call("can_read", can_id=0x100, timeout_s=0.5)["frames"][0]["data"] == [1, 0xFD, 3]
+    call("can_write", can_id=0x100, data=[1, 2, 3])            # no rule left: sent as it is
+    assert call("can_read", can_id=0x100, timeout_s=0.5)["frames"][0]["data"] == [1, 2, 3]
+    skipped = call("can_write", can_id=0x101, data=[9], fault={"action": "skip"})
+    assert skipped["fault"]["applied"] == 1
+    assert call("can_read", can_id=0x101, timeout_s=0.1)["matched"] is False
+    call("can_close")
+
+
+def test_can_respond_fault_stays_until_clear(connected):
+    call("can_open", mode="internal")
+    r = call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[0x50],
+             fault={"action": "skip", "every": 2})
+    assert r["rules"] == 1 and r["fault"] == {"action": "skip", "can_id": 0x7E8, "matched": 0, "applied": 0,
+                                               "remaining": True}
+    rule = connected.can_faults[0]
+    assert rule["id"] == 0x7E8 and rule["left"] is None        # no limit for replies
+    with pytest.raises(ToolError, match="no fault"):
+        call("can_respond", clear=True, fault={"action": "skip"})
+    assert call("can_respond", clear=True)["cleared"] is True
+    assert connected.can_faults == []
+    call("can_close")

@@ -3748,12 +3748,52 @@ async def can_write(
         "CAN FD bus only: false sends a classic frame. Default: FD frames on an FD bus."))] = None,
     brs: Annotated[Optional[bool], Field(description=(
         "CAN FD frames only: false keeps the data phase at the nominal bitrate. Default: switch."))] = None,
+    fault: Annotated[Optional[m.CanFaultSpec], Field(description=(
+        "Skip this frame or corrupt one of its data bytes (a test of how the DUT handles a missing or wrong "
+        "frame). The rule applies to count frames (default 1) and is removed after the write. Needs firmware "
+        "4.1.0 or later."))] = None,
 ) -> m.CanWriteResult:
-    """Queue one CAN frame (classic, or CAN FD on a bus opened with data_bitrate)."""
-    reply = await _call(lambda: SESSION.require_can().write(can_id, data or [], ext=ext, rtr=rtr,
-                                                            fd=fd, brs=brs))
-    r = reply if isinstance(reply, dict) else {}
-    return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"))
+    """Queue one CAN frame (classic, or CAN FD on a bus opened with data_bitrate), optionally faulted."""
+    def op() -> m.CanWriteResult:
+        bus = SESSION.require_can()
+        if fault is None:
+            r = bus.write(can_id, data or [], ext=ext, rtr=rtr, fd=fd, brs=brs)
+            r = r if isinstance(r, dict) else {}
+            return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"))
+        bus.add_fault(can_id, fault.action, ext=ext, **_fault_args(fault, default_count=1))
+        try:
+            r = bus.write(can_id, data or [], ext=ext, rtr=rtr, fd=fd, brs=brs)
+            info = _fault_info(bus, can_id, fault.action, ext, remaining=False)
+        finally:
+            try:
+                bus.remove_fault(can_id, fault.action, ext=ext)
+            except BenchPodError:
+                pass                                    # a spent rule is gone already
+        r = r if isinstance(r, dict) else {}
+        return m.CanWriteResult(dlc=r.get("dlc"), fd=r.get("fd"), brs=r.get("brs"), fault=info)
+
+    return await _call(op)
+
+
+def _fault_args(fault: "m.CanFaultSpec", default_count: int) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"byte": fault.byte, "xor": fault.xor, "every": fault.every,
+                           "count": default_count if fault.count is None else fault.count}
+    if fault.mask is not None:
+        out["mask"] = fault.mask
+    return out
+
+
+def _fault_info(bus: Any, can_id: int, action: str, ext: bool, remaining: bool) -> "m.CanFaultInfo":
+    """The rule's counters from can_status (a rule that spent its count is gone: applied is then unknown)."""
+    matched = applied = None
+    try:
+        for rule in bus.status().get("faults") or []:
+            if rule.get("id") == can_id and rule.get("action") == action:
+                matched, applied = rule.get("matched"), rule.get("applied")
+    except BenchPodError:
+        pass
+    return m.CanFaultInfo(action=action, can_id=can_id, ext=ext, matched=matched, applied=applied,
+                          remaining=remaining or None)
 
 
 @mcp.tool(annotations=_ann("Read CAN frames", read_only=True))
@@ -3788,20 +3828,33 @@ async def can_respond(
         "CAN FD bus only: false replies with a classic frame. Default: FD on an FD bus."))] = None,
     reply_brs: Annotated[Optional[bool], Field(description=(
         "CAN FD replies only: false keeps the data phase at the nominal bitrate."))] = None,
-    clear: Annotated[bool, Field(description="Remove all responder rules instead of adding one.")] = False,
+    clear: Annotated[bool, Field(description="Remove all responder rules (and fault rules) instead of adding one.")] = False,
+    fault: Annotated[Optional[m.CanFaultSpec], Field(description=(
+        "Skip or corrupt the replies this rule sends (a missing or wrong answer from the simulated ECU). Applies "
+        "to every reply, or to `count` of them, until clear=true or can_close. Needs firmware 4.1.0 or later."))] = None,
 ) -> m.CanRespondResult:
-    """Make the pod firmware answer a CAN id instantly (ECU simulation), or clear all rules."""
+    """Make the pod firmware answer a CAN id instantly (ECU simulation), optionally with faulty replies, or clear all rules."""
     def op() -> m.CanRespondResult:
         bus = SESSION.require_can()
         if clear:
+            if fault is not None:
+                raise ValueError("clear=true takes no fault")
             bus.clear_responders()
+            try:
+                bus.clear_faults()
+            except BenchPodError:
+                pass                                    # firmware before 4.1.0 has no fault rules
             return m.CanRespondResult(cleared=True)
         if match_id is None or reply_id is None:
             raise ValueError("pass match_id and reply_id (or clear=true)")
         reply = bus.add_responder(match_id, reply_id, reply_data or [], match_ext=match_ext,
                                   reply_ext=reply_ext, reply_fd=reply_fd, reply_brs=reply_brs)
         rules = reply.get("rules") if isinstance(reply, dict) else None
-        return m.CanRespondResult(rules=int(rules) if rules is not None else None)
+        info = None
+        if fault is not None:
+            bus.add_fault(reply_id, fault.action, ext=reply_ext, **_fault_args(fault, default_count=0))
+            info = _fault_info(bus, reply_id, fault.action, reply_ext, remaining=True)
+        return m.CanRespondResult(rules=int(rules) if rules is not None else None, fault=info)
 
     return await _call(op)
 
@@ -3923,7 +3976,7 @@ def _capture_row(cap: Any) -> "m.SequenceCaptureRow":
         la_t0_sample=cap.la_t0_sample, adc_rate_hz=cap.adc_rate_hz, adc_samples=cap.adc_samples,
         adc_source=cap.adc_source, pre_us=cap.pre_us, post_us=cap.post_us,
         t0_uncertainty_ns=cap.t0_uncertainty_ns, truncated=cap.truncated, error=cap.error,
-        read_error=cap.read_error)
+        read_error=cap.read_error, step=cap.step, window_us=cap.window_us, trigger=cap.trigger)
 
 
 _ERROR_TITLES = {"SequenceScheduleError": "schedule conflict", "SequenceLevelError": "timing level not met",
@@ -4141,6 +4194,156 @@ async def run_sequence(
         return rendered
 
     return await _call_abortable(ctx, "running the sequence", op)
+
+
+def _timeline_pins(pod: Any, specs: List["m.TimelineItemSpec"]) -> Dict[str, Any]:
+    """Claim the pins of the gpio items before the timeline opens (claiming inside it would add a timed write):
+    outputs for any write, inputs for pins that are only read."""
+    modes: Dict[str, str] = {}
+    first: Dict[str, Any] = {}
+    for spec in specs:
+        if not spec.call.startswith("gpio."):
+            continue
+        if "pin" not in spec.args:
+            raise ValueError(f"{spec.call} needs the argument 'pin'")
+        key = str(spec.args["pin"])
+        first.setdefault(key, spec.args["pin"])
+        if spec.call != "gpio.read":
+            modes[key] = "output"
+        else:
+            modes.setdefault(key, "input")
+    return {key: pod.gpio(first[key], mode) for key, mode in modes.items()}
+
+
+def _timeline_call(pod: Any, pins: Dict[str, Any], spec: "m.TimelineItemSpec") -> Any:
+    """Run one item as the SDK call it names (inside `with pod.timeline()` it is stamped, not run here)."""
+    a, call = dict(spec.args), spec.call
+    try:
+        if call.startswith("gpio."):
+            gp = pins[str(a["pin"])]
+            if call == "gpio.set":
+                return gp.set(int(a["level"]))
+            if call == "gpio.pulse":
+                return gp.pulse(float(a["width_s"]), count=int(a.get("count", 1)))
+            return getattr(gp, call.split(".")[1])()
+        if call == "power_on":
+            return pod.power_on(a.get("supply"))
+        if call == "power_off":
+            return pod.power_off(a.get("supply"))
+        if call == "can.write":
+            return pod.can_write(int(a["id"]), a.get("data") or [], ext=bool(a.get("ext", False)))
+        if call == "dac_output":
+            return pod.dac_output(a["path"], volts=float(a["volts"]))
+        if call == "dac_stop":
+            return pod.dac_stop()
+        if call == "current_out":
+            return pod.current_out(float(a["current_a"]))
+        if call == "adc_read":
+            return pod.adc_read(a.get("source", "ext"))
+        return pod.reset_target(pulse=float(a.get("pulse_s", 0.1)))          # reset_target
+    except KeyError as exc:
+        raise ValueError(f"{call} needs the argument {exc.args[0]!r}") from None
+
+
+@mcp.tool(annotations=_ann("Run commands at times on the pod's clock", destructive=True))
+async def run_timeline(
+    items: Annotated[List[m.TimelineItemSpec], Field(min_length=1, max_length=400, description=(
+        "The commands in order, each with `call`, `args` and when: `at_s` (seconds after the first item) or "
+        "`after_s` (after the previous item). The first item runs at the start. Times must not go back."))],
+    lead_s: Annotated[Optional[float], Field(ge=0.002, le=10, description=(
+        "How far ahead of the pod's clock the first command is stamped, absorbing the network. Default 50 ms on "
+        "the LAN and USB, 500 ms over the cloud."))] = None,
+    safe_state: Annotated[Optional[List[m.TimelineItemSpec]], Field(description=(
+        "Commands (no times) the pod runs when the timeline trips: a lost link, the timeout or an abort."))] = None,
+    cleanup: Annotated[Optional[List[m.TimelineItemSpec]], Field(description=(
+        "Commands (no times) that always run at the end, after the last item."))] = None,
+    faults: Annotated[Optional[Dict[str, str]], Field(description="Fault policy, as for run_sequence.")] = None,
+    timeout_s: Annotated[Optional[float], Field(gt=0, le=600, description="Longest the timeline stays open.")] = None,
+    link_timeout_s: Annotated[Optional[float], Field(ge=0.2, le=600, description=(
+        "The pod stops the timeline (safe_state, cleanup) when it hears nothing for this long. Default 2 s, "
+        "10 s over the cloud."))] = None,
+    safe_state_on: SafeStateOn = None,
+    report: Annotated[Literal["faults", "all"], Field(description=(
+        "all: the pod reports every command's times, not only reads and failures."))] = "faults",
+    steps: Annotated[Literal["problems", "all", "none"], Field(description="As for run_sequence.")] = "problems",
+    ctx: Context = None,  # type: ignore[assignment]
+) -> m.SequenceRunResult:
+    """Run a list of commands at times on the pod's clock, sent while the run goes on (timeline mode). Use it when
+    the commands are not known as one program ahead of time or are many: each is stamped with its time and queued
+    on the pod. For a program with waits, decisions and checks on the pod, use run_sequence instead.
+
+    The pod must be on firmware 4.1.0 or later. Density: over USB and the LAN, commands 2 ms apart run on time; over
+    the cloud about 40 commands a second (use USB or the LAN for more). A command that reaches the pod after its
+    time runs at once and is a timing fault (late_arrival). A read (gpio.read, adc_read) waits for its value and
+    restarts the timeline from the pod's clock plus the lead: the time after it is not planned. Claim the pins
+    (gpio_mode) before the call; the pod answers no pin questions while a timeline runs. The result is the one
+    of run_sequence, with `timeline` (items, lead_s, late_arrivals, clock_drift_ppm) and `reads`.
+    """
+    def op() -> m.SequenceRunResult:
+        import warnings
+
+        from embeddedci.benchpod.sequences import SequenceFaultError, TimelineError
+
+        pod = SESSION.require()
+        options: Dict[str, Any] = {"lead": "auto" if lead_s is None else lead_s, "report": report}
+        if faults is not None:
+            options["faults"] = faults
+        if timeout_s is not None:
+            options["timeout"] = timeout_s
+        if link_timeout_s is not None:
+            options["link_timeout"] = link_timeout_s
+        if safe_state_on is not None:
+            options["safe_state_on"] = safe_state_on
+        reads: List[Dict[str, Any]] = []
+        result = None
+        clock = 0.0
+        for i, spec in enumerate(items):
+            if spec.at_s is not None and spec.after_s is not None:
+                raise ValueError(f"item {i}: give at_s or after_s, not both")
+            if i == 0 and (spec.at_s or spec.after_s):
+                raise ValueError("the first item runs at the start of the timeline (lead_s after the call): leave "
+                                 "out its at_s and after_s, and time the next items from it")
+            if spec.at_s is not None:
+                if spec.at_s < clock - 1e-9:
+                    raise ValueError(f"item {i}: at_s {spec.at_s:g} is before the previous item ({clock:g} s)")
+                clock = spec.at_s
+            elif spec.after_s:
+                clock += spec.after_s
+        pins = _timeline_pins(pod, [*items, *(safe_state or []), *(cleanup or [])])
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                with pod.timeline(**options) as tl:
+                    with tl.safe_state():
+                        for spec in safe_state or []:
+                            _timeline_call(pod, pins, spec)
+                    with tl.cleanup():
+                        for spec in cleanup or []:
+                            _timeline_call(pod, pins, spec)
+                    for i, spec in enumerate(items):
+                        if spec.at_s is not None:
+                            tl.at(spec.at_s)
+                        elif spec.after_s:
+                            tl.sleep(spec.after_s)
+                        value = _timeline_call(pod, pins, spec)
+                        if spec.call in ("gpio.read", "adc_read"):
+                            v = getattr(value, "voltage", value)
+                            reads.append({"item": i, "call": spec.call, "value": v})
+                result = tl.result
+            except SequenceFaultError as exc:
+                result = exc.result
+            except TimelineError as exc:
+                raise ToolError(f"invalid timeline: {exc}") from exc
+        notes = [str(w.message) for w in caught if type(w.message).__name__ == "BenchPodFaultWarning"]
+        rendered = seq_render.render_run(result, notes, None, [], steps=steps)
+        clock = getattr(result, "clock", None)
+        rendered.timeline = {"items": getattr(result, "items", len(items)), "lead_s": getattr(result, "lead", None),
+                             "late_arrivals": getattr(result, "late_arrivals", 0),
+                             "clock_drift_ppm": None if clock is None else round(clock.drift_ppm, 1)}
+        rendered.reads = reads
+        return rendered
+
+    return await _call_abortable(ctx, "running the timeline", op)
 
 
 def _simulate_for_check(fn: Any, pod: Any, wiring: Any, plan_args: Dict[str, Any], simulate: Dict[str, Any]) -> Dict[str, Any]:
@@ -4467,7 +4670,7 @@ def _strip_descriptions(node: Any) -> Any:
 
 
 #: Tools whose result schema is large and whose fields the resource benchpod://sequences explains.
-_PLAIN_RESULT_SCHEMAS = ("run_sequence", "check_sequence")
+_PLAIN_RESULT_SCHEMAS = ("run_sequence", "check_sequence", "run_timeline")
 
 
 def _slim_tool_schemas() -> None:

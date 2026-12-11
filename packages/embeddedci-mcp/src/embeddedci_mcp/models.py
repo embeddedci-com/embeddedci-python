@@ -1043,16 +1043,38 @@ class CanReadResult(BaseModel):
     matched: Optional[bool] = None
 
 
+class CanFaultSpec(BaseModel):
+    """What to do to frames the pod sends (firmware can_fault): skip them or corrupt a data byte."""
+
+    action: Literal["skip", "corrupt"] = Field(description="skip: the frame is not sent. corrupt: data byte `byte` is XORed with `xor` (the CRC stays valid).")
+    byte: int = Field(0, ge=0, le=63, description="corrupt: which data byte.")
+    xor: int = Field(255, ge=1, le=255, description="corrupt: the bits to flip.")
+    count: Optional[int] = Field(None, ge=0, description="Apply to this many frames, then the rule is spent (0: no limit). Default: 1 for can_write, no limit for can_respond.")
+    every: int = Field(1, ge=1, description="Apply to every Nth matching frame.")
+    mask: Optional[int] = Field(None, ge=0, le=0x1FFFFFFF, description="Match the id on these bits only.")
+
+
+class CanFaultInfo(Compact):
+    action: str
+    can_id: int
+    ext: bool = False
+    matched: Optional[int] = Field(None, description="Frames the rule matched.")
+    applied: Optional[int] = Field(None, description="Frames it skipped or corrupted.")
+    remaining: Optional[bool] = Field(None, description="The rule stays on the pod (until can_respond clear=true or can_close).")
+
+
 class CanWriteResult(BaseModel):
     queued: bool = True
     dlc: Optional[int] = None
     fd: Optional[bool] = None
     brs: Optional[bool] = None
+    fault: Optional[CanFaultInfo] = Field(None, description="With `fault`: what the rule did to this frame (applied 1 = the frame was skipped or corrupted).")
 
 
 class CanRespondResult(BaseModel):
     cleared: bool = False
     rules: Optional[int] = None
+    fault: Optional[CanFaultInfo] = Field(None, description="With `fault`: the rule installed for the replies.")
 
 
 class CommandResult(BaseModel):
@@ -1409,6 +1431,27 @@ class SequenceCaptureRow(Compact):
     truncated: bool = Field(False, description="The capture holds less than its window (the sample memory ran out); error says why.")
     error: Optional[Dict[str, Any]] = Field(None, description="The pod's capture error {reason, message}, or null.")
     read_error: str = Field("", description="Why the samples could not be read back, when they could not.")
+    step: Optional[int] = Field(None, description="A capture step (bp.capture in the body): its step number; null for the run's capture option.")
+    window_us: Optional[List[float]] = Field(None, description="A capture step: the window it kept, [from, to] microseconds after t0.")
+    trigger: Optional[Dict[str, Any]] = Field(None, description="A capture step with a trigger: {kind, la, timeout_us, triggered, exact, t_us (the edge, after t0), sample}.")
+
+
+TIMELINE_CALLS = ("gpio.high", "gpio.low", "gpio.set", "gpio.pulse", "gpio.release", "gpio.read", "power_on",
+                  "power_off", "can.write", "dac_output", "dac_stop", "current_out", "adc_read", "reset_target")
+
+
+class TimelineItemSpec(BaseModel):
+    """One command of a timeline: what to run and when."""
+
+    call: Literal["gpio.high", "gpio.low", "gpio.set", "gpio.pulse", "gpio.release", "gpio.read", "power_on",
+                  "power_off", "can.write", "dac_output", "dac_stop", "current_out", "adc_read",
+                  "reset_target"] = Field(description=(
+        "The command. Args: gpio.high/low/release/read {pin}, gpio.set {pin, level}, gpio.pulse {pin, width_s, "
+        "count}, power_on/power_off {supply}, can.write {id, data, ext}, dac_output {path, volts}, dac_stop {}, "
+        "current_out {current_a}, adc_read {source}, reset_target {pulse_s}. A pin is 1-14, 'LA5' or a wiring name."))
+    args: Dict[str, Any] = Field(default_factory=dict)
+    at_s: Optional[float] = Field(None, ge=0, description="Run at this time, seconds after the first item (not before the previous item). Not for the first item.")
+    after_s: Optional[float] = Field(None, ge=0, description="Run this long after the previous item. Give at_s or after_s, not both; neither: right after the previous item. Not for the first item.")
 
 
 class SequenceCheckSpec(BaseModel):
@@ -1540,6 +1583,11 @@ class SequenceRunResult(Compact):
     t0_source: str = Field("timer", description="timer, or start_on (t0 is the external edge).")
     start_on: Optional[SequenceStartOn] = None
     steps_truncated: Optional[Dict[str, Any]] = Field(None, description="Control flow: the pod listed its first 128 step occurrences; `dropped` were not listed and per_step has the counts and lateness of every step that ran more than once. Faults and checks cover every occurrence.")
+    timeline: Optional[Dict[str, Any]] = Field(None, description="run_timeline only: items sent, lead_s, late_arrivals (commands that reached the pod after their time) and clock_drift_ppm.")
+    reads: List[Dict[str, Any]] = Field(default_factory=list, description="run_timeline only: the values of gpio.read and adc_read items, in order ({item, call, value}).")
+    fault_sets: List[Dict[str, Any]] = Field(default_factory=list, description="One entry per `with fault_set(...)`: name, line, switches (on, source step/when/until/duration/end, t_us, took_us; edge, level, deferred for an edge), switch_count, noop.")
+    stimuli: List[Dict[str, Any]] = Field(default_factory=list, description="One entry per stimulus(): target, name, line, start_us, duration_us, ticks, late_ticks, stopped, last; dac for a DAC output (rate_hz, samples).")
+    sensor_tick: Optional[Dict[str, Any]] = Field(None, description="The tick that stepped sensor stimuli: tick_hz, ticks, slipped, max_slip_us, max_us, planned_us, errors.")
     attempts: int = Field(1, description="Runs made (more than 1 when a retry policy ran it again).")
     run_id: int = 0
     warnings: List[str] = Field(default_factory=list, description="Fault-policy warnings (action warn, retried attempts).")
