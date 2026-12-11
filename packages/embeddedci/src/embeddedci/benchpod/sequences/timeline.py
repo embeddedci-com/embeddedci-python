@@ -247,6 +247,7 @@ class TimelineSession(PinClaims):
         # Pushes sent and not answered yet (pipelined), oldest first: (reply, its items).
         self._inflight: List[Tuple["concurrent.futures.Future[TimedReply]", List[TimelineItem]]] = []
         self._pusher: Optional[concurrent.futures.ThreadPoolExecutor] = None
+        self._slots = 1                   # pushes on the wire at once (with a pusher)
         self._push_wire = self._wire
         self._gaps = 0                      # gap refusals in a row (pipelined pushes out of order)
         self._sent_upto = 0                 # the last n the pod accepted
@@ -499,6 +500,15 @@ class TimelineSession(PinClaims):
         if _pipelined(self._pod):
             self._pusher = concurrent.futures.ThreadPoolExecutor(max_workers=PIPELINE, thread_name_prefix="benchpod-tl-push")
             self._push_wire = TimelineWire(_Transport(self._pod), clock=lambda: _clock())
+            self._slots = PIPELINE
+        elif self._cloud:
+            # One push at a time (the relay takes one command at a time; through BenchPod's lock, so polls wait
+            # their turn), but from a thread of its own: the commands recorded while a push is out (a round trip
+            # of about 170 ms) go together in the next one. Pushed from the recording thread, a host that fell
+            # behind sent one command a round trip and never caught up (bench #357 round 4: 86 pushes for 100).
+            self._pusher = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="benchpod-tl-push")
+            self._push_wire = self._wire
+            self._slots = 1
         self._state = "open"
         self._restart()
         self._start_heartbeat()
@@ -569,7 +579,7 @@ class TimelineSession(PinClaims):
 
     def _flush(self, force: bool = False) -> None:
         """Send what is pending. Over a pipelined connection up to :data:`PIPELINE` pushes are on the wire at
-        once and the last ones may still be in flight on return (:meth:`_drain` waits for them). With every
+        once (the cloud: one), and the last ones may still be in flight on return (:meth:`_drain` waits for them). With every
         slot taken, a batch that is not full stays pending unless ``force``: the commands recorded meanwhile
         join it, and the heartbeat or the next command sends it when a reply frees a slot. Waiting for a slot
         for each command (bench #357) sent one command a push, a round trip for two commands, and a host behind
@@ -578,7 +588,7 @@ class TimelineSession(PinClaims):
             while self._pending and self._state == "open":
                 self._reap_done()
                 batch = self._next_batch()
-                if self._pusher is not None and len(self._inflight) >= PIPELINE:
+                if self._pusher is not None and len(self._inflight) >= self._slots:
                     if not force and len(batch) < self._batch_max:
                         return
                     self._reap_one()      # a full batch waits for a slot: the recording thread waits with it
@@ -637,7 +647,7 @@ class TimelineSession(PinClaims):
                 self._pending.clear()
                 self._poll()
                 return
-            if name == TL_GAP and self._pusher is not None and self._gaps < 4 * PIPELINE:
+            if name == TL_GAP and self._slots > 1 and self._gaps < 4 * PIPELINE:
                 # Pipelined pushes can reach the pod out of order: the pod refused this one whole, so send it
                 # again after the ones before it (_push_all).
                 self._gaps += 1

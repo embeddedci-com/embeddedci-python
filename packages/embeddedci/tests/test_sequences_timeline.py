@@ -192,6 +192,28 @@ def test_the_cloud_is_never_pipelined(monkeypatch):
     assert not tl_mod._pipelined(P())
 
 
+@pytest.mark.parametrize("spacing_ms", [50, 20])
+def test_the_cloud_catches_up_after_a_slow_push_with_full_pushes(monkeypatch, spacing_ms):
+    # bench #357 round 4 (cloud, 170 ms round trips): one push took 830 ms, and then the recording thread,
+    # which pushed itself, sent one command a round trip and never caught up (86 pushes for 100 commands).
+    # The cloud's pushes go from a thread of their own, one at a time: what is recorded meanwhile goes next.
+    from embeddedci.benchpod.sequences import core
+
+    monkeypatch.setattr(core, "_is_cloud", lambda bp: True)
+    t, pod, bp = make(monkeypatch, rtt=(0.085, 0.085))
+    with warnings.catch_warnings(), bp.timeline(lead=500 * ms):
+        warnings.simplefilter("ignore", BenchPodFaultWarning)
+        for k in range(100):
+            if k == 16:
+                pod.stall_next_push = 0.66                       # the slow push
+            bp.set_gpio(3, k % 2)
+            bp.sleep(spacing_ms * ms)
+    assert [r["n"] for r in pod.ran] == list(range(1, 101))
+    sizes = [len(q["items"]) for q in pod.requests if q.get("op") == "tl_push"]
+    assert len(sizes) <= 25 and max(sizes) <= 8, sizes
+    assert sum(1 for n in sizes[3:-1] if n == 1) <= 2, sizes
+
+
 def test_a_late_arrival_is_a_timing_warning_at_the_line_of_the_command(monkeypatch):
     t, pod, bp = make(monkeypatch)
     with warnings.catch_warnings(record=True) as caught:
