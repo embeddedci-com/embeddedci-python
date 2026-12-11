@@ -1,5 +1,12 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- Timeline mode: `benchpod.gpio("EN").high()` inside `with benchpod.timeline()` no longer adds a second item.
+  `gpio()` claims the pin on every call; on a pin already in that mode the claim was queued at the same time as
+  the edge, drove the pin to its idle level first and pushed the edge about 30 µs past its bound (a timing
+  warning on every edge). The timeline now drops a claim that changes nothing.
+
 ## 4.1.0
 
 Timed sequences. Needs pod firmware 4.1.0 or later; an older pod raises `UnsupportedFeatureError` before anything

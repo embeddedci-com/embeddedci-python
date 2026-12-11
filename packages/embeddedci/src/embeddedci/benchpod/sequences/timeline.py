@@ -224,6 +224,7 @@ class TimelineSession(PinClaims):
         self._resolver = Resolver(pod, function=self._faults)
         self._claims: Dict[int, str] = {}
         self._modes: Dict[int, str] = {}
+        self._modes_loaded = False
         self._owner: Optional[int] = None
         self._active = False
         self._section = "body"
@@ -333,6 +334,10 @@ class TimelineSession(PinClaims):
             return None                                  # the pod answers these during a run
         if cmd == "la_pins" and self._state == "new":
             return None                                  # the pin mode question, before the run
+        if cmd == "gpio":
+            req = self._without_known_claims(req)
+            if req is None:
+                return {}                                # every pin is already in that mode: nothing to time
         reqs = self._gpio_requests(req) if cmd == "gpio" else [dict(req)]
         site = _call_site()
         reply: Any = {}
@@ -349,6 +354,25 @@ class TimelineSession(PinClaims):
                 continue
             reply = self._submit(m, one, site)
         return reply if reply is not None else {}
+
+    def _without_known_claims(self, req: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+        """``benchpod.gpio("EN")`` claims the pin each time it is called: a request with a ``mode`` and no
+        ``level``. On a pin already in that mode (claimed before the block, or earlier in it) the claim
+        changes nothing, but as an item it would drive the pin to its idle level at the same time as the
+        next command and push that command past its bound. Drop those pins; None when none is left."""
+        mode, las = req.get("mode"), req.get("la")
+        if mode not in ("output", "open_drain") or req.get("level") is not None or las is None:
+            return dict(req)
+        pins = list(las) if isinstance(las, (list, tuple)) else [las]
+        if self._state == "new":
+            self._load_modes()
+        left = [la for la in pins
+                if not (isinstance(la, int) and self._claims.get(la, self._modes.get(la)) == mode)]
+        if not left:
+            return None
+        out = dict(req)
+        out["la"] = left if isinstance(las, (list, tuple)) else left[0]
+        return out
 
     def _not_a_command(self, req: Mapping[str, Any]) -> TimelineError:
         tbl = _builtins.table()
@@ -471,15 +495,22 @@ class TimelineSession(PinClaims):
                 out.append(cat)
         return out
 
-    def _open(self) -> None:
-        # Pin modes for level-only calls on pins claimed before the block: the pod will not answer later.
+    def _load_modes(self) -> None:
+        """Pin modes for level-only calls and repeated claims on pins claimed before the block: asked once,
+        before the run (the pod will not answer later)."""
+        if self._modes_loaded:
+            return
         try:
             reply = self._pod.command({"cmd": "la_pins", "la": list(range(1, 15))})
             for p in (reply.get("pins") if isinstance(reply, Mapping) else None) or []:
                 if isinstance(p, Mapping) and isinstance(p.get("la"), int) and p.get("gpio") in ("output", "open_drain"):
                     self._modes[int(p["la"])] = str(p["gpio"])
+            self._modes_loaded = True                   # a failed question is asked again when the run opens
         except (BenchPodError, OSError):
             pass
+
+    def _open(self) -> None:
+        self._load_modes()
         self._source, self._wrapper_sites = self._wrapper()
         seq = SequenceWire(_Direct(self))
         compiled = seq.compile(self._source)

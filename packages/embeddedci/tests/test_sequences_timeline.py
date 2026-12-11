@@ -438,3 +438,18 @@ def _busy(bp):
     assert len(polls) >= 3                                    # every quarter of the link timeout
     assert tl.result.verdict == "passed"
     assert [r["n"] for r in pod.ran] == [1, 2]
+
+
+def test_claiming_a_pin_again_in_the_block_adds_no_item(monkeypatch):
+    # benchpod.gpio(...) claims the pin on every call. On a pin already in that mode the claim was an extra
+    # item at the same time as the edge, which drove the pin low first and pushed the edge ~30 us late.
+    t, pod, bp = make(monkeypatch)
+    pod.pin_modes.update({3: "output"})              # claimed before the block
+    with bp.timeline(lead=50 * ms):
+        bp.gpio(3).high()
+        bp.sleep(1 * ms)
+        bp.gpio(3).low()
+        bp.gpio(5).high()                            # a pin not claimed before: its claim is an item
+        bp.gpio(5).low()                             # ... once
+    assert [(i["bi"], i["req"]["la"]) for i in pod.pushed()] == [
+        ("gpio.high", 3), ("gpio.low", 3), ("gpio.low", 5), ("gpio.high", 5), ("gpio.low", 5)]
