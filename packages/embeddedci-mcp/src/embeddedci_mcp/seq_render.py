@@ -207,6 +207,23 @@ def summary(result: Any) -> str:
     lk = result.link
     if lk is not None and lk.lost:
         lines.append(f"link lost ({lk.lost}) at {_t(lk.lost_at)}")
+    for fs in result.fault_sets:
+        lines.append(f"fault set '{fs.get('name')}' (line {fs.get('line')}): {fs.get('switch_count', 0)} switch(es)"
+                     + (f", {fs['noop']} no-op" if fs.get("noop") else ""))
+    for st in result.stimuli:
+        if st.get("started") is False:
+            lines.append(f"stimulus {st.get('target')} (line {st.get('line')}) never started")
+        elif st.get("late_ticks"):
+            lines.append(f"stimulus {st.get('target')} (line {st.get('line')}): {st['late_ticks']} late tick(s)")
+    tick = result.sensor_tick
+    if tick and tick.get("slipped"):
+        lines.append(f"sensor tick ({tick.get('tick_hz')} Hz): {tick['slipped']} of {tick.get('ticks')} ticks more "
+                     f"than 50 us late, worst {tick.get('max_slip_us')} us")
+    cap = result.capture
+    trig = None if cap is None else cap.trigger
+    if trig is not None and trig.get("triggered") is False:
+        lines.append(f"capture step: no {trig.get('kind')} edge on LA{trig.get('la')} within "
+                     f"{_t((trig.get('timeout_us') or 0) / 1e6)}; the window ends at the timeout")
     if result.timing is not None:
         lines += _timing_health(result.timing)
     return "\n".join(lines)
@@ -251,6 +268,7 @@ def render_run(result: Any, notes: List[str], capture_row: Any, check_outcomes: 
         mark_steps=result.mark_steps, verdict_reason=result.verdict_reason,
         capture=capture_row, capture_checks=check_outcomes,
         monitors=[_monitor_row(x) for x in result.monitors], tasks=[_task_row(t) for t in result.tasks],
+        fault_sets=result.fault_sets, stimuli=result.stimuli, sensor_tick=result.sensor_tick,
         safe_state=None if ss is None else m.SequenceSafeStateRow(
             reason=ss.reason, monitor=ss.monitor, trigger_us=us(ss.trigger), first_effect_us=us(ss.first_effect),
             reaction_us=us(ss.reaction), ok=ss.ok, failed_steps=ss.failed_steps, ignored=ss.ignored),

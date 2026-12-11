@@ -10,6 +10,18 @@ firmware 4.1.0 or later for them.
   function's default arguments when you pass none (`planned: false` says when it cannot). It falls back to a pod
   dry-run compile without the engine.
 - Errors read `BP0110 schedule conflict, line 4, column 9: message. Fix: ...` (the code and the catalog's MCP fix); fault rows have a `fix`. Arguments: `capture_checks` (checks on the capture; the program's own `check()` calls come back in `program_checks`), `link_timeout_s` (seconds like the others), `detail="debug"` for the executor's numbers and the pod's JSON per planned step, and `simulate={inputs, replies}` on `check_sequence` to run the program on a model of the pod.
+- Firmware 17005683 features in the sequence language (`source` of `run_sequence` and `check_sequence`, described in
+  `benchpod://sequences`): fault sets (`with fault_set(...)`, `fault_on`, `fault_off`, switched by a sampled
+  condition, an LA edge or a duration; `BP0116`), `stimulus()` on emulated sensors and DAC outputs (`BP0117`) and
+  `bp.capture(...)` as a step. The result gets `fault_sets`, `stimuli`, `sensor_tick`, and `capture.step`,
+  `window_us`, `trigger`; the new fault category `capture_timeout` (`require_trigger`).
+- New tool `run_timeline`: a list of commands with times (`at_s`, `after_s`) on the pod's clock, sent while the run
+  goes on (timeline mode; 2 ms apart over USB and the LAN, about 40 commands a second over the cloud), with
+  `safe_state` and `cleanup` commands. The result is the one of `run_sequence` plus `timeline` and `reads`.
+- `can_write` and `can_respond` take a `fault` (`skip` or `corrupt`, with `byte`, `xor`, `count`, `every`, `mask`):
+  the pod skips or corrupts the frames it sends (a missing or wrong reply). For `can_write` the rule applies to
+  one frame (or `count`) and is removed after the write; for `can_respond` it stays until `clear=true`
+  (which removes fault rules too) or `can_close`. Needs pod firmware 4.1.0 or later.
 - The language is in the resource `benchpod://sequences`; the tool descriptions are short. `require` takes `hard`,
   `bounded` or a tolerance in seconds. Steps carry the timing level, resource and effect time; schedule conflicts
   and unmet levels are tool errors at the step's line, with a fix.

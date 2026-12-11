@@ -35,6 +35,7 @@ class FakeCanPod:
         self._rx = []          # queued frames for can_read (loopback echo)
         self._overflow = 0
         self._rules = []       # autonomous-responder rules
+        self._faults = []      # can_fault rules
         self._resp_hits = 0
         self.ts_schedule = None   # list of ts values to hand out, else a counter
         self._ts_i = 0
@@ -105,6 +106,15 @@ class FakeCanPod:
                 "reply_id": int(req["reply_id"]), "reply_ext": bool(req.get("reply_ext", False)),
                 "reply_data": list(req.get("reply_data", []))})
             return {"status": "ok", "data": {"rule": len(self._rules) - 1, "rules": len(self._rules)}}
+        if cmd == "can_fault":
+            if req.get("clear"):
+                self._faults = []
+            elif req.get("remove"):
+                self._faults = [f for f in self._faults if (f["id"], f["ext"], f["action"]) !=
+                                (req["id"], bool(req.get("ext", False)), req["action"])]
+            else:
+                self._faults.append({"id": req["id"], "ext": bool(req.get("ext", False)), "action": req["action"]})
+            return {"status": "ok", "data": {"rules": len(self._faults)}}
         if cmd == "can_read":
             want = min(int(req.get("max", 8)), self.read_cap)
             take, self._rx = self._rx[:want], self._rx[want:]
@@ -414,3 +424,24 @@ def test_can_read_result_pending():
                                   "overflow": 0, "pending": 3})
     assert r.pending == 3 and r.frames[0].fd and r.frames[0].brs
     assert CanReadResult.from_reply({"frames": []}).pending == 0
+
+
+def test_can_fault_rules(bp, pod):
+    assert bp.can_fault(0x100, "corrupt", byte=7, xor=1, count=3) == {"rules": 1}
+    assert pod.requests[-1] == {"cmd": "can_fault", "id": 0x100, "ext": False, "action": "corrupt", "byte": 7,
+                                "xor": 1, "count": 3, "every": 1}
+    bp.can_fault(0x200, "skip", ext=True, every=2, mask=0x7F0)
+    assert pod.requests[-1]["mask"] == 0x7F0 and pod.requests[-1]["ext"] is True
+    assert bp.can_fault_remove(0x100, "corrupt") == {"rules": 1}
+    assert pod.requests[-1] == {"cmd": "can_fault", "remove": True, "id": 0x100, "ext": False, "action": "corrupt"}
+    assert bp.can_fault_clear() == {"rules": 0}
+    with pytest.raises(ValueError):
+        bp.can_fault(0x100, "drop")
+
+
+def test_canbus_fault_helpers(bp, pod):
+    with bp.open_can(mode="internal") as can:
+        assert can.add_fault(0x100, "skip", count=1) == {"rules": 1}
+        assert can.remove_fault(0x100, "skip") == {"rules": 0}
+        can.add_fault(0x101, "skip")
+        assert can.clear_faults() == {"rules": 0}

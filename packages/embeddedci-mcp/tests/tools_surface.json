@@ -370,11 +370,89 @@
       "title": "CAN auto-responder"
     },
     "input": {
+      "$defs": {
+        "CanFaultSpec": {
+          "description": "What to do to frames the pod sends (firmware can_fault): skip them or corrupt a data byte.",
+          "properties": {
+            "action": {
+              "description": "skip: the frame is not sent. corrupt: data byte `byte` is XORed with `xor` (the CRC stays valid).",
+              "enum": [
+                "skip",
+                "corrupt"
+              ],
+              "type": "string"
+            },
+            "byte": {
+              "default": 0,
+              "description": "corrupt: which data byte.",
+              "maximum": 63,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "count": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Apply to this many frames, then the rule is spent (0: no limit). Default: 1 for can_write, no limit for can_respond."
+            },
+            "every": {
+              "default": 1,
+              "description": "Apply to every Nth matching frame.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "mask": {
+              "anyOf": [
+                {
+                  "maximum": 536870911,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Match the id on these bits only."
+            },
+            "xor": {
+              "default": 255,
+              "description": "corrupt: the bits to flip.",
+              "maximum": 255,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        }
+      },
       "properties": {
         "clear": {
           "default": false,
-          "description": "Remove all responder rules instead of adding one.",
+          "description": "Remove all responder rules (and fault rules) instead of adding one.",
           "type": "boolean"
+        },
+        "fault": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanFaultSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Skip or corrupt the replies this rule sends (a missing or wrong answer from the simulated ECU). Applies to every reply, or to `count` of them, until clear=true or can_close. Needs firmware 4.1.0 or later."
         },
         "match_ext": {
           "default": false,
@@ -473,6 +551,72 @@
       "title": "Send a CAN frame"
     },
     "input": {
+      "$defs": {
+        "CanFaultSpec": {
+          "description": "What to do to frames the pod sends (firmware can_fault): skip them or corrupt a data byte.",
+          "properties": {
+            "action": {
+              "description": "skip: the frame is not sent. corrupt: data byte `byte` is XORed with `xor` (the CRC stays valid).",
+              "enum": [
+                "skip",
+                "corrupt"
+              ],
+              "type": "string"
+            },
+            "byte": {
+              "default": 0,
+              "description": "corrupt: which data byte.",
+              "maximum": 63,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "count": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Apply to this many frames, then the rule is spent (0: no limit). Default: 1 for can_write, no limit for can_respond."
+            },
+            "every": {
+              "default": 1,
+              "description": "Apply to every Nth matching frame.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "mask": {
+              "anyOf": [
+                {
+                  "maximum": 536870911,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Match the id on these bits only."
+            },
+            "xor": {
+              "default": 255,
+              "description": "corrupt: the bits to flip.",
+              "maximum": 255,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        }
+      },
       "properties": {
         "brs": {
           "anyOf": [
@@ -513,6 +657,18 @@
           "default": false,
           "description": "29-bit extended identifier.",
           "type": "boolean"
+        },
+        "fault": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanFaultSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Skip this frame or corrupt one of its data bytes (a test of how the DUT handles a missing or wrong frame). The rule applies to count frames (default 1) and is removed after the write. Needs firmware 4.1.0 or later."
         },
         "fd": {
           "anyOf": [
@@ -5169,6 +5325,214 @@
       },
       "required": [
         "source"
+      ],
+      "type": "object"
+    }
+  },
+  "run_timeline": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Run commands at times on the pod's clock"
+    },
+    "input": {
+      "$defs": {
+        "TimelineItemSpec": {
+          "description": "One command of a timeline: what to run and when.",
+          "properties": {
+            "after_s": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Run this long after the previous item. Give at_s or after_s, not both; neither: right after the previous item. Not for the first item."
+            },
+            "args": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "at_s": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Run at this time, seconds after the first item (not before the previous item). Not for the first item."
+            },
+            "call": {
+              "description": "The command. Args: gpio.high/low/release {pin}, gpio.set {pin, level}, gpio.pulse {pin, width_s, count}, power_on/power_off {supply}, can.write {id, data, ext}, dac_output {path, volts}, dac_stop {}, current_out {current_a}, adc_read {source}, reset_target {pulse_s}. A pin is 1-14, 'LA5' or a wiring name.",
+              "enum": [
+                "gpio.high",
+                "gpio.low",
+                "gpio.set",
+                "gpio.pulse",
+                "gpio.release",
+                "power_on",
+                "power_off",
+                "can.write",
+                "dac_output",
+                "dac_stop",
+                "current_out",
+                "adc_read",
+                "reset_target"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "cleanup": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TimelineItemSpec"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands (no times) that always run at the end, after the last item."
+        },
+        "faults": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fault policy, as for run_sequence."
+        },
+        "items": {
+          "description": "The commands in order, each with `call`, `args` and when: `at_s` (seconds after the first item) or `after_s` (after the previous item). The first item runs at the start. Times must not go back.",
+          "items": {
+            "$ref": "#/$defs/TimelineItemSpec"
+          },
+          "maxItems": 400,
+          "minItems": 1,
+          "type": "array"
+        },
+        "lead_s": {
+          "anyOf": [
+            {
+              "maximum": 10,
+              "minimum": 0.002,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How far ahead of the pod's clock the first command is stamped, absorbing the network. Default 50 ms on the LAN and USB, 500 ms over the cloud."
+        },
+        "link_timeout_s": {
+          "anyOf": [
+            {
+              "maximum": 600,
+              "minimum": 0.2,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The pod stops the timeline (safe_state, cleanup) when it hears nothing for this long. Default 2 s, 10 s over the cloud."
+        },
+        "report": {
+          "default": "faults",
+          "description": "all: the pod reports every command's times, not only reads and failures.",
+          "enum": [
+            "faults",
+            "all"
+          ],
+          "type": "string"
+        },
+        "safe_state": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TimelineItemSpec"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands (no times) the pod runs when the timeline trips: a lost link, the timeout or an abort."
+        },
+        "safe_state_on": {
+          "anyOf": [
+            {
+              "enum": [
+                "emergency",
+                "any_fault"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which faults run the program's `with safe_state():` block. 'emergency' (the default): a monitor with on_fail='safe_state', a lost link, an abort, the run's timeout, a max_duration expiry or more timing misses than max_misses. 'any_fault': also any other fault that stops the body (a failed check, a wait timeout, a step error). Needs firmware with the `sequence_safety` feature."
+        },
+        "steps": {
+          "default": "problems",
+          "description": "As for run_sequence.",
+          "enum": [
+            "problems",
+            "all",
+            "none"
+          ],
+          "type": "string"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 600,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longest the timeline stays open."
+        }
+      },
+      "required": [
+        "items"
       ],
       "type": "object"
     }

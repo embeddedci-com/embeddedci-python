@@ -37,7 +37,7 @@ EXPECTED_TOOLS = {
     "save_capture_as_recording",
     "control_loop", "loop_input", "loop_probe", "fpga_image",
     "can_open", "can_write", "can_read", "can_respond", "can_status", "can_close",
-    "la_step", "command", "run_sequence", "check_sequence",
+    "la_step", "command", "run_sequence", "check_sequence", "run_timeline",
     "cloud_list_devices",
     "cloud_runs_list",
     "cloud_run_get",
@@ -1550,3 +1550,146 @@ def test_server_reports_the_package_version_not_the_mcp_librarys():
     opts = server._mcp_server.create_initialization_options()
     assert opts.server_version == embeddedci_mcp.__version__ == version("embeddedci-mcp")
     assert opts.server_version != version("mcp")
+
+
+def test_can_write_fault_corrupts_one_frame_and_removes_the_rule(connected):
+    call("can_open", mode="internal")
+    r = call("can_write", can_id=0x100, data=[1, 2, 3],
+             fault={"action": "corrupt", "byte": 1, "xor": 0xFF})
+    assert r["fault"]["action"] == "corrupt" and r["fault"]["applied"] == 1 and "remaining" not in r["fault"]
+    add = [q for q in connected.requests if q["cmd"] == "can_fault" and "action" in q and not q.get("remove")][-1]
+    assert add["id"] == 0x100 and add["count"] == 1 and add["byte"] == 1 and add["xor"] == 255
+    assert connected.can_faults == []                          # removed after the write
+    assert call("can_read", can_id=0x100, timeout_s=0.5)["frames"][0]["data"] == [1, 0xFD, 3]
+    call("can_write", can_id=0x100, data=[1, 2, 3])            # no rule left: sent as it is
+    assert call("can_read", can_id=0x100, timeout_s=0.5)["frames"][0]["data"] == [1, 2, 3]
+    skipped = call("can_write", can_id=0x101, data=[9], fault={"action": "skip"})
+    assert skipped["fault"]["applied"] == 1
+    assert call("can_read", can_id=0x101, timeout_s=0.1)["matched"] is False
+    call("can_close")
+
+
+def test_can_respond_fault_stays_until_clear(connected):
+    call("can_open", mode="internal")
+    r = call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[0x50],
+             fault={"action": "skip", "every": 2})
+    assert r["rules"] == 1 and r["fault"] == {"action": "skip", "can_id": 0x7E8, "matched": 0, "applied": 0,
+                                               "remaining": True}
+    rule = connected.can_faults[0]
+    assert rule["id"] == 0x7E8 and rule["left"] is None        # no limit for replies
+    with pytest.raises(ToolError, match="no fault"):
+        call("can_respond", clear=True, fault={"action": "skip"})
+    assert call("can_respond", clear=True)["cleared"] is True
+    assert connected.can_faults == []
+    call("can_close")
+
+
+def _refuse_can_fault(connected, monkeypatch, *, remove=False, clear=False, code="BP0999", spent=False):
+    from embeddedci.benchpod.errors import firmware_error
+    real = type(connected)._cmd_can_fault.__get__(connected)
+
+    def refuse(req):
+        if (remove and req.get("remove")) or (clear and req.get("clear")):
+            if spent:
+                connected.can_faults.clear()                    # the rule spent its count: gone, and "not found" on remove
+            raise firmware_error("can_fault refused", cmd="can_fault", code=code, values={})
+        return real(req)
+
+    monkeypatch.setattr(connected, "_cmd_can_fault", refuse)
+
+
+def test_can_write_fault_reports_a_rule_that_could_not_be_removed(connected, monkeypatch):
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, remove=True)
+    # a rule that is still on the pod after the failed removal: an error, not a success
+    with pytest.raises(ToolError, match="may still be active"):
+        call("can_write", can_id=0x100, data=[1], fault={"action": "corrupt", "count": 0})
+    assert connected.can_faults                                 # it really is still there
+
+
+def test_can_write_fault_ignores_a_failed_removal_of_a_spent_rule(connected, monkeypatch):
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, remove=True, spent=True)
+    r = call("can_write", can_id=0x100, data=[1], fault={"action": "skip", "count": 1})   # spent by the frame
+    assert r["fault"]["action"] == "skip"
+
+
+def test_can_respond_clear_only_ignores_an_old_firmware(connected, monkeypatch):
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, clear=True, code="BP0002")     # unknown command: firmware before 4.1.0
+    assert call("can_respond", clear=True)["cleared"] is True
+    _refuse_can_fault(connected, monkeypatch, clear=True, code="BP0999")     # any other refusal is an error
+    with pytest.raises(ToolError):
+        call("can_respond", clear=True)
+
+
+def test_can_respond_leaves_nothing_when_the_fault_rule_is_refused(connected, monkeypatch):
+    call("can_open", mode="internal")
+    from embeddedci.benchpod.errors import firmware_error
+    real = type(connected)._cmd_can_fault.__get__(connected)
+
+    def refuse(req):
+        if "action" in req and not req.get("remove"):
+            raise firmware_error("no room", cmd="can_fault", code="BP0999", values={})
+        return real(req)
+
+    monkeypatch.setattr(connected, "_cmd_can_fault", refuse)
+    with pytest.raises(ToolError):
+        call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
+    assert connected.rules == 0                                  # no responder was installed
+
+
+def test_can_respond_drops_the_fault_rule_when_the_responder_is_refused(connected, monkeypatch):
+    call("can_open", mode="internal")
+    from embeddedci.benchpod.errors import firmware_error
+
+    def refuse(req):
+        raise firmware_error("no room", cmd="can_respond", code="BP0999", values={})
+
+    monkeypatch.setattr(connected, "_cmd_can_respond", refuse)
+    with pytest.raises(ToolError):
+        call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
+    assert connected.can_faults == []                            # the fault rule was taken back
+
+
+def test_can_write_names_both_failures_when_the_write_and_the_cleanup_fail(connected, monkeypatch):
+    from embeddedci.benchpod.errors import firmware_error
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, remove=True)
+    monkeypatch.setattr(connected, "_cmd_can_write",
+                        lambda req: (_ for _ in ()).throw(firmware_error("tx queue full", cmd="can_write", code="BP0999", values={})))
+    with pytest.raises(ToolError, match=r"tx queue full.*may still be active"):
+        call("can_write", can_id=0x100, data=[1], fault={"action": "corrupt", "count": 0})
+    assert connected.can_faults
+
+
+def test_can_respond_names_both_failures_when_the_responder_and_the_cleanup_fail(connected, monkeypatch):
+    from embeddedci.benchpod.errors import firmware_error
+    call("can_open", mode="internal")
+    _refuse_can_fault(connected, monkeypatch, remove=True)
+    monkeypatch.setattr(connected, "_cmd_can_respond",
+                        lambda req: (_ for _ in ()).throw(firmware_error("no room", cmd="can_respond", code="BP0999", values={})))
+    with pytest.raises(ToolError, match=r"no room.*may still be active"):
+        call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
+    assert connected.can_faults
+
+
+def test_a_corrupt_fault_needs_a_byte_the_frame_has(connected):
+    call("can_open", mode="internal")
+    with pytest.raises(ToolError, match="past the end of data"):
+        call("can_write", can_id=0x100, data=[1, 2], fault={"action": "corrupt", "byte": 2})
+    with pytest.raises(ToolError, match="empty"):
+        call("can_write", can_id=0x100, fault={"action": "corrupt"})
+    with pytest.raises(ToolError, match="past the end of reply_data"):
+        call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "corrupt", "byte": 1})
+    assert not getattr(connected, "can_faults", []) and connected.rules == 0           # nothing was installed
+    call("can_write", can_id=0x100, data=[1, 2], fault={"action": "corrupt", "byte": 1})   # the last byte is fine
+
+
+def test_can_write_refuses_a_temporary_rule_that_would_remove_the_users(connected):
+    call("can_open", mode="internal")
+    call("can_respond", match_id=0x7DF, reply_id=0x7E8, reply_data=[1], fault={"action": "skip"})
+    with pytest.raises(ToolError, match="already on the pod"):
+        call("can_write", can_id=0x7E8, data=[1], fault={"action": "skip"})
+    assert len(connected.can_faults) == 1                       # the user's rule is still there
+    call("can_write", can_id=0x7E8, data=[1], fault={"action": "corrupt"})     # another action: fine

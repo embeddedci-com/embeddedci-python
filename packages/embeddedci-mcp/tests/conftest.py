@@ -604,7 +604,41 @@ class FakeTransport(Transport):
     def _cmd_dac_loop_probe(self, req):
         return {"i": 64000, "in": 32768, "source": "fixed", "code16": 20000}
 
+    def _cmd_can_fault(self, req):
+        rules = self.__dict__.setdefault("can_faults", [])
+        if req.get("clear"):
+            rules.clear()
+        elif req.get("remove"):
+            rules[:] = [r for r in rules if (r["id"], r["ext"], r["action"]) !=
+                        (req["id"], bool(req.get("ext", False)), req["action"])]
+        else:
+            rules.append({"id": req["id"], "ext": bool(req.get("ext", False)), "action": req["action"],
+                          "byte": req.get("byte", 0), "xor": req.get("xor", 255), "left": req.get("count", 0) or None,
+                          "matched": 0, "applied": 0})
+        return {"rules": len(rules)}
+
+    def _apply_can_fault(self, frame_id, ext, data):
+        """The pod's fault rules on a frame it sends: the data to send, or None when it is skipped."""
+        for r in self.__dict__.get("can_faults", []):
+            if r["id"] != frame_id or r["ext"] != ext or r["left"] == 0:
+                continue
+            r["matched"] += 1
+            r["applied"] += 1
+            if r["left"]:
+                r["left"] -= 1
+            if r["action"] == "skip":
+                return None
+            data = list(data)
+            if r["byte"] < len(data):
+                data[r["byte"]] ^= r["xor"]
+            return data
+        return data
+
     def _cmd_can_write(self, req):
+        sent = self._apply_can_fault(req["id"], req["ext"], req["data"])
+        if sent is None:
+            return {"queued": True}
+        req = dict(req, data=sent)
         fd = len(req["data"]) > 8 or req.get("fd", False)
         self.can_rx.append({"id": req["id"], "data": req["data"], "ext": req["ext"],
                             "rtr": req["rtr"], "fd": fd, "brs": fd and req.get("brs", True),
@@ -623,7 +657,9 @@ class FakeTransport(Transport):
         return {"rule": self.rules - 1, "rules": self.rules}
 
     def _cmd_can_status(self, req):
-        return {"mode": "internal", "bitrate": 500000, "bus_off": False}
+        return {"mode": "internal", "bitrate": 500000, "bus_off": False,
+                "faults": [{"rule": i, "id": r["id"], "action": r["action"], "matched": r["matched"],
+                            "applied": r["applied"]} for i, r in enumerate(self.__dict__.get("can_faults", []))]}
 
     # -- chunked / streaming --
     def samples(self, req: dict) -> list:

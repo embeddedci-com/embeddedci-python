@@ -3412,6 +3412,32 @@ class BenchPod:
         """Remove all autonomous-responder rules."""
         return _dict(self.command({"cmd": "can_respond", "clear": True}))
 
+    def can_fault(self, can_id: int, action: str, *, ext: bool = False, byte: int = 0, xor: int = 255,
+                  count: int = 0, every: int = 1, mask: Optional[int] = None) -> Dict[str, Any]:
+        """Add a fault rule for the frames the pod sends with ``can_id``: its automatic replies
+        (:meth:`can_respond`), :meth:`can_write` and the ``can.write`` steps of a sequence. ``action`` is
+        ``"skip"`` (the frame is not sent) or ``"corrupt"`` (data byte ``byte`` is XORed with ``xor``; the CRC
+        stays valid). ``count`` limits the rule to that many frames (0: no limit), ``every=N`` applies it to every
+        Nth matching frame, ``mask`` matches the id on those bits only. At most 4 rules; they stay over
+        :meth:`can_config` and go with :meth:`can_disable`. Returns ``{"rules": n}``. Needs pod firmware 4.1.0
+        or later."""
+        if action not in ("skip", "corrupt"):
+            raise ValueError(f"action is 'skip' or 'corrupt', got {action!r}")
+        msg: Dict[str, Any] = {"cmd": "can_fault", "id": int(can_id), "ext": bool(ext), "action": action,
+                               "byte": int(byte), "xor": int(xor), "count": int(count), "every": int(every)}
+        if mask is not None:
+            msg["mask"] = int(mask)
+        return _dict(self.command(msg))
+
+    def can_fault_remove(self, can_id: int, action: str, *, ext: bool = False) -> Dict[str, Any]:
+        """Remove the fault rules with this id, ext and action."""
+        return _dict(self.command({"cmd": "can_fault", "remove": True, "id": int(can_id), "ext": bool(ext),
+                                   "action": action}))
+
+    def can_fault_clear(self) -> Dict[str, Any]:
+        """Remove every fault rule."""
+        return _dict(self.command({"cmd": "can_fault", "clear": True}))
+
     def can_disable(self) -> Dict[str, Any]:
         """Stop FDCAN1 and release the peripheral."""
         return _dict(self.command({"cmd": "can_stop"}))

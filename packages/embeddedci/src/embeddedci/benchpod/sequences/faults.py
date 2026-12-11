@@ -2,7 +2,7 @@
 
 The pod reports every fault of a run; the SDK applies the policy. A fault has a **category**
 (``step_error``, ``expect``, ``bus``, ``power``, ``connection``, ``timing``, ``unsplit``,
-``wait_timeout``, ``deadline``, ``start_timeout``, ``capture``), an owner (the **bench**:
+``wait_timeout``, ``deadline``, ``start_timeout``, ``capture``, ``capture_timeout``), an owner (the **bench**:
 the pod or SDK side, or the **dut**) and sometimes a BP code. A policy maps them to an action:
 
 * ``"fail"``: the test fails (verdict ``failed`` for a DUT fault, ``error`` for a bench fault,
@@ -126,7 +126,7 @@ for _cls in (SequenceFaultError, SequenceBenchError):
 DEFAULTS: Dict[str, str] = {
     "step_error": "fail", "expect": "fail", "bus": "fail", "power": "fail", "connection": "fail",
     "wait_timeout": "fail", "deadline": "fail", "start_timeout": "fail", "timing": "warn", "unsplit": "ignore", "capture": "warn",
-    "monitor": "fail", "safe_state": "fail", "max_duration": "fail",
+    "monitor": "fail", "safe_state": "fail", "max_duration": "fail", "capture_timeout": "fail",
 }
 #: The categories you can set, in the order the docs list them.
 CATEGORIES: Tuple[str, ...] = tuple(DEFAULTS)

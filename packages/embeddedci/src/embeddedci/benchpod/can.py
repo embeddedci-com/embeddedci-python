@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, List, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, Sequence, Union
 
 from .constants import CAN_MODES, check_choice
 from .errors import CanTimeout
@@ -256,6 +256,18 @@ class CanBus:
     def clear_responders(self) -> dict:
         """Remove all autonomous-responder rules."""
         return self._bp.can_respond_clear()
+
+    def add_fault(self, can_id: int, action: str, **kwargs: Any) -> dict:
+        """Skip or corrupt frames the pod sends with this id. See :meth:`BenchPod.can_fault`."""
+        return self._bp.can_fault(can_id, action, **kwargs)
+
+    def remove_fault(self, can_id: int, action: str, *, ext: bool = False) -> dict:
+        """Remove the fault rules with this id, ext and action."""
+        return self._bp.can_fault_remove(can_id, action, ext=ext)
+
+    def clear_faults(self) -> dict:
+        """Remove every fault rule."""
+        return self._bp.can_fault_clear()
 
     def simulate_ecu(self, rules: dict) -> None:
         """Install a whole responder table at once. ``rules`` maps a request id

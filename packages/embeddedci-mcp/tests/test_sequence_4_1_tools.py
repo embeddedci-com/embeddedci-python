@@ -1,0 +1,233 @@
+"""4.1.0 additions to the sequence tools: fault sets, stimulus, capture as a step (their results and the
+language text), BP0116 / BP0117 errors, and run_timeline. Fake pods only: nothing here touches hardware."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+from mcp.server.fastmcp.exceptions import ToolError
+
+SDK_TESTS = Path(__file__).resolve().parents[2] / "embeddedci" / "tests"
+sys.path.insert(0, str(SDK_TESTS))
+seq_fake = pytest.importorskip("seq_fake")
+tl_fake = pytest.importorskip("tl_fake")
+
+from embeddedci.benchpod import BenchPod, Wiring  # noqa: E402
+from embeddedci.benchpod.sequences import core as seq_core  # noqa: E402
+from embeddedci.benchpod.sequences import load_engine  # noqa: E402
+
+import embeddedci_mcp.guide as guide  # noqa: E402
+import embeddedci_mcp.session as session_mod  # noqa: E402
+
+from conftest import call  # noqa: E402
+
+# a fake pod on this machine: no lease, and nothing to authenticate against the cloud
+LOCAL_ONLY = dict(lease=False, **{"api_" + "key": "", "api_base": ""})
+
+FAULT_SET = '''def brownout(bp):
+    with fault_set("bad_link"):
+        bp.gpio(3).low()
+    try:
+        sleep(10 * ms)
+        fault_on("bad_link")
+        sleep(5 * ms)
+        fault_off("bad_link")
+    finally:
+        fault_off("bad_link")
+'''
+
+STIMULUS = '''def heat(bp):
+    try:
+        stimulus("env.temperature_c", hold(25, 100 * ms), ramp(25, 85, 1.0), name="warm")
+        sleep(20 * ms)
+    finally:
+        stimulus_stop("env.temperature_c")
+'''
+
+CAPTURE_STEP = '''def alarm(bp):
+    bp.gpio(3).high()
+    sleep(10 * ms)
+    bp.capture(la=[3, 6], trigger=rising(6), pre=1 * ms, post=2 * ms, timeout=50 * ms)
+    bp.gpio(3).low()
+    sleep(5 * ms)
+'''
+
+
+@pytest.fixture(autouse=True)
+def _no_collection():
+    seq_core.collect_results(None)
+    yield
+
+
+@pytest.fixture
+def seq_pod(monkeypatch):
+    pod = seq_fake.SeqPod(features_rev=44)
+    monkeypatch.setattr(session_mod, "BenchPod",
+                        lambda c, **k: BenchPod(transport=pod, wiring=Wiring.preset(), **LOCAL_ONLY))
+    call("connect", connection="192.168.1.50", la_voltage=3.3)
+    return pod
+
+
+def _engine():
+    try:
+        load_engine()
+    except Exception:
+        pytest.skip("the sequence engine (wasmtime) is not installed")
+
+
+# -- the language text -------------------------------------------------------------------------
+
+def test_the_language_resource_covers_the_new_features():
+    for word in ("fault_set", "fault_on", "stimulus(", "bp.capture(", "capture_timeout", "BP0116", "BP0117",
+                 "bp.can.fault", "run_timeline", "sensor_tick"):
+        assert word in guide.SEQUENCES, word
+    assert "run_timeline" in guide.GUIDE and "fault_set" in guide.GUIDE
+    assert "—" not in guide.SEQUENCES                      # no em dashes in user-facing text
+
+
+# -- check_sequence compiles the new statements ------------------------------------------------
+
+DAC_STIMULUS = '''def sweep(bp):
+    with setup():
+        bp.dac_output("cal1", 0)
+    try:
+        stimulus("cal1", ramp(0, 1.5, 10 * ms), hold(1.5, 2 * ms))
+        sleep(5 * ms)
+    finally:
+        stimulus_stop("cal1")
+'''
+
+
+@pytest.mark.parametrize("source", [FAULT_SET, DAC_STIMULUS, CAPTURE_STEP])
+def test_check_sequence_accepts_fault_sets_stimulus_and_capture_steps(source):
+    _engine()
+    r = call("check_sequence", source=source)
+    assert r.get("plan") is not None and r.get("steps_total", 1) >= 0
+
+
+def test_check_sequence_refuses_a_fault_set_with_too_many_actions_as_a_tool_error():
+    _engine()
+    actions = "\n".join("        bp.gpio(%d).low()" % (1 + i % 3) for i in range(9))
+    src = f'def f(bp):\n    with fault_set("x"):\n{actions}\n    try:\n        sleep(1 * ms)\n    finally:\n        fault_off("x")\n'
+    with pytest.raises(ToolError) as err:
+        call("check_sequence", source=src)
+    assert "line" in str(err.value)
+
+
+# -- the result carries the new sections -------------------------------------------------------
+
+def test_run_sequence_returns_fault_sets_stimuli_and_the_sensor_tick(seq_pod):
+    seq_pod.result_extra = {
+        "fault_sets": [{"name": "bad_link", "line": 2, "switch_count": 2, "noop": 0,
+                        "switches": [{"on": True, "source": "step", "t_us": 10000.0, "step": 2, "took_us": 12.0},
+                                     {"on": False, "source": "step", "t_us": 15000.0, "step": 3, "took_us": 11.0}]}],
+        "stimuli": [{"target": "env.temperature_c", "name": "warm", "line": 3, "start_us": 0.0,
+                     "duration_us": 1100000.0, "ticks": 2, "late_ticks": 1, "stopped": "step", "last": 25.4}],
+        "sensor_tick": {"tick_hz": 50, "ticks": 2, "slipped": 1, "max_slip_us": 120, "max_us": 2600,
+                        "planned_us": 3200, "errors": 0}}
+    r = call("run_sequence", source=FAULT_SET)
+    assert r["fault_sets"][0]["name"] == "bad_link" and r["fault_sets"][0]["switch_count"] == 2
+    assert r["stimuli"][0]["target"] == "env.temperature_c" and r["sensor_tick"]["planned_us"] == 3200
+    assert "fault set 'bad_link'" in r["summary"] and "late tick" in r["summary"] and "ticks more than 50 us late" in r["summary"]
+
+
+def test_run_sequence_returns_the_capture_step_window_and_trigger(seq_pod):
+    rep = {"la_rate_hz": 1_000_000.0, "la_samples": 3000, "la_t0_sample": -9000.0, "la": [3, 6], "step": 2,
+           "window_us": [9000.0, 12012.5],
+           "trigger": {"kind": "rising", "la": 6, "timeout_us": 50000, "triggered": False}}
+    seq_pod.capture_report = rep
+    seq_pod.result_extra = {"capture": rep}
+    r = call("run_sequence", source=CAPTURE_STEP)
+    cap = r["capture"]
+    assert cap["step"] == 2 and cap["window_us"] == [9000.0, 12012.5] and cap["trigger"]["triggered"] is False
+    assert "capture step: no rising edge on LA6" in r["summary"]
+
+
+def test_a_capture_timeout_fault_is_a_device_failure(seq_pod):
+    seq_pod.inject = [{"cat": "capture_timeout", "line": 4, "message": "no rising edge on LA6 within 50 ms"}]
+    r = call("run_sequence", source=CAPTURE_STEP)
+    assert r["verdict"] == "failed" and r["faults"][0]["category"] == "capture_timeout"
+    assert r["faults"][0]["owner"] == "dut"
+
+
+def test_bp0116_and_bp0117_come_back_as_a_fault_with_a_fix(seq_pod):
+    from embeddedci.benchpod.errors import firmware_error
+    for code, name in (("BP0116", "seq_fault_set_unavailable"), ("BP0117", "seq_stimulus_unavailable")):
+        seq_pod.run_error = firmware_error("", cmd="sequence", code=code, values={
+            "name": name, "reason": "too_many", "detail": "a program has at most 4", "line": 2, "step": 0})
+        r = call("run_sequence", source=FAULT_SET)
+        assert r["verdict"] == "error" and r["faults"][0]["code"] == code and r["faults"][0]["fix"]
+        assert code in r["summary"] and "too_many" in r["summary"]
+        seq_pod.run_error = None
+
+
+# -- run_timeline ------------------------------------------------------------------------------
+
+@pytest.fixture
+def tl_pod(monkeypatch):
+    t = tl_fake.FakeTime()
+    tl_fake.install(monkeypatch, t)
+    pod = tl_fake.TlPod(t)
+    monkeypatch.setattr(session_mod, "BenchPod",
+                        lambda c, **k: BenchPod(transport=pod, wiring=Wiring.preset(), **LOCAL_ONLY))
+    call("connect", connection="192.168.1.50", la_voltage=3.3)
+    return pod
+
+
+def test_run_timeline_stamps_each_item_on_the_pods_clock(tl_pod):
+    r = call("run_timeline", lead_s=0.05, items=[
+        {"call": "gpio.high", "args": {"pin": 3}},
+        {"call": "gpio.low", "args": {"pin": 3}, "after_s": 0.001},
+        {"call": "adc_read", "args": {"source": "ext"}, "after_s": 0.002}])
+    assert r["verdict"] == "passed", r
+    items = tl_pod.pushed()
+    assert [i["bi"] for i in items[:2]] == ["gpio.high", "gpio.low"]
+    assert items[1]["t_ns"] - items[0]["t_ns"] == 1_000_000
+    assert r["timeline"]["items"] == 3 and r["timeline"]["late_arrivals"] == 0
+    assert r["reads"][0]["item"] == 2 and r["reads"][0]["call"] == "adc_read" and r["reads"][0]["value"] == pytest.approx(3.3)
+
+
+def test_run_timeline_at_s_and_the_end_commands(tl_pod):
+    r = call("run_timeline", items=[{"call": "gpio.high", "args": {"pin": 3}},
+                                    {"call": "gpio.low", "args": {"pin": 3}, "at_s": 0.004}],
+             cleanup=[{"call": "gpio.low", "args": {"pin": 3}}],
+             safe_state=[{"call": "gpio.low", "args": {"pin": 3}}])
+    assert r["verdict"] == "passed"
+    items = tl_pod.pushed()
+    assert items[1]["t_ns"] - items[0]["t_ns"] == 4_000_000
+
+
+def test_run_timeline_refuses_going_back_and_a_missing_argument(tl_pod):
+    with pytest.raises(ToolError, match="before the previous item"):
+        call("run_timeline", items=[{"call": "gpio.high", "args": {"pin": 3}},
+                                    {"call": "gpio.low", "args": {"pin": 3}, "at_s": 0.01},
+                                    {"call": "gpio.high", "args": {"pin": 3}, "at_s": 0.005}])
+    with pytest.raises(ToolError, match="first item runs at the start"):
+        call("run_timeline", items=[{"call": "gpio.high", "args": {"pin": 3}, "at_s": 0.01}])
+    with pytest.raises(ToolError, match="needs the argument 'pin'"):
+        call("run_timeline", items=[{"call": "gpio.high"}])
+    with pytest.raises(ToolError, match="at_s or after_s"):
+        call("run_timeline", items=[{"call": "gpio.high", "args": {"pin": 3}},
+                                    {"call": "gpio.high", "args": {"pin": 3}, "at_s": 0.01, "after_s": 0.01}])
+
+
+def test_run_timeline_reports_a_failed_command(tl_pod):
+    tl_pod.inject = {1: {"cat": "bus", "line": 0, "code": "BP0042", "message": "I2C NACK"}}
+    r = call("run_timeline", items=[{"call": "gpio.high", "args": {"pin": 3}},
+                                    {"call": "gpio.low", "args": {"pin": 3}, "after_s": 0.001}])
+    assert r["verdict"] == "failed" and r["faults"][0]["category"] == "bus"
+
+
+def test_run_timeline_has_no_gpio_read(tl_pod):
+    """A pin level read is not a timed command of the pod (the SDK cannot put it on a timeline): the tool does not offer it."""
+    with pytest.raises(ToolError):
+        call("run_timeline", items=[{"call": "gpio.read", "args": {"pin": 3}}])
+
+
+def test_run_timeline_refuses_times_on_safe_state_and_cleanup(tl_pod):
+    for key in ("safe_state", "cleanup"):
+        with pytest.raises(ToolError, match=f"{key} item 0: {key} commands have no times"):
+            call("run_timeline", items=[{"call": "gpio.high", "args": {"pin": 3}}],
+                 **{key: [{"call": "gpio.low", "args": {"pin": 3}, "after_s": 0.01}]})

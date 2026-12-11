@@ -977,6 +977,37 @@ def _require_capture(bp: Any) -> None:
             cmd="sequence", feature="sequence_capture", firmware_version=fw)
 
 
+def uses_capture_step(source: str) -> bool:
+    """True when the program calls ``bp.capture(...)`` (a capture as a step, not the ``capture=`` option)."""
+    if ".capture(" not in source:
+        return False
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "capture"
+               and isinstance(n.func.value, ast.Name) for n in ast.walk(tree))
+
+
+def _require_capture_step(bp: Any, program: "Program") -> None:
+    """Refuse ahead when the program has a ``bp.capture(...)`` step and the pod's features table says its
+    firmware has no ``sequence_capture_step``."""
+    if not uses_capture_step(program.source):
+        return
+    try:
+        caps = bp.capabilities
+    except AttributeError:
+        return
+    if getattr(caps, "features_rev", 0) and not caps.has("sequence_capture_step"):
+        from ..errors import UnsupportedFeatureError
+
+        fw = getattr(caps, "firmware_version", "") or "unknown"
+        raise UnsupportedFeatureError(
+            f"bp.capture(...) as a step needs pod firmware 4.1.0 or later (this pod runs {fw}): update it with "
+            "`benchpod flash-self`, or use the capture option",
+            cmd="sequence", feature="sequence_capture_step", firmware_version=fw)
+
+
 def _require_waits(bp: Any, program: "Program") -> None:
     """Refuse ahead when the program has a ``wait_for`` and the pod's features table says its firmware has
     no edge wait (its compiler would not know the call)."""
@@ -1317,6 +1348,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     _require_waits(bp, program)
     _require_flow(bp, program)
     _require_tasks(bp, program)
+    _require_capture_step(bp, program)
     plan: List[Dict[str, Any]] = []
     if capture is not None:
         _require_capture(bp)
@@ -1422,7 +1454,9 @@ def _evaluate(bp: Any, result: SequenceResult, program: Program) -> None:
     """After a run: read the capture back, match the steps to it, apply the tolerances."""
     if result.capture is not None:
         _read_capture(bp, result)
-        if result.capture.has_la or result.capture.has_adc:
+        if result.capture.step is not None:
+            pass                         # a capture step records around its own step: no per-step matching
+        elif result.capture.has_la or result.capture.has_adc:
             if result.plan:
                 try:
                     wiring = getattr(bp, "_wiring", None)

@@ -2885,6 +2885,14 @@ and `ts` (pod uptime in ms). The command-level methods underneath are on `BenchP
 `can_write`, `can_read` (→ `CanReadResult(frames, overflow, pending)`), `can_status`, `can_term`,
 `can_respond`, `can_respond_clear`, `can_disable`.
 
+**Faulty frames (pod firmware 4.1.0 or later).** `can_fault(can_id, "skip" | "corrupt", ext=False, byte=0,
+xor=255, count=0, every=1, mask=None)` makes the pod skip, or corrupt one data byte of, the frames it sends with
+that id: its automatic replies, `can_write` and the `can.write` steps of a sequence. A corrupted frame keeps a
+valid CRC, as a DUT's end-to-end check sees it. `count` limits the rule to that many frames, `every=2` hits every
+second one. At most 4 rules; `can_fault_remove(can_id, action, ext=False)` and `can_fault_clear()` take them away,
+and so does `can_disable()`. On a `CanBus`: `add_fault`, `remove_fault`, `clear_faults`. `can_status()` lists the
+rules with `matched` and `applied`.
+
 ### Step/direction pulse trains
 
 `bp.la_step(PIN3, steps=200, delay=0.001, dir_la=PIN4, direction=1)` emits step pulses on an LA

@@ -386,6 +386,8 @@ FAULT_OWNERS = {
     # phase 5b (safety): a monitor's condition failed, an output stayed on past its max_duration (both are the
     # test's own limits on the DUT); a safe_state step that failed is the bench's
     "monitor": "dut", "max_duration": "dut", "safe_state": "bench",
+    # a capture step with require_trigger=True whose trigger edge did not come: the DUT did not do its part
+    "capture_timeout": "dut",
 }
 
 
@@ -994,6 +996,26 @@ class SequenceResult:
                    faults=[SequenceFault.from_json(f) for f in doc.get("faults") or [] if isinstance(f, dict)],
                    checks=[SequenceCheck.from_json(c) for c in doc.get("checks") or [] if isinstance(c, dict)],
                    source=source, run_id=int(doc.get("run_id", 0) or 0), raw=dict(doc))._with_clock()._with_tasks()
+
+    @property
+    def fault_sets(self) -> List[Dict[str, Any]]:
+        """Fault sets (``with fault_set(...)``): per set ``name``, ``line``, ``duration_us``, ``switches`` (each
+        ``on``, ``source``, ``t_us``, ``step``, ``took_us``, and for an edge ``edge``, ``level``, ``deferred``),
+        ``switch_count`` and ``noop``. Empty for a program without sets."""
+        return [dict(x) for x in self.raw.get("fault_sets") or [] if isinstance(x, dict)]
+
+    @property
+    def stimuli(self) -> List[Dict[str, Any]]:
+        """One entry per ``stimulus(...)`` of the program: ``target``, ``name``, ``line``, ``start_us``,
+        ``duration_us``, ``ticks``, ``stopped``, ``last``, and ``dac`` for a DAC output. Empty without any."""
+        return [dict(x) for x in self.raw.get("stimuli") or [] if isinstance(x, dict)]
+
+    @property
+    def sensor_tick(self) -> Optional[Dict[str, Any]]:
+        """The sensor tick that stepped the stimuli on emulated sensors: ``tick_hz``, ``ticks``, ``slipped``,
+        ``max_slip_us``, ``max_us``, ``planned_us``, ``errors``; None without one."""
+        v = self.raw.get("sensor_tick")
+        return dict(v) if isinstance(v, dict) else None
 
     def _with_tasks(self) -> "SequenceResult":
         """Name each step's and fault's task, give each task its steps and each ``waited_for`` its line (the pod

@@ -32,6 +32,10 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
   pod's clock; `tl.cleanup()` and `tl.safe_state()` say what the pod does at the end or on a trip; `r.clock.drift_ppm`
   is the clock model.
 - Measured runs: a capture, checks, tolerances and saved runs.
+- Capture as a step (`bp.capture(...)` in the body: `r.capture.step`, `window_us`, `trigger`; the fault category
+  `capture_timeout`), `r.fault_sets`, `r.stimuli` and `r.sensor_tick` in the result, and `BenchPod.can_fault`,
+  `can_fault_remove` and `can_fault_clear` (also `CanBus.add_fault`, `remove_fault`, `clear_faults`). The sequence
+  compiler follows pod firmware 17005683 (feature `sequence_capture_step`).
 - New names: `on_pod`, `on_pod_source`, `prepare`, `retry`, `timing`, `task`, `FaultPolicy`, `SequenceResult`,
   `SequenceStep`, `SequenceTask`, `SequenceFault`, `CompiledSequence`, `Plan`, `ClockModel`, `TimelineSession`,
   `TimelineResult`, `BenchPod.sleep()`, and the errors `SequenceCompileError`, `SequenceScheduleError`,
