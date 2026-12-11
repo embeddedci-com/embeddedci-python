@@ -391,7 +391,7 @@ FAULT_OWNERS = {
 
 @dataclass
 class SequenceFault:
-    """A problem during a run: ``cat`` (category), ``step`` and ``line`` where known, the BP
+    """A problem during a run: ``category`` (``cat`` on the wire), ``step`` and ``line`` where known, the BP
     ``code`` when there is one. :attr:`action` and :attr:`level` say what the fault policy did
     with it (``"fail"``, ``"warn"``, ``"ignore"`` or ``"retry(n)"``, and which level decided)."""
 
