@@ -286,10 +286,18 @@ class _Inliner:
         # arguments, bound where the call is. The pod evaluates them in the order they are written (positional, then
         # keyword, a read in one is a step before the call), then binds them to the parameters and fills the
         # defaults (constants): assign in source order, then the defaults
+        if len(call.args) - 1 > len(params) - 1:
+            raise CallsError(f"line {call.lineno}: too many arguments for `{callee.name}`")
         given: Dict[str, ast.expr] = dict(zip(params[1:], call.args[1:]))
         in_order: List[str] = list(given)
         for kw in call.keywords:
             if kw.arg:
+                # the pod's refusals, in its words
+                if kw.arg not in params[1:]:
+                    raise CallsError(f"line {call.lineno}: no parameter `{kw.arg}` in the called function")
+                if kw.arg in given:
+                    raise CallsError(f"line {call.lineno}: the argument `{kw.arg}` is given twice "
+                                     "(by position and by name)")
                 given[kw.arg] = kw.value
                 in_order.append(kw.arg)
         first_default = len(params) - len(callee.args.defaults)

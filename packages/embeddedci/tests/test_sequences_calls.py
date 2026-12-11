@@ -463,3 +463,31 @@ def test_a_helper_ending_in_return_of_another_call_is_expanded():
     assert r.status == "done" and r.value == 1.5 and r.checks[0].ok
     assert [s.line for s in r.steps].count(_find('return bp.adc_read("cal1")', 0)) == 1
     assert nested_return.compile().steps >= 2                       # the engine takes the same program
+
+
+def with_default(bp, a, b=2):
+    bp.adc_read("ext")
+
+
+@on_pod
+def typo_keyword(bp):
+    with_default(bp, 1, typo=2)
+
+
+@on_pod
+def repeated_argument(bp):
+    with_default(bp, 1, a=3)
+
+
+@on_pod
+def too_many(bp):
+    with_default(bp, 1, 2, 3)
+
+
+@needs_calls
+@pytest.mark.parametrize("seq, words", [(typo_keyword, "no parameter `typo` in the called function"),
+                                        (repeated_argument, "the argument `a` is given twice"),
+                                        (too_many, "too many arguments for `with_default`")])
+def test_simulate_refuses_the_calls_the_pod_refuses(seq, words):
+    with pytest.raises(Exception, match=words):
+        seq.simulate(wiring=WIRING, inputs={"ext": 1.0})
