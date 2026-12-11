@@ -1,6 +1,6 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.1.1
 
 - Timeline mode: `benchpod.gpio("EN").high()` inside `with benchpod.timeline()` no longer adds a second item.
   `gpio()` claims the pin on every call; on a pin already in that mode the claim was queued at the same time as
