@@ -101,7 +101,9 @@ def dump_result(r: SequenceResult) -> Dict[str, Any]:
     from ... import __version__ as sdk_version  # type: ignore[attr-defined]
 
     doc = {"format": FORMAT, "version": VERSION, "sdk": str(sdk_version),
-           "program": {"name": r.name, "source": r.source, "filename": _portable_path(r.filename), "line_offset": r.line_offset},
+           "program": {"name": r.name, "source": r.source, "filename": _portable_path(r.filename), "line_offset": r.line_offset,
+                       **({"linemap": {str(k): [_portable_path(f), n] for k, (f, n) in r.linemap.items()}}
+                          if r.linemap else {})},
            "arguments": r.args, "wiring_names": r.wiring_names, "wiring_profile": r.wiring_profile,
            "options": r.options, "firmware": r.firmware, "plan": r.plan}
     if r.simulated:
@@ -209,6 +211,8 @@ def load_result(path: Any) -> SequenceResult:
     prog = doc.get("program") or {}
     r.name, r.source = str(prog.get("name") or ""), str(prog.get("source") or "")
     r.filename, r.line_offset = str(prog.get("filename") or ""), int(prog.get("line_offset") or 0)
+    lm = prog.get("linemap")
+    r.linemap = ({int(k): (str(v[0]), int(v[1])) for k, v in lm.items()} if isinstance(lm, dict) and lm else None)
     r.args = dict(doc.get("arguments") or {})
     r.wiring_names = dict(doc.get("wiring_names") or {})
     r.wiring_profile = dict(doc.get("wiring_profile") or {})

@@ -8,6 +8,10 @@
 - `bp.can_fault_remove(...)`: with firmware 4.1.2 it removes the newest rule with that id, ext and action, so a
   fault set's switch-off leaves a rule you added before the run.
 
+- Helpers a sequence calls (`pulse(bp)`) may come from another file (`from rigs import pulse`), not only from the
+  sequence's own file above it. The SDK sends them first with a line map (`Program.linemap`), so refusals, fault lines
+  and warnings name the helper's file and line, and `SequenceResult.where(line)` maps a line of a result to
+  `(file, line)`. Saved runs keep the map.
 - `fn.simulate()` skips a `bp.capture(...)` step (no samples are modeled, the run goes on) instead of failing with a plan
   mismatch, and refuses `with fault_set(...)` by name (fault sets are not modeled).
 - A run that a `wait_timeout`, `start_timeout` or `deadline` fault stopped, with that fault set to `"warn"` or

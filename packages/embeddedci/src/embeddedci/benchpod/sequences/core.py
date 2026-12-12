@@ -289,13 +289,35 @@ class Program:
     line_offset: int
     step_faults: Dict[int, Dict[str, Any]]
     signature: inspect.Signature
-    #: Timeline mode only: generated line -> (file, line) of the recorded call.
+    #: Generated line -> (file, line) of the recorded call (timeline mode), or of the line of the text when a helper
+    #: comes from another file (then ``line_offset`` is 0).
     linemap: Optional[Dict[int, Tuple[str, int]]] = None
     #: ``sleep(..., tol=)``: ``{line of the sleep: seconds}``; the tolerance of the next step.
     step_tols: Dict[int, float] = field(default_factory=dict)
     #: The sequence's own first line in its file when the source also holds functions it calls (they come
     #: before it); 0 when the source is the sequence alone.
     entry_line: int = 0
+    #: ``linemap`` maps the lines of a text laid out from several files: the pod's messages that name a line
+    #: ("Step 0 (line 2)") then name the text's line, and are rewritten to the file and line.
+    relabel_text: bool = False
+
+    def relabel(self, text: str) -> str:
+        """``text`` with each ``line N`` of the program text as ``file:line`` (only when the text was laid out
+        from several files)."""
+        if not self.relabel_text or not text:
+            return text
+        import os as _os
+
+        def one(m: "re.Match[str]") -> str:
+            f, n = self.where(int(m.group(1)))
+            try:
+                rel = _os.path.relpath(f)
+                f = rel if not rel.startswith("..") else f
+            except ValueError:
+                pass
+            return f"{f}:{n}"
+
+        return re.sub(r"\bline (\d+)\b", one, text)
 
     @property
     def key(self) -> str:
@@ -509,13 +531,17 @@ class OnPodFunction:
             run_doc = sim.run()
         except SequenceSimulationError as exc:
             # the simulator counts lines in the program text: say the user's file line
-            text = re.sub(r"\bline (\d+)\b", lambda m: f"line {int(m.group(1)) + shift}", str(exc), count=1)
+            if self._program.linemap is not None:
+                text = re.sub(r"\bline (\d+)\b", lambda m: "%s:%d" % self._program.where(int(m.group(1))), str(exc), count=1)
+            else:
+                text = re.sub(r"\bline (\d+)\b", lambda m: f"line {int(m.group(1)) + shift}", str(exc), count=1)
             raise SequenceSimulationError(text) from None
         result = SequenceResult.from_json(run_doc, source=self._program.source)
         result.simulated = True
         result.name, result.args, result.wiring_names = self._program.name, dict(arguments), dict(w)
         result.options = dict(self.options)
         result.filename, result.line_offset = self._program.filename, shift
+        result.linemap = self._program.linemap
         result.attempt = 1
         resolver = Resolver(None, function=self.faults, step=self._program.step_faults)
         result._resolver = resolver
@@ -597,7 +623,8 @@ def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
 
 def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileError:
     filename, line = program.where(exc.line)
-    message = exc.message
+    message = program.relabel(exc.message)
+    exc.fix = program.relabel(exc.fix)
     kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col,
                               fix=polish(keyword_hint(message, exc.fix)), code=exc.code)
     v = exc.values
@@ -611,7 +638,8 @@ def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileErr
         other_line_no = v.get("other_line")
         message = (f"{who(str(v.get('task') or ''))} and {who(str(v.get('other_task') or ''))} both use "
                    f"{v.get('resource')}"
-                   + (f" (lines {line} and {other_line_no})" if other_line_no else "")
+                   + (f" (lines {line} and {program.where(other_line_no)[1] if program.relabel_text else other_line_no})"
+                      if other_line_no else "")
                    + ": only one of them may while both run")
         return SequenceResourceError(
             message, step=_int(v.get("step")), other=_int(v.get("other")), resource=str(v.get("resource") or ""),
@@ -619,7 +647,7 @@ def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileErr
             other_line=other_line if isinstance(other_line, int) and not isinstance(other_line, bool) else 0, **kw)
     if exc.name == LEVEL_NOT_MET:
         kw["fix"] = polish(str(v.get("fix") or "")) or level_fix(str(v.get("required") or ""))
-        return SequenceLevelError(polish(exc.message), step=_int(v.get("step")), level=str(v.get("level") or ""),
+        return SequenceLevelError(polish(message), step=_int(v.get("step")), level=str(v.get("level") or ""),
                                   required=str(v.get("required") or ""), **kw)
     return SequenceCompileError(polish(message), **kw)
 
@@ -739,14 +767,14 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
         text = textwrap.dedent("".join(lines))
         filename = inspect.getsourcefile(f) or inspect.getfile(f)
         try:
-            text, line_offset, helpers = _collect_calls(f, text, first, filename)
+            text, line_offset, helpers, linemap = _collect_calls(f, text, first, filename)
         except CallsError as exc:
             raise SequenceSourceError(f"{f.__name__}: {exc}") from None
         return _build(f.__name__, text, filename, line_offset, inspect.signature(f), faults, timeout, async_, f,
                       dict(require=require, trigger_out=trigger_out, mark_steps=mark_steps,
                            allow_overlap=allow_overlap, capture=capture, start_on=start_on,
                            start_timeout=start_timeout, safe_state_on=safe_state_on, link_timeout=link_timeout),
-                      entry_line=first if helpers else 0)
+                      entry_line=first if helpers else 0, linemap=linemap)
 
     return wrap(fn) if fn is not None else wrap
 
@@ -789,20 +817,23 @@ def on_pod_source(source: str, *, filename: str = "<sequence>", line_offset: int
 def _build(name: str, text: str, filename: str, line_offset: int, signature: inspect.Signature,
            faults: Optional[Mapping[str, Any]], timeout: Optional[float], async_: Optional[bool],
            wrapped: Optional[Callable[..., Any]], options: Optional[Mapping[str, Any]] = None,
-           entry_line: int = 0) -> OnPodFunction:
+           entry_line: int = 0, linemap: Optional[Dict[int, Tuple[str, int]]] = None) -> OnPodFunction:
     try:
         sent, step = extract_step_faults(translate(text))
         sent, tols = extract_sleep_tols(sent)
         for mapping in step.values():
             _faults.parse_faults(mapping)
     except (SequenceCompileError, SequenceWordError) as exc:
-        raise_at(SequenceCompileError(exc.message, filename=filename, line=exc.line + line_offset, col=exc.col,
-                                      fix=exc.fix), filename, exc.line + line_offset)
+        efile, eline = (linemap.get(exc.line, (filename, 1)) if linemap is not None
+                        else (filename, exc.line + line_offset))
+        raise_at(SequenceCompileError(exc.message, filename=efile, line=eline, col=exc.col,
+                                      fix=exc.fix), efile, eline)
     except ValueError as exc:
         raise ValueError(f"{name}: {exc}") from None
     program = Program(name=name, source=sent, filename=filename, line_offset=line_offset,
                       step_faults={ln + line_offset: m for ln, m in step.items()}, signature=signature,
-                      step_tols={ln + line_offset: t for ln, t in tols.items()}, entry_line=entry_line)
+                      step_tols={ln + line_offset: t for ln, t in tols.items()}, entry_line=entry_line,
+                      linemap=linemap, relabel_text=linemap is not None)
     try:
         return OnPodFunction(program, faults=faults, timeout=timeout, async_=async_, wrapped=wrapped,
                              **dict(options or {}))
@@ -1570,6 +1601,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
     result.name, result.args, result.wiring_names = program.name, dict(args), dict(names)
     result.options, result.plan = {k: v for k, v in opts.items()}, plan
     result.filename, result.line_offset = program.filename, program.line_offset
+    result.linemap = program.linemap
     try:
         result.firmware = str(getattr(bp.capabilities, "firmware_version", "") or "")
         w = getattr(bp, "_wiring", None)

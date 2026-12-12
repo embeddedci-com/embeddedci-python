@@ -1535,7 +1535,7 @@
       "task_no",
       "raw"
     ],
-    "describe": "(self, wiring_names: 'Optional[Mapping[str, str]]' = None, path: 'str' = '') -> 'str'",
+    "describe": "(self, wiring_names: 'Optional[Mapping[str, str]]' = None, path: 'str' = '', where_of: 'Optional[Any]' = None) -> 'str'",
     "from_json": "(cls, d: 'Mapping[str, Any]') -> \"'SequenceFault'\"",
     "max_misses_exceeded": "property",
     "monitor": "property",
@@ -1599,6 +1599,7 @@
       "firmware",
       "line_offset",
       "filename",
+      "linemap",
       "raw",
       "prints",
       "prints_dropped",
@@ -1623,6 +1624,7 @@
     "summary": "(self) -> 'str'",
     "table": "(self) -> 'str'",
     "waits": "property",
+    "where": "(self, line: 'int') -> 'Tuple[str, int]'",
     "worst_late": "property"
   },
   "SequenceScheduleError": {
@@ -1941,6 +1943,7 @@
       "firmware",
       "line_offset",
       "filename",
+      "linemap",
       "raw",
       "prints",
       "prints_dropped",

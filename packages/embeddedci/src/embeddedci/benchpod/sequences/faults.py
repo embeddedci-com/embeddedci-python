@@ -75,12 +75,12 @@ class BenchPodFaultWarning(BenchPodWarning):
     every one an error."""
 
 
-def _where(result: SequenceResult) -> str:
+def _where(result: SequenceResult, path: Optional[str] = None) -> str:
     """``test_x.py:`` for the first part of a fault line: the file the sequence is in, relative to the
     working directory when it is under it (so the editor and CI annotations jump to it)."""
     import os
 
-    path = result.filename
+    path = result.filename if path is None else path
     if not path:
         return ""
     try:
@@ -469,7 +469,9 @@ def finish(result: SequenceResult, outcome: Outcome, *, stacklevel: int = 3) -> 
         lines: List[str] = []
         where = _where(result)
         for f in outcome.failing:
-            lines.append(f.describe(result.wiring_names, where))
+            lines.append(f.describe(result.wiring_names, where,
+                                    None if result.linemap is None else
+                                    (lambda n: (_where(result, result.where(n)[0]), result.where(n)[1]))))
             lines.append(f"  {_why(f, bench)}")
         if result.attempt > 1:
             lines.append(f"  after {result.attempt} attempts")

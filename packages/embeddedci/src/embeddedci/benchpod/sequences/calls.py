@@ -2,12 +2,14 @@
 
 A timed sequence may call other functions of its source with the pod first (``pulse(bp, "A")``,
 ``v = settle(bp)``, ``return settle(bp)``); the pod's compiler copies the called function's body to each
-call. The pod takes one source, so the SDK collects the functions a ``@on_pod`` function calls (functions of
-the same file, called as ``f(bp, ...)``, and the functions they call) and sends them before the sequence,
-which is the last function.
+call. The pod takes one source, so the SDK collects the functions a ``@on_pod`` function calls (called as
+``f(bp, ...)``, and the functions they call) and sends them before the sequence, which is the last function.
 
-The text keeps every function on its own file line (the gaps between them are blank lines), so a line the
-pod reports is a line of the file, and ``line_offset`` is still the first line's minus one.
+Functions of the sequence's own file keep their file lines (the gaps between them are blank lines), so a line
+the pod reports is a line of the file, and ``line_offset`` is still the first line's minus one; they must be
+above the sequence. A helper imported from another file (``from rigs import pulse``) cannot keep its line:
+then the text is laid out helpers first, the pod's lines are lines of that text and the returned line map
+says which file and line each one is (``Program.linemap``, ``SequenceResult.where``).
 
 :func:`inline_calls` is the same inlining as the pod's, on a syntax tree, for the simulation.
 """
@@ -40,6 +42,7 @@ class Part:
     text: str
     first: int          # line in the file of the text's first line (a decorator, else the def)
     fn: Optional[Callable[..., Any]] = None
+    file: str = ""      # the file it is defined in
 
     @property
     def nlines(self) -> int:
@@ -92,16 +95,22 @@ def _same_file(a: str, b: str) -> bool:
         return os.path.abspath(a) == os.path.abspath(b)
 
 
-def collect(fn: Callable[..., Any], text: str, first: int, filename: str) -> Tuple[str, int, List[str]]:
-    """The program for ``fn`` (source ``text`` starting at file line ``first``): ``(text, line_offset, helpers)``.
-    Without calls it is ``text`` and ``first - 1`` unchanged. Raises :class:`CallsError` for what the pod would
-    refuse (recursion, too many functions, calls too deep) and for helpers that cannot go into one source."""
+LineMap = Dict[int, Tuple[str, int]]
+
+
+def collect(fn: Callable[..., Any], text: str, first: int,
+            filename: str) -> Tuple[str, int, List[str], Optional[LineMap]]:
+    """The program for ``fn`` (source ``text`` starting at file line ``first``):
+    ``(text, line_offset, helpers, linemap)``. Without calls it is ``text`` and ``first - 1`` unchanged.
+    ``linemap`` is None unless a helper comes from another file: then ``line_offset`` is 0 and ``linemap`` maps
+    each line of the text to ``(file, line)``. Raises :class:`CallsError` for what the pod would refuse
+    (recursion, too many functions, calls too deep) and for helpers that cannot go into one source."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
-        return text, first - 1, []             # the pod reports the syntax error
+        return text, first - 1, [], None       # the pod reports the syntax error
     seq_name = fn.__name__
-    seq = Part(seq_name, text, first, fn)
+    seq = Part(seq_name, text, first, fn, filename)
     parts: Dict[str, Part] = {}
     calls: Dict[str, List[str]] = {}
 
@@ -115,9 +124,9 @@ def collect(fn: Callable[..., Any], text: str, first: int, filename: str) -> Tup
                                  "sequences; repeat with a for or while loop")
             target = _lookup(part.fn, name) if part.fn is not None else None
             if target is None:
-                if _defined_in_file(filename, name):
-                    raise CallsError(f"{name}() is defined below {seq_name}, so it does not exist yet when {seq_name} is "
-                                     f"decorated: define {name} above {seq_name} in the file")
+                if _defined_in_file(part.file, name):
+                    raise CallsError(f"{name}() is defined below {part.name}, so it does not exist yet when {part.name} is "
+                                     f"decorated: define {name} above {part.name} in the file")
                 continue                         # a word of the language (the pod checks it) or not a function
             names.append(name)
             if name in parts:
@@ -127,11 +136,7 @@ def collect(fn: Callable[..., Any], text: str, first: int, filename: str) -> Tup
             except (OSError, TypeError) as exc:
                 raise CallsError(f"the source of {name}() is not available ({exc}); a function a sequence calls "
                                  "must be defined in a file") from None
-            if not _same_file(hfile, filename):
-                raise CallsError(
-                    f"{name}() is defined in {hfile}, not in {filename}: the pod gets the functions of one "
-                    f"file as one source, so define {name} in {os.path.basename(filename)}, above {seq_name}")
-            helper = Part(name, htext, hfirst, target)
+            helper = Part(name, htext, hfirst, target, hfile)
             parts[name] = helper
             try:
                 htree = ast.parse(htext)
@@ -141,7 +146,7 @@ def collect(fn: Callable[..., Any], text: str, first: int, filename: str) -> Tup
 
     visit(seq, tree, [])
     if not parts:
-        return text, first - 1, []
+        return text, first - 1, [], None
     if len(parts) + 1 > MAX_FUNCTIONS:
         raise CallsError(f"{seq_name} reaches {len(parts)} other functions: a source holds at most {MAX_FUNCTIONS} "
                          "functions in all (the pod's limit); merge some of them")
@@ -149,22 +154,44 @@ def collect(fn: Callable[..., Any], text: str, first: int, filename: str) -> Tup
     if depth > MAX_CALL_DEPTH:
         raise CallsError(f"the calls under {seq_name} go {depth} deep: the pod takes at most {MAX_CALL_DEPTH} levels "
                          "of calls; write one of the functions where it is called")
-    ordered = sorted(parts.values(), key=lambda p: p.first)
-    for p in ordered:
+    foreign = [p for p in parts.values() if not _same_file(p.file, filename)]
+    own = sorted((p for p in parts.values() if _same_file(p.file, filename)), key=lambda p: p.first)
+    for p in own:
         if p.first + p.nlines > seq.first:
             raise CallsError(f"{p.name}() is defined below {seq_name}: the pod takes the sequence as the last function, "
                              f"so define {p.name} above {seq_name} in the file")
-    ordered.append(seq)
-    lines: List[str] = []
-    cur = ordered[0].first
+    if not foreign:
+        ordered = own + [seq]
+        lines: List[str] = []
+        cur = ordered[0].first
+        for p in ordered:
+            gap = p.first - cur
+            if gap < 0:
+                raise CallsError(f"{p.name}() overlaps the function above it in the file")
+            lines.extend([""] * gap)
+            lines.extend(p.text.splitlines())
+            cur = p.first + p.nlines
+        return "\n".join(lines) + "\n", ordered[0].first - 1, [p.name for p in ordered[:-1]], None
+    # helpers from other files: no file line can be kept, so lay the text out helpers first (files in path order,
+    # each in file order, then this file's) and keep a map from the text's lines to the files' lines
+    foreign.sort(key=lambda p: (os.path.abspath(p.file), p.first))
+    for group in (foreign, own):
+        for a, b in zip(group, group[1:]):
+            if _same_file(a.file, b.file) and b.first < a.first + a.nlines:
+                raise CallsError(f"{b.name}() overlaps {a.name}() in {a.file}")
+    ordered = foreign + own + [seq]
+    out: List[str] = []
+    linemap: LineMap = {}
     for p in ordered:
-        gap = p.first - cur
-        if gap < 0:
-            raise CallsError(f"{p.name}() overlaps the function above it in the file")
-        lines.extend([""] * gap)
-        lines.extend(p.text.splitlines())
-        cur = p.first + p.nlines
-    return "\n".join(lines) + "\n", ordered[0].first - 1, [p.name for p in ordered[:-1]]
+        if out:
+            out.append("")
+        for i, ln in enumerate(p.text.splitlines()):
+            out.append(ln)
+            linemap[len(out)] = (p.file, p.first + i)
+    for k in range(1, len(out) + 1):
+        if k not in linemap:                    # the blank line between two functions: the next one's first line
+            linemap[k] = linemap.get(k + 1, (filename, first))
+    return "\n".join(out) + "\n", 0, [p.name for p in ordered[:-1]], linemap
 
 
 def _defined_in_file(filename: str, name: str) -> bool:
