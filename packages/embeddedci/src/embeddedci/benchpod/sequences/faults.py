@@ -26,6 +26,10 @@ code (``"BP0042"``, the finest level). Where it is set, most specific first:
 ``bench=`` and ``dut=`` do not reach ``unsplit`` (a note that a step ran its whole command at its
 deadline, true of every best-effort step): name it to change it.
 
+A ``wait_timeout``, ``start_timeout`` or ``deadline`` fault always stops the body on the pod (``finally`` still
+runs): ``"warn"`` or ``"ignore"`` only keep the test from failing, and the verdict is ``inconclusive``, with a reason
+that names the fault (``result.verdict_reason``).
+
 ``deadline`` is a ``with deadline(T, fault=True)`` block that ran out. It is the test's own limit on the
 device under test, so it is DUT-owned like ``wait_timeout`` and fails by default (the pod reports it only
 when the test wrote ``fault=True``; a deadline without it just ends the loop). ``wait_timeout`` also covers
@@ -279,6 +283,17 @@ def reset_marker_faults(token: "contextvars.Token[Optional[_Layer]]") -> None:
     _marker.reset(token)
 
 
+def project_faults() -> List[_Layer]:
+    """A copy of the project level, for :func:`restore_project_faults`."""
+    return list(_project)
+
+
+def restore_project_faults(layers: List[_Layer]) -> None:
+    """Put back the project level that :func:`project_faults` returned: a pytest session run inside another
+    (pytester) must not leave its ``--benchpod-faults`` to the outer session's later tests."""
+    _project[:] = layers
+
+
 def set_project_faults(pyproject: Optional[Mapping[str, Any]], cli: Optional[Mapping[str, Any]]) -> None:
     """The project level (the plugin calls this at start): ``[tool.benchpod.faults]`` and
     ``--benchpod-faults``; the command line wins."""
@@ -417,6 +432,29 @@ def apply(result: SequenceResult, resolver: Resolver) -> Outcome:
     return Outcome(failing=failing, retry=retries, warnings=warned)
 
 
+#: Faults that stop the body on the pod whatever the policy says: the policy only decides whether the test fails.
+STOPPING = ("wait_timeout", "start_timeout", "deadline")
+
+
+def stop_reason(result: SequenceResult) -> str:
+    """Why a run that no fault failed still stopped early, from the first ``wait_timeout``, ``start_timeout`` or
+    ``deadline`` fault whose action is ``warn`` or ``ignore``: ``"the wait_for at line 12 timed out (wait_timeout:
+    warn) and stopped the body; the steps after it did not run"``. ``""`` when there is none."""
+    for f in result.faults:
+        kind = (f.action or "").split(" ")[0]
+        if f.category not in STOPPING or kind not in ("warn", "ignore"):
+            continue
+        at = f" at line {f.line}" if f.line else ""
+        policy = f"({f.category}: {kind})"
+        if f.category == "start_timeout":
+            return f"the start_on edge did not come in time {policy}, so the body did not run"
+        if f.category == "deadline":
+            return f"the deadline{at} ran out {policy} and stopped the body; the steps after it did not run"
+        cmd = next((s.cmd for s in result.steps if f.step is not None and s.i == f.step and s.cmd), "wait_for")
+        return f"the {cmd}{at} timed out {policy} and stopped the body; the steps after it did not run"
+    return ""
+
+
 def finish(result: SequenceResult, outcome: Outcome, *, stacklevel: int = 3) -> Optional[SequenceFaultError]:
     """Set the verdict, emit the warnings and return the error to raise (None when none)."""
     for f in outcome.warnings:
@@ -439,8 +477,8 @@ def finish(result: SequenceResult, outcome: Outcome, *, stacklevel: int = 3) -> 
         return err
     if result.status != "done":
         result.verdict = "inconclusive"
-        result.verdict_reason = (f"it ended {result.status} with no failing fault; the steps after the "
-                                 f"stop did not run")
+        result.verdict_reason = stop_reason(result) or (f"it ended {result.status} with no failing fault; the steps "
+                                                        f"after the stop did not run")
         warnings.warn(BenchPodFaultWarning(f"sequence inconclusive: {result.verdict_reason}"),
                       stacklevel=stacklevel)
         return None

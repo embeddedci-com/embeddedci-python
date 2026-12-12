@@ -282,3 +282,19 @@ def test_one(bp, pod):
     from embeddedci.benchpod import SequenceResult
     back = SequenceResult.load(run_dir / case["sequence_runs"][0])
     assert back.name == "seq" and back.capture.has_la
+
+
+def test_an_inner_session_leaves_the_outer_project_faults_alone(pytester):
+    """A pytester run with --benchpod-faults used to replace the project level of this process for good, so later
+    tests of the outer session saw ``bench=retry(2)`` and the like (order-dependent failures)."""
+    from embeddedci.benchpod.sequences import faults as _faults
+
+    before = _faults.project_faults()
+    suite(pytester, BASE.format() + '''
+def test_level(bp, pod):
+    bus(pod)
+    r = seq(bp)
+    assert r.faults[0].action == "ignore"
+''')
+    run(pytester, "--benchpod-faults", "bench=retry(2),bus=ignore").assert_outcomes(passed=1)
+    assert _faults.project_faults() == before

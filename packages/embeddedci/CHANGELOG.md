@@ -1,5 +1,21 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- A run that a `wait_timeout`, `start_timeout` or `deadline` fault stopped, with that fault set to `"warn"` or
+  `"ignore"`, is still `inconclusive` (the pod stops the body at it), but `verdict_reason` now names the fault, for
+  example "the wait_for at line 12 timed out (wait_timeout: warn) and stopped the body; the steps after it did not
+  run". Timelines say the same. The fault docs say so too.
+- Refusals keep the pod's own wording where firmware 4.1.0 already names the lines and the remedy: two pin writes on
+  the FPGA link too close together (`BP0110`) show the lines and the time to leave between them, with the pod's fix
+  ("sleep at least 17 us between them, ..."), and `require="hard"` (`BP0111`) shows the pod's fix. `fn.plan()` and
+  `fn.simulate()` map the line numbers in those messages to your file. The other `BP0110` texts keep the SDK's
+  wording.
+- A misspelled keyword: the fix is the compiler's ("did you mean `width`?", else the command's arguments, with the
+  closest one suggested). The SDK no longer compiles the program again for every keyword it knows to build the list.
+- The pytest plugin puts back the project fault level (`--benchpod-faults`, `[tool.benchpod.faults]`) when a pytest
+  session run inside another one (pytester) ends, so it no longer applies to the outer session's later tests.
+
 ## 4.1.2
 
 - `fn.check()` and `fn.timeline()` plan with the firmware 4.1.1 sequence engine: a capture with a trigger
