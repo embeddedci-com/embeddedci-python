@@ -420,3 +420,19 @@ def test_lists_are_never_equal_like_on_the_pod():
 def test_range_with_a_zero_step_is_refused_like_the_pod():
     with pytest.raises((SequenceCompileError, SequenceSimulationError), match="step other than 0"):
         _value("def f(bp, n=0):\n    for i in range(0, 5, n):\n        bp.gpio(3).high()\n")
+
+
+# ---- an if's `and` chain stops at the first false part (as on the pod) ----------------------------------------
+
+@on_pod
+def gated_read(bp, ready=0):
+    if ready and bp.adc_read("ext") > 1.0:
+        bp.gpio("WAKE").high()
+    return 1
+
+
+def test_an_if_and_chain_skips_the_read_when_the_left_side_is_false():
+    for ready, reads in ((0, 0), (1, 1)):
+        r, err = _sim(gated_read, ready=ready, inputs={"ext": [(0, 2.0)]})
+        assert err is None, err
+        assert sum(1 for s in r.steps if s.cmd == "adc_read") == reads, (ready, r.steps)

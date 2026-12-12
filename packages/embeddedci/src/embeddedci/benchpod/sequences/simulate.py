@@ -954,7 +954,7 @@ class Simulation:
             if isinstance(node.op, ast.Invert):
                 return float(~self._whole(a))
         if isinstance(node, ast.BoolOp):
-            vals = [self._truthy(self._eval(v, reads)) for v in node.values]   # every operand: the pod has no short cut
+            vals = [self._truthy(self._eval(v, reads)) for v in node.values]   # every operand (an if's top `and` chain is split above)
             return 1.0 if (all(vals) if isinstance(node.op, ast.And) else any(vals)) else 0.0
         if isinstance(node, ast.Compare):
             left = self._eval(node.left, reads)
@@ -1129,9 +1129,17 @@ class Simulation:
             self.env[st.target.id] = self._value_of(node, "set_eval", st.lineno, reads_of=st.value)
             return
         if isinstance(st, ast.If):
-            c = self._value_of(st.test, "branch_eval", st.lineno, decision=True)
-            take = self._truthy(c)
-            self._decide(jump=not take)
+            # `a and b and c` at the top of the condition: the pod branches on each part in
+            # order and stops at the first that is false, so the reads of the parts after it do not run
+            t = st.test
+            chain = isinstance(t, ast.BoolOp) and isinstance(t.op, ast.And) and len(t.values) <= 8
+            take = True
+            for part in (t.values if chain else [t]):
+                c = self._value_of(part, "branch_eval", st.lineno, decision=True)
+                take = self._truthy(c)
+                self._decide(jump=not take)
+                if not take:
+                    break
             if take:
                 self._block(st.body)
                 if st.orelse:
