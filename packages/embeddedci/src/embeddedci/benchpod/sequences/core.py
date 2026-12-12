@@ -507,37 +507,53 @@ class OnPodFunction:
         ``replies`` gives the data of calls that return a reply (``{"i2c.read": {"data": [1, 2]}}``, or a list
         used in order); without one the data is ``{}``.
 
-        The program is compiled and planned as on the pod (the same errors as :meth:`plan`), then run by a
-        model of the pod's executor: every step takes no time, so the result has no lateness, no ``timing`` and
-        no capture, and :meth:`SequenceResult.assert_timing` refuses it. The function's fault policy applies as in
-        a real call (a failing fault raises, with ``err.result``); retries do not run. Raises
+        The program is compiled and planned as on the pod (the same errors as :meth:`plan`), then run by the
+        pod's own sequence executor, compiled to WebAssembly into the engine file, on a virtual clock
+        (``result.simulator == "executor"``). The steps have the executor's timing, with typical command
+        costs: they are the simulation's, not a measurement, and :meth:`SequenceResult.assert_timing` refuses
+        the result. A program the executor refuses on the simulated pod, or an engine file
+        without it, runs on the SDK's model instead (``result.simulator == "model"``: no lateness, no
+        ``timing``, no capture). The function's fault policy applies as in a real call (a failing fault
+        raises, with ``err.result``); retries do not run. Raises
         :class:`SequenceSimulationError` for an input the program needs and ``inputs`` lacks. Needs ``pip
         install 'embeddedci[sequences]'``."""
         __tracebackhide__ = True
         self._refuse_pod("simulate", args)
+        from . import exec_sim
         from .simulate import Simulation, SequenceSimulationError
 
         arguments = self._program.bind(args, kwargs)
         w: Dict[str, Any] = wiring_map(wiring) if wiring is not None else {}
         opts = _plannable_options(self.options, w)
-        doc = load_engine().plan(self._program.source, arguments, w, opts)
+        engine = load_engine()
+        doc = engine.plan(self._program.source, arguments, w, opts)
         shift = self._program.line_offset
         if doc.get("ok") is False and doc.get("line"):
             doc = _shift_refusal(doc, shift)
         _raise_if_error(doc, self._program)
-        sim = Simulation(self._program.source, doc, arguments, wiring=w, inputs=inputs, replies=replies,
-                         options=self.options, timeout=self.timeout, line_offset=shift)
-        try:
-            run_doc = sim.run()
-        except SequenceSimulationError as exc:
-            # the simulator counts lines in the program text: say the user's file line
-            if self._program.linemap is not None:
-                text = re.sub(r"\bline (\d+)\b", lambda m: "%s:%d" % self._program.where(int(m.group(1))), str(exc), count=1)
-            else:
-                text = re.sub(r"\bline (\d+)\b", lambda m: f"line {int(m.group(1)) + shift}", str(exc), count=1)
-            raise SequenceSimulationError(text) from None
+        # the pod's own executor on a virtual clock (the engine's seq_simulate); the SDK's model of it for an
+        # engine without one, or for a program the simulated pod cannot prepare. Fault sets are refused by name
+        # either way (the simulated pod has no CAN fault rules to run them against).
+        exec_sim.refuse_fault_sets(self._program.source, shift)
+        run_doc = exec_sim.run(engine, self._program.source, arguments, wiring=w, inputs=inputs, replies=replies,
+                               options=self.options, timeout=self.timeout, line_offset=shift)
+        simulator = "executor"
+        if run_doc is None:
+            simulator = "model"
+            sim = Simulation(self._program.source, doc, arguments, wiring=w, inputs=inputs, replies=replies,
+                             options=self.options, timeout=self.timeout, line_offset=shift)
+            try:
+                run_doc = sim.run()
+            except SequenceSimulationError as exc:
+                # the simulator counts lines in the program text: say the user's file line
+                if self._program.linemap is not None:
+                    text = re.sub(r"\bline (\d+)\b", lambda m: "%s:%d" % self._program.where(int(m.group(1))), str(exc), count=1)
+                else:
+                    text = re.sub(r"\bline (\d+)\b", lambda m: f"line {int(m.group(1)) + shift}", str(exc), count=1)
+                raise SequenceSimulationError(text) from None
         result = SequenceResult.from_json(run_doc, source=self._program.source)
         result.simulated = True
+        result.simulator = simulator
         result.name, result.args, result.wiring_names = self._program.name, dict(arguments), dict(w)
         result.options = dict(self.options)
         result.filename, result.line_offset = self._program.filename, shift

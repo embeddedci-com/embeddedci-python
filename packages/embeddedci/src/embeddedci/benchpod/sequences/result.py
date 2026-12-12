@@ -1007,6 +1007,10 @@ class SequenceResult:
     #: result) are then lines of the program text, and this maps each to ``(file, line)``. None otherwise.
     #: (Last, after the fields that were there before it, for the same reason as ``prints``.)
     linemap: Optional[Dict[int, Tuple[str, int]]] = field(default=None, repr=False, compare=False)
+    #: What ran a simulated result: ``"executor"`` (the pod's own executor in the sequence engine, on a virtual clock)
+    #: or ``"model"`` (the SDK's model of it, for an older engine: no command takes time). Empty for a pod's result
+    #: and for a simulated result saved before there was an executor (that was the model).
+    simulator: str = ""
 
     def __post_init__(self) -> None:
         #: The fault policy of the run (kept so a later check applies it); not saved.
@@ -1166,7 +1170,9 @@ class SequenceResult:
         if self.start_on is not None:
             text = self._t0_line() + "\n" + text
         if self.simulated:
-            text = "simulated without a pod: the times are the model's, every step takes no time\n" + text
+            text = ("simulated without a pod: the times are the model's, every step takes no time\n"
+                    if self.simulator != "executor" else
+                    "simulated without a pod: the pod's executor on a virtual clock, the times are the simulation's\n") + text
         return text
 
     @property
@@ -1332,7 +1338,7 @@ class SequenceResult:
             from .simulate import SequenceSimulationError
 
             raise SequenceSimulationError("assert_timing() checks how a pod kept the plan; this result is simulated "
-                                          "(fn.simulate), its steps take no time and have no lateness to check")
+                                          "(fn.simulate), its times are the simulation's and its lateness is not a pod's to check")
         return self._check(checks.timing(self, tol))
 
     def stays_in(self, signal: Any, lo: float, hi: float, *, during: Optional[Tuple[float, float]] = None,

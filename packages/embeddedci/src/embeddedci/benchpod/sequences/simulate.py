@@ -2,7 +2,8 @@
 
 The program is first compiled and planned by the pod's own compiler (the WASM engine of ``fn.compile()`` and
 ``fn.plan()``), so it is refused exactly where the pod would refuse it, and every step keeps the pod's static
-index, request, timing level and planned offset. The run itself is a Python model of the pod's executor
+index, request, timing level and planned offset. The pod's own executor, compiled into the same engine file, runs the program when it can (``exec_sim.py``); this
+module is the fallback for an engine file without it and for programs the executor refuses on the simulated pod. The run itself is then a Python model of the pod's executor
 (``stm32h563/src/seq_run.c``): it walks the function's syntax tree on a virtual clock, answers the reads and
 waits from the inputs the test scripts, and writes the result JSON the pod would write, which the SDK parses into
 its normal :class:`~embeddedci.benchpod.SequenceResult` (marked ``simulated``).

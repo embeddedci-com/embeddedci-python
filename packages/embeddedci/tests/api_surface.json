@@ -1603,7 +1603,8 @@
       "prints",
       "prints_dropped",
       "steps_unavailable",
-      "linemap"
+      "linemap",
+      "simulator"
     ],
     "assert_timing": "(self, tol: 'float' = 0.0001) -> \"'CheckResult'\"",
     "cycle_time": "(self, signal: 'Any', period: 'float', *, tol: 'float', during: 'Optional[Tuple[float, float]]' = None) -> \"'CheckResult'\"",
@@ -1948,6 +1949,7 @@
       "prints_dropped",
       "steps_unavailable",
       "linemap",
+      "simulator",
       "items",
       "late_arrivals",
       "lead",

@@ -1,5 +1,14 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- `fn.simulate()` runs the program on the pod's own sequence executor, compiled to WebAssembly into the engine
+  file (`seq_simulate`), on a virtual clock and a scripted world, instead of the SDK's Python model. The steps
+  now have the pod's timing (`issued`, `late`, `effect`, the result's `timing`), a wait sees its edge through
+  the FPGA's latch, and the fault wording and limits are the pod's. `r.simulator` says which one ran: `"executor"`,
+  or `"model"` when the engine file has no executor or the executor refuses the program on the simulated pod
+  (the model stays as the fallback). Result fields and `simulated=True` are unchanged. The command costs are a table, so the times are the simulation's, not a measurement.
+
 ## 4.1.3
 
 - The firmware 4.1.2 sequence engine (`fn.check()`, `fn.timeline()`) and its tables. With firmware 4.1.2,
