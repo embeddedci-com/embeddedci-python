@@ -1,5 +1,14 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- `run_timeline` takes `alongside`: the source of one guard `def` (`monitor(...)`, `with task(...)`, `with safe_state():`)
+  that runs next to the timeline on the pod, as `benchpod.timeline(alongside=...)` does in the SDK. A tripped monitor
+  stops the timeline and the result carries `monitors`, `tasks` and `safe_state`. Needs firmware with
+  `sequence_timeline_guard`.
+- Tests that the sequence tools take the statements added in 4.1.x: `and` chains in `if`, `print`/`log`, helper calls,
+  `bp.capture(...)` and fault sets (`check_sequence` plans them and `simulate` runs them where the SDK model can).
+
 ## 4.1.0
 
 Needs the embeddedci 4.1.0 release, which has timed sequences (the `embeddedci` pin is `>=4.1.0,<5`) and pod

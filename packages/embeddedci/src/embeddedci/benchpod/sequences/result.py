@@ -444,12 +444,18 @@ class SequenceFault:
                    code=str(d.get("code", "") or ""), guarantee_broken=d.get("guarantee_broken") is True,
                    raw=dict(d))
 
-    def describe(self, wiring_names: Optional[Mapping[str, str]] = None, path: str = "") -> str:
+    def describe(self, wiring_names: Optional[Mapping[str, str]] = None, path: str = "",
+                 where_of: Optional[Any] = None) -> str:
         """The fault in one line, in the test's words: the line, the category and the message, with times in
         natural units and the pin names of the wiring (``READY (LA4)``)."""
         from .messages import polish
 
-        where = (f"{path}:{self.line}: " if path else f"line {self.line}: ") if self.line else ""
+        if self.line and where_of is not None:
+            wfile, wline = where_of(self.line)
+            path, line = (wfile or path), wline
+        else:
+            line = self.line
+        where = (f"{path}:{line}: " if path else f"line {line}: ") if self.line else ""
         task = f" (task {self.task})" if self.task != "body" else ""
         code = f"{self.code} " if self.code else ""
         return f"{where}{self.category}{task}: {code}{polish(self.message, wiring_names)}".rstrip(": ")
@@ -997,6 +1003,10 @@ class SequenceResult:
     #: or sent no steps although its timing counts bounded or hard steps. The result then has a ``step_error``
     #: fault: nothing in it says whether the steps were on time.
     steps_unavailable: bool = False
+    #: Set when a function the sequence calls comes from another file: the pod's lines (every ``line`` of the
+    #: result) are then lines of the program text, and this maps each to ``(file, line)``. None otherwise.
+    #: (Last, after the fields that were there before it, for the same reason as ``prints``.)
+    linemap: Optional[Dict[int, Tuple[str, int]]] = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         #: The fault policy of the run (kept so a later check applies it); not saved.
@@ -1204,6 +1214,13 @@ class SequenceResult:
         """The body step that started latest after its plan (None when none has a lateness)."""
         late = [s for s in self.steps if s.late is not None and s.section == "body"]
         return max(late, key=lambda s: s.late or 0.0) if late else None
+
+    def where(self, line: int) -> Tuple[str, int]:
+        """``(file, line)`` of a line of this result (a fault's, step's or print's ``line``): the sequence's file
+        and the line itself, unless a function the sequence calls comes from another file."""
+        if self.linemap is not None and line in self.linemap:
+            return self.linemap[line]
+        return self.filename, line
 
     def summary(self) -> str:
         """One line: the verdict, the function, the steps, the worst lateness and the faults."""

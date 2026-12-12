@@ -4350,6 +4350,13 @@ async def run_timeline(
     report: Annotated[Literal["faults", "all"], Field(description=(
         "all: the pod reports every command's times, not only reads and failures."))] = "faults",
     steps: Annotated[Literal["problems", "all", "none"], Field(description="As for run_sequence.")] = "problems",
+    alongside: Annotated[Optional[str], Field(description=(
+        "Source of one `def name(bp):` (the same text as run_sequence's `source`) that runs next to the timeline on the "
+        "pod and holds only guards: `monitor(...)` statements (watch the whole timeline), `with task(name=...):` "
+        "blocks (run beside it) and one `with safe_state():` (runs when a monitor or a lost link trips the "
+        "timeline). It holds no timed commands: those are `items`. Give the safe state either here or as "
+        "`safe_state`, not both (likewise `cleanup` and a `try/finally` here). Needs firmware with "
+        "`sequence_timeline_guard` (and `sequence_tasks` for a task). Line 1 is the first line of this text."))] = None,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> m.SequenceRunResult:
     """Run a list of commands at times on the pod's clock, sent while the run goes on (timeline mode). Use it when
@@ -4363,6 +4370,10 @@ async def run_timeline(
     (gpio_mode) before the call to choose their mode and level: a pin that is already GPIO keeps both, and an
     unclaimed pin is claimed as a push-pull output at level 0. The pod answers no pin questions while a timeline runs. The result is the one
     of run_sequence, with `timeline` (items, lead_s, late_arrivals, clock_drift_ppm) and `reads`.
+
+    `alongside` adds the guards of a sequence to the timeline: monitors, tasks and a safe state on the pod's
+    clock, for example `monitor(bp.gpio("ESTOP").read() == 0, every=100 * us, on_fail="safe_state")`. A monitor that
+    trips stops the timeline and runs the safe state; the result then has `monitors`, `tasks` and `safe_state`.
     """
     def op() -> m.SequenceRunResult:
         import warnings
@@ -4379,6 +4390,8 @@ async def run_timeline(
             options["link_timeout"] = link_timeout_s
         if safe_state_on is not None:
             options["safe_state_on"] = safe_state_on
+        if alongside is not None:
+            options["alongside"] = _sequence_function(alongside)
         reads: List[Dict[str, Any]] = []
         result = None
         clock = 0.0

@@ -269,8 +269,11 @@ helper's file and line. `fn.compile()`, `fn.plan()` and `fn.simulate()` take the
   put those in the sequence and call the function inside them.
 * Refused: recursion, a function that is never called, a call without the pod first, a missing or unknown argument.
   At most 8 functions in one source, calls 3 deep, and calls count as blocks for the 5 levels of blocks inside each other.
-* The helpers must be in the same file as the sequence and above it. (With `on_pod_source(text)` the text holds the
-  helpers first and the sequence last.)
+* Helpers in the sequence's file must be above it. A helper may also come from another file
+  (`from rigs import pulse`, then `pulse(bp)`; import it without `as`). Then the pod gets the helpers first, in one
+  text, and its line numbers are lines of that text: refusals, faults and warnings name the right file and line
+  (`rigs.py:12`), and in a result `r.where(line)` gives the `(file, line)` of any `line` it holds (a step's, a
+  fault's, a print's; `r.linemap` is the table behind it, `None` when everything is in one file). (With `on_pod_source(text)` the text holds the helpers first and the sequence last.)
 * Needs pod firmware 4.1.0 or later with `sequence_calls`; on an older pod the call raises `UnsupportedFeatureError`
   before anything is sent.
 

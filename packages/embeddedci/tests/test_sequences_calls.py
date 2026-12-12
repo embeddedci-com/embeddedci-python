@@ -8,11 +8,13 @@ The tests that compile or plan a program with calls need an engine (the bundled 
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
+import traceback
 
 import pytest
 
-from embeddedci.benchpod import (BenchPod, SequenceCompileError, SequenceFaultError, SequenceSourceError, Wiring, ms,
+from embeddedci.benchpod import (BenchPod, SequenceCompileError, SequenceFaultError, SequenceLevelError, SequenceSourceError, Wiring, ms,
                                  on_pod, on_pod_source, sleep, us)
 from embeddedci.benchpod.errors import UnsupportedFeatureError
 from embeddedci.benchpod.pod import check
@@ -224,16 +226,99 @@ def late(bp):
 ''')
 
 
-def test_a_helper_from_another_file_is_refused(tmp_path):
-    other = tmp_path / "otherhelpers.py"
-    other.write_text("def far(bp):\n    bp.gpio(1).high()\n")
+RIG = "from embeddedci.benchpod.pod import sleep, ms, us\n\n\ndef far(bp):\n    bp.gpio(1).high()\n    sleep(1 * ms)\n    bp.gpio(1).low()\n"
+
+
+def load_with_rig(tmp_path, rig, seq, rig_name="rigpulse"):
+    """A sequence module that imports helpers from the module file ``rig_name`` next to it."""
+    (tmp_path / f"{rig_name}.py").write_text(rig)
     sys.path.insert(0, str(tmp_path))
     try:
-        with pytest.raises(SequenceSourceError, match="far.*is defined in .*otherhelpers.py.*define far in "):
-            load(tmp_path, HEAD + "from otherhelpers import far\n\n\n@on_pod\ndef top(bp):\n    far(bp)\n")
+        return load(tmp_path, HEAD + seq, name="seqmod_x")
     finally:
         sys.path.remove(str(tmp_path))
-        sys.modules.pop("otherhelpers", None)
+        sys.modules.pop(rig_name, None)
+
+
+def test_a_helper_from_another_file_goes_first_with_a_line_map(tmp_path):
+    mod, path = load_with_rig(tmp_path, RIG, "from rigpulse import far\n\n\n@on_pod\ndef top(bp):\n    far(bp)\n    sleep(1 * ms)\n")
+    prog = mod.top._program
+    assert prog.line_offset == 0 and prog.linemap is not None
+    assert [n for n in ("far", "top") if f"def {n}(" in prog.source] == ["far", "top"]
+    rig = str(tmp_path / "rigpulse.py")
+    far_line = prog.source.split("\n").index("def far(bp):") + 1
+    assert prog.where(far_line) == (rig, 4)
+    assert prog.where(far_line + 1) == (rig, 5)
+    top_line = prog.source.split("\n").index("def top(bp):") + 1
+    assert prog.where(top_line) == (str(path), 9) and prog.where(top_line + 1) == (str(path), 10)
+    assert prog.where(None) == (str(path), prog.entry_line)
+
+
+@needs_calls
+def test_a_refusal_in_a_helper_from_another_file_points_into_that_file(tmp_path):
+    rig = RIG.replace("    sleep(1 * ms)\n", "    bp.unknown_call()\n")
+    mod, path = load_with_rig(tmp_path, rig, "from rigpulse import far\n\n\n@on_pod\ndef top(bp):\n    far(bp)\n")
+    with pytest.raises(SequenceCompileError) as info:
+        mod.top.compile()
+    assert info.value.filename == str(tmp_path / "rigpulse.py")
+    assert info.value.line == 6
+    # the traceback frame is in the helper's file too
+    assert any(fr.filename == str(tmp_path / "rigpulse.py") and fr.lineno == 6
+               for fr in traceback.extract_tb(info.tb))
+
+
+@needs_calls
+def test_a_scheduling_refusal_names_the_helpers_file_and_line(tmp_path):
+    rig = "from embeddedci.benchpod.pod import sleep, us\n\n\ndef two(bp):\n    bp.gpio('STROBE').high()\n    bp.gpio('RESET').high()\n"
+    mod, path = load_with_rig(tmp_path, rig, "from rigpulse import two\n\n\n@on_pod(require='hard')\ndef top(bp):\n    two(bp)\n")
+    with pytest.raises(SequenceLevelError) as info:
+        mod.top.plan(wiring=WIRING)
+    err = info.value
+    rigfile = str(tmp_path / "rigpulse.py")
+    assert err.filename == rigfile and err.line == 5
+    assert "(line 2)" not in str(err) and "rigpulse.py:5" in str(err)       # not the text's line 2
+    assert any(fr.filename == rigfile and fr.lineno == 5 for fr in traceback.extract_tb(err.__traceback__))
+
+
+@needs_calls
+def test_a_run_result_maps_the_pods_lines_into_the_helpers_file(tmp_path):
+    mod, path = load_with_rig(tmp_path, RIG, "from rigpulse import far\n\n\n@on_pod\ndef top(bp):\n    far(bp)\n    sleep(1 * ms)\n")
+    pod = SeqPod(features_rev=45, flow=True)
+    pod.inject = [{"cat": "bus", "step": 0, "line": 2, "message": "the helper failed"}]
+    bp = BenchPod(transport=pod, lease=False, api_key="", api_base="")
+    rigfile = str(tmp_path / "rigpulse.py")
+    with pytest.raises(SequenceFaultError) as info:
+        mod.top(bp)
+    r = info.value.result
+    assert r.where(2) == (rigfile, 5)
+    f = r.faults[0]
+    assert r.where(f.line)[0] == rigfile
+    assert f"rigpulse.py:5: bus" in str(info.value) and "seqmod_x" not in str(info.value)
+
+
+def test_a_syntax_word_error_in_a_helper_names_the_helpers_file(tmp_path):
+    rig = "def bad(bp):\n    x = 1\n    assert x, f'no {x}'\n"
+    with pytest.raises(SequenceCompileError) as info:
+        load_with_rig(tmp_path, rig, "from rigpulse import bad\n\n\n@on_pod\ndef top(bp):\n    bad(bp)\n")
+    assert info.value.filename == str(tmp_path / "rigpulse.py") and info.value.line == 3
+
+
+def test_cross_file_helpers_still_follow_the_function_limits(tmp_path):
+    rig = "def a(bp):\n    b(bp)\n\n\ndef b(bp):\n    a(bp)\n"
+    with pytest.raises(SequenceSourceError, match="calls itself"):
+        load_with_rig(tmp_path, rig, "from rigpulse import a\n\n\n@on_pod\ndef top(bp):\n    a(bp)\n")
+
+
+def test_a_saved_run_keeps_the_line_map(tmp_path):
+    from embeddedci.benchpod.sequences import store
+
+    mod, path = load_with_rig(tmp_path, RIG, "from rigpulse import far\n\n\n@on_pod\ndef top(bp):\n    far(bp)\n    sleep(1 * ms)\n")
+    pod, bp = make()
+    res = mod.top(bp)
+    saved = tmp_path / "run.json"
+    store.save_result(res, str(saved))
+    back = store.load_result(str(saved))
+    assert back.linemap and back.where(2)[1] == res.where(2)[1] == 5 and back.where(2)[0].endswith("rigpulse.py")
 
 
 def test_calls_more_than_three_deep_are_refused(tmp_path):

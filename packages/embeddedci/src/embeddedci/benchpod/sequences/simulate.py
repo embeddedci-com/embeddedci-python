@@ -20,7 +20,8 @@ a fault in any cursor stops all of them.
 
 What it does not model: how long a command takes (every step takes no time, so two cursors never wait for each
 other: no ``waited_for``), lateness and the bounded/hard machinery (no ``late``, ``effect`` or ``timing`` in the
-result), refusals by a command's handler, the capture, ``trigger_out`` and ``mark_steps`` pins, the link and aborts.
+result), refusals by a command's handler, the capture (a ``bp.capture(...)`` step is skipped: no samples,
+the run goes on; fault sets are refused), ``trigger_out`` and ``mark_steps`` pins, the link and aborts.
 """
 
 from __future__ import annotations
@@ -321,6 +322,8 @@ class _Program:
                 self._collect(st, out)
             return
         pc = self.pod_call(node)
+        if pc is not None and pc[0] == "capture" and isinstance(node, ast.Call):
+            return                                           # a capture step is not a pod command in the plan
         if pc is not None:
             for c in pc[1]:
                 for a in list(c.args) + [k.value for k in c.keywords]:
@@ -1113,6 +1116,8 @@ class Simulation:
                 raise SequenceSimulationError(f"line {st.lineno}: {f}() is not something the simulation can run "
                                               f"(calling another function is not modeled)")
             pc = self.prog.pod_call(v)
+            if pc is not None and pc[0] == "capture":
+                return                                      # a capture step: no samples are modeled, the run goes on
             if pc is not None:
                 self._pod_call(v, pc)                      # type: ignore[arg-type]
                 return
@@ -1175,6 +1180,9 @@ class Simulation:
             if tk is not None:
                 self._task_start(st)
                 return
+            if _is_with(st, "fault_set") is not None:
+                raise SequenceSimulationError(f"line {st.lineno}: with fault_set() is not something the simulation "
+                                              f"can run (fault sets are not modeled: simulate the program without them)")
             mon = _is_with(st, "monitor")
             if mon is not None:
                 self._monitor_start(st.lineno)

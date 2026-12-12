@@ -16,7 +16,7 @@ tl_fake = pytest.importorskip("tl_fake")
 
 from embeddedci.benchpod import BenchPod, Wiring  # noqa: E402
 from embeddedci.benchpod.sequences import core as seq_core  # noqa: E402
-from embeddedci.benchpod.sequences import load_engine  # noqa: E402
+from embeddedci.benchpod.sequences import SequenceResult, load_engine  # noqa: E402
 
 import embeddedci_mcp.guide as guide  # noqa: E402
 import embeddedci_mcp.session as session_mod  # noqa: E402
@@ -276,3 +276,144 @@ def test_run_sequence_validates_capture_checks_before_the_run(seq_pod):
         call("run_sequence", source=CAPTURE_STEP, capture=True,
              capture_checks=[{"check": "stays_in", "signal": 3}])
     assert seq_pod.runs == 0 and not any(q.get("op") == "run" for q in seq_pod.requests)
+
+
+GUARD = '''def guard(bp):
+    with safe_state():
+        bp.gpio(3).low()
+    monitor(bp.gpio(5).read() == 0, every=100 * us, on_fail="safe_state", name="estop")
+    with task(name="watchdog"):
+        for _ in range(10):
+            bp.gpio(13).high()
+            sleep(1 * ms)
+            bp.gpio(13).low()
+            sleep(9 * ms)
+'''
+
+
+def test_run_timeline_alongside_runs_the_guard_next_to_the_items(tl_pod):
+    r = call("run_timeline", alongside=GUARD, items=[
+        {"call": "gpio.high", "args": {"pin": 3}},
+        {"call": "gpio.low", "args": {"pin": 3}, "after_s": 0.001}])
+    assert r["verdict"] == "passed", r
+    src = tl_pod.source
+    assert src.index("with safe_state():") < src.index("monitor(") < src.index("with task(")
+    assert [i["bi"] for i in tl_pod.pushed()] == ["gpio.high", "gpio.low"]
+
+
+def test_run_timeline_alongside_monitor_trip_reports_monitor_and_safe_state(tl_pod):
+    # a monitor that trips at the second item: the pod stops the timeline and runs the safe state
+    tl_pod.trips[2] = {"cat": "monitor", "m": 0, "line": 99, "message": "estop: the condition failed", "stop": "monitor"}
+    tl_pod.result_extra = {
+        "safe_state": {"reason": "monitor", "monitor": 0, "ok": True},
+        "monitors": [{"m": 0, "name": "estop", "line": 99, "every_us": 100, "on_fail": "safe_state",
+                      "samples": 20, "violations": 1, "tripped": True}]}
+    r = call("run_timeline", alongside=GUARD, items=[
+        {"call": "gpio.high", "args": {"pin": 3}},
+        {"call": "gpio.low", "args": {"pin": 3}, "after_s": 0.001},
+        {"call": "gpio.high", "args": {"pin": 3}, "after_s": 0.001},
+        {"call": "adc_read", "args": {"source": "ext"}, "after_s": 0.001}])
+    assert r["verdict"] == "failed", r
+    assert r["safe_state"]["reason"] == "monitor"
+    assert r["monitors"][0]["name"] == "estop" and r["monitors"][0]["tripped"]
+
+
+@pytest.mark.parametrize("source,needle", [
+    ("def g(bp):\n    bp.gpio(3).high()\n", "source:2: a statement that is not part"),
+    ("def g(bp):\n    monitor(bp.gpio(5).read() == 0, every=100 * us)\n    bp.gpio(3).high()\n", "source:3: a statement"),
+    ("def g(bp, level):\n    monitor(bp.gpio(5).read() == level, every=100 * us)\n", "takes only the pod"),
+    ("def g(bp):\n    with prepare():\n        bp.power_on('5v')\n", "leave alongside= out"),
+    ("def g(bp:\n", "line 1"),
+])
+def test_run_timeline_alongside_refuses_what_a_guard_may_not_hold(tl_pod, source, needle):
+    with pytest.raises(ToolError, match=needle):
+        call("run_timeline", alongside=source, items=[{"call": "gpio.high", "args": {"pin": 3}}])
+    assert not tl_pod.pushed()
+
+
+def test_run_timeline_alongside_and_a_safe_state_of_the_tool_are_not_both(tl_pod):
+    with pytest.raises(ToolError, match="safe_state"):
+        call("run_timeline", alongside=GUARD, safe_state=[{"call": "gpio.low", "args": {"pin": 3}}],
+             items=[{"call": "gpio.high", "args": {"pin": 3}}])
+
+
+# -- the statements added in 4.1.x through the sequence tools ------------------------------------
+
+STATEMENTS = '''def pulse(bp, pin, width):
+    bp.gpio(pin).high()
+    sleep(width)
+    bp.gpio(pin).low()
+
+
+def probe(bp, limit=3.0):
+    with fault_set("noisy"):
+        bp.gpio(4).low()
+    bp.gpio(3).low()
+    sleep(2 * ms)
+    bp.capture(la=[3], pre=1 * ms, post=1 * ms)
+    v = bp.gpio(5).read()
+    print("ready", v)
+    log("probe", 1)
+    if v == 1 and limit > 2.0:
+        pulse(bp, 3, 2 * ms)
+    sleep(3 * ms)
+'''
+
+
+def test_check_sequence_accepts_the_4_1_x_statements_and_plans_them():
+    _engine()
+    r = call("check_sequence", source=STATEMENTS, args={})
+    assert r["ok"] is True and r["planned"] is True, r
+    assert r["steps"] and r["plan"]
+    # the helper's steps are on the helper's lines (4 to 6), the call is at line 14
+    assert any(4 <= s["line"] <= 6 for s in r["plan"]), r["plan"]
+
+
+NO_FAULT_SET = STATEMENTS.replace('    with fault_set("noisy"):\n        bp.gpio(4).low()\n', "")
+
+
+# the simulation skips capture steps and names fault sets from this SDK on; the minimum pinned SDK from PyPI does not
+needs_new_sdk = pytest.mark.skipif(not hasattr(SequenceResult, "where"),
+                                   reason="needs the SDK with simulate support for capture steps and fault sets")
+
+
+@needs_new_sdk
+def test_check_sequence_simulate_skips_a_capture_step_and_refuses_fault_sets_by_name():
+    _engine()
+    r = call("check_sequence", source=NO_FAULT_SET, args={}, simulate={"inputs": {5: 1}})
+    assert r["simulated"]["verdict"] == "passed", r
+    with pytest.raises(ToolError, match="with fault_set.*not modeled"):
+        call("check_sequence", source=STATEMENTS, args={}, simulate={"inputs": {5: 1}})
+
+
+@needs_new_sdk
+def test_check_sequence_simulates_and_chains_prints_and_helper_calls():
+    _engine()
+    r = call("check_sequence", source=NO_FAULT_SET, args={},
+             simulate={"inputs": {5: 1}})
+    sim = r["simulated"]
+    assert sim["verdict"] == "passed", sim
+    assert sim["prints"] and sim["prints"][0]["text"] == "ready 1", sim
+    low = call("check_sequence", source=NO_FAULT_SET, args={}, simulate={"inputs": {5: 0}})
+    assert low["simulated"]["verdict"] == "passed"
+    assert len(low["simulated"]["prints"]) == len(sim["prints"])
+
+
+def test_check_sequence_refuses_a_helper_called_with_the_wrong_arguments_at_the_calls_line():
+    _engine()
+    src = "def pulse(bp, pin):\n    bp.gpio(pin).high()\n\n\ndef s(bp):\n    pulse(bp)\n"
+    with pytest.raises(ToolError, match="line 6"):
+        call("check_sequence", source=src, args={})
+
+
+def test_run_sequence_sends_the_helper_the_prints_and_the_chain_to_the_pod(monkeypatch):
+    pod = seq_fake.SeqPod(features_rev=47, flow=True)
+    pod.canned_steps = [{"i": 0, "line": 10, "cmd": "gpio.low", "sec": "body", "ok": True}]   # the fake walks the first def
+    monkeypatch.setattr(session_mod, "BenchPod",
+                        lambda c, **k: BenchPod(transport=pod, wiring=Wiring.preset(), **LOCAL_ONLY))
+    call("connect", connection="192.168.1.50", la_voltage=3.3)
+    r = call("run_sequence", source=STATEMENTS)
+    sent = pod.source
+    assert "def pulse(" in sent and "print(" in sent and "log(" in sent and " and " in sent
+    assert "fault_set" in sent and "bp.capture(" in sent
+    assert r is not None

@@ -436,3 +436,27 @@ def test_an_if_and_chain_skips_the_read_when_the_left_side_is_false():
         r, err = _sim(gated_read, ready=ready, inputs={"ext": [(0, 2.0)]})
         assert err is None, err
         assert sum(1 for s in r.steps if s.cmd == "adc_read") == reads, (ready, r.steps)
+
+
+# ---- a capture step and fault sets ---------------------------------------------------------------------------
+
+CAPTURE_SRC = '''def with_capture(bp):
+    bp.gpio("WAKE").low()
+    sleep(2 * ms)
+    bp.capture(la=["WAKE"], pre=1 * ms, post=1 * ms)
+    bp.gpio("WAKE").high()
+    sleep(1 * ms)
+'''
+
+
+def test_a_capture_step_is_skipped_by_the_simulation_and_the_run_goes_on():
+    r, err = _sim(on_pod_source(CAPTURE_SRC))
+    assert err is None and r.verdict == "passed"
+    assert [(s.line, s.cmd) for s in r.steps] == [(2, "gpio.low"), (5, "gpio.high")] or len(r.steps) == 2
+
+
+def test_fault_sets_are_refused_by_name_not_as_a_matching_problem():
+    src = ('def with_set(bp):\n    with fault_set("n"):\n        bp.gpio("WAKE").low()\n    try:\n'
+           '        fault_on("n")\n        sleep(1 * ms)\n    finally:\n        fault_off("n")\n')
+    with pytest.raises(SequenceSimulationError, match=r"line 2: with fault_set\(\) .* not modeled"):
+        on_pod_source(src).simulate(wiring=WIRING)

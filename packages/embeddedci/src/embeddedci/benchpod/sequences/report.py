@@ -216,9 +216,13 @@ def _source_line(doc: Mapping[str, Any], line: int) -> str:
 
 
 def _where(doc: Mapping[str, Any], line: Any) -> str:
-    fn = str((doc.get("program") or {}).get("filename") or "")
+    prog = doc.get("program") or {}
+    fn = str(prog.get("filename") or "")
     if not isinstance(line, int) or line <= 0:
         return ""
+    mapped = (prog.get("linemap") or {}).get(str(line))
+    if mapped:
+        return f"{mapped[0]}:{mapped[1]}"
     return f"{fn}:{line}" if fn else f"line {line}"
 
 
