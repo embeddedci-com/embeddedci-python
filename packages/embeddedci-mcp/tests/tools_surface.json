@@ -5399,6 +5399,18 @@
         }
       },
       "properties": {
+        "alongside": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Source of one `def name(bp):` (the same text as run_sequence's `source`) that runs next to the timeline on the pod and holds only guards: `monitor(...)` statements (watch the whole timeline), `with task(name=...):` blocks (run beside it) and one `with safe_state():` (runs when a monitor or a lost link trips the timeline). It holds no timed commands: those are `items`. Give the safe state either here or as `safe_state`, not both (likewise `cleanup` and a `try/finally` here). Needs firmware with `sequence_timeline_guard` (and `sequence_tasks` for a task). Line 1 is the first line of this text."
+        },
         "cleanup": {
           "anyOf": [
             {

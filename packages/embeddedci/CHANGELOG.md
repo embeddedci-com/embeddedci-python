@@ -8,6 +8,8 @@
 - `bp.can_fault_remove(...)`: with firmware 4.1.2 it removes the newest rule with that id, ext and action, so a
   fault set's switch-off leaves a rule you added before the run.
 
+- `fn.simulate()` skips a `bp.capture(...)` step (no samples are modeled, the run goes on) instead of failing with a plan
+  mismatch, and refuses `with fault_set(...)` by name (fault sets are not modeled).
 - A run that a `wait_timeout`, `start_timeout` or `deadline` fault stopped, with that fault set to `"warn"` or
   `"ignore"`, is still `inconclusive` (the pod stops the body at it), but `verdict_reason` now names the fault, for
   example "the wait_for at line 12 timed out (wait_timeout: warn) and stopped the body; the steps after it did not
