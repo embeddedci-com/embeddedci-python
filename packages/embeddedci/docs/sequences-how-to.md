@@ -614,7 +614,7 @@ print(tl)
 ```
 
 `compile()`, `plan()` and `simulate()` run the pod's compiler as WebAssembly in your process (the SDK carries
-the file, `sequences/sensor_def.wasm`; `sensor_def.wasm.json` beside it records the firmware commit
+the file, `sequences/sequence_engine.wasm`; `sequence_engine.wasm.json` beside it records the firmware commit
 it was built from). They need the optional engine: `pip install 'embeddedci[sequences]'`. Without it
 they raise `EngineUnavailableError` with that hint. The extra is for working without a pod (check, plan,
 simulate, matching a capture to steps); calling a function on a pod never needs it.

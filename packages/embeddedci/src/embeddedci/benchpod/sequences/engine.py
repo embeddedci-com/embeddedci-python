@@ -13,8 +13,8 @@ copies each input into memory from ``sd_alloc``, makes the call, reads the JSON 
     seq_plan(src, src_len, args, args_len, wiring, wiring_len, opts, opts_len) -> len
     seq_simulate(src, src_len, run, run_len, world, world_len, line_offset: i32) -> len   (firmware 4.1.3 or later)
 
-``sensor_def.wasm`` ships in this folder (built in benchpod-firmware, the same file the sensor
-engine uses; ``sensor_def.wasm.json`` records the firmware commit and the sha256;
+``sequence_engine.wasm`` ships in this folder (built in benchpod-firmware, the same file the sensor
+engine uses; ``sequence_engine.wasm.json`` records the firmware commit and the sha256;
 ``scripts/sync-seq-wasm.sh`` copies both). A pod's compiler is the same C code.
 """
 
@@ -32,7 +32,7 @@ INSTALL_HINT = "pip install 'embeddedci[sequences]'"
 #: Run options the offline plan does not take (phase 5b: the pod's executor acts on them while it runs).
 _EXECUTOR_OPTIONS = frozenset({"link_timeout_ms", "max_misses", "miss_ignore", "safe_state_on"})
 #: File names tried in the package, in order.
-WASM_NAMES = ("sensor_def.wasm",)
+WASM_NAMES = ("sequence_engine.wasm",)
 
 
 class EngineUnavailableError(BenchPodError):
@@ -163,7 +163,7 @@ def load_engine(wasm: Union[str, bytes, Path, None] = None) -> SequenceEngine:
         path = bundled_wasm()
         if path is None:
             raise EngineUnavailableError(
-                "this install has no sequence engine file (sensor_def.wasm), so compile() and "
+                "this install has no sequence engine file (sequence_engine.wasm), so compile() and "
                 "plan() are not available offline; run the function on a pod instead")
         _cached = SequenceEngine(path)
     return _cached

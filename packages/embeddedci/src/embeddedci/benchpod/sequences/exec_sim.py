@@ -1,6 +1,6 @@
 """``fn.simulate(...)`` on the pod's own executor.
 
-The sequence engine (``sensor_def.wasm``, built from the firmware) exports ``seq_simulate``: it compiles the program,
+The sequence engine (``sequence_engine.wasm``, built from the firmware) exports ``seq_simulate``: it compiles the program,
 prepares it with the run request's options and runs it with the same executor the pod runs (``seq_run.c``), on a
 virtual clock, against a scripted world instead of the hardware. This module turns ``fn.simulate``'s ``inputs`` and
 ``replies`` into that world (one line per input, see the firmware's ``wasm/seq_sim.c``) and the call's options into the
