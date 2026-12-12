@@ -1,5 +1,11 @@
 # Changelog — `embeddedci`
 
+## 4.1.2
+
+- `fn.check()` and `fn.timeline()` plan with the firmware 4.1.1 sequence engine: a capture with a trigger
+  keeps 30 µs after its start free for the edge latch, so a step that close moves the capture's start earlier,
+  as the pod does.
+
 ## 4.1.1
 
 - Timeline mode: `benchpod.gpio("EN").high()` inside `with benchpod.timeline()` no longer adds a second item.
