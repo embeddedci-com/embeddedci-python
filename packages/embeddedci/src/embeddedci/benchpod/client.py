@@ -3430,7 +3430,8 @@ class BenchPod:
         return _dict(self.command(msg))
 
     def can_fault_remove(self, can_id: int, action: str, *, ext: bool = False) -> Dict[str, Any]:
-        """Remove the fault rules with this id, ext and action."""
+        """Remove the newest fault rule with this id, ext and action (pod firmware 4.1.2 or later; older firmware
+        removes every rule with them)."""
         return _dict(self.command({"cmd": "can_fault", "remove": True, "id": int(can_id), "ext": bool(ext),
                                    "action": action}))
 
