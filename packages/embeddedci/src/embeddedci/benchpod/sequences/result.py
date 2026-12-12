@@ -994,9 +994,6 @@ class SequenceResult:
     firmware: str = ""
     line_offset: int = 0
     filename: str = ""
-    #: Set when a function the sequence calls comes from another file: the pod's lines (every ``line`` of the
-    #: result) are then lines of the program text, and this maps each to ``(file, line)``. None otherwise.
-    linemap: Optional[Dict[int, Tuple[str, int]]] = field(default=None, repr=False, compare=False)
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
     #: The lines of ``print(...)`` / ``log(...)`` that ran, in order, and how many more did not fit (64 a run).
     #: (Last, so that a result built with positional arguments keeps its field order.)
@@ -1006,6 +1003,10 @@ class SequenceResult:
     #: or sent no steps although its timing counts bounded or hard steps. The result then has a ``step_error``
     #: fault: nothing in it says whether the steps were on time.
     steps_unavailable: bool = False
+    #: Set when a function the sequence calls comes from another file: the pod's lines (every ``line`` of the
+    #: result) are then lines of the program text, and this maps each to ``(file, line)``. None otherwise.
+    #: (Last, after the fields that were there before it, for the same reason as ``prints``.)
+    linemap: Optional[Dict[int, Tuple[str, int]]] = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         #: The fault policy of the run (kept so a later check applies it); not saved.
