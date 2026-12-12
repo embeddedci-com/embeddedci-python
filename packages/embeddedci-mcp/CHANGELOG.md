@@ -1,6 +1,6 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.1.1
 
 - `run_timeline` takes `alongside`: the source of one guard `def` (`monitor(...)`, `with task(...)`, `with safe_state():`)
   that runs next to the timeline on the pod, as `benchpod.timeline(alongside=...)` does in the SDK. A tripped monitor

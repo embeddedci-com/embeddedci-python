@@ -28,8 +28,8 @@ def engine():
 
 def test_the_bundled_file_is_the_one_the_sync_script_recorded():
     path = E.bundled_wasm()
-    assert path is not None and path.name == "sensor_def.wasm"
-    meta = json.loads((FOLDER / "sensor_def.wasm.json").read_text())
+    assert path is not None and path.name == "sequence_engine.wasm"
+    meta = json.loads((FOLDER / "sequence_engine.wasm.json").read_text())
     data = path.read_bytes()
     assert meta["sha256"] == hashlib.sha256(data).hexdigest() and meta["bytes"] == len(data)
     assert len(meta["firmware_commit"]) == 40 and int(meta["firmware_commit"], 16) >= 0

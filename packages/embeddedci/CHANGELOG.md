@@ -1,7 +1,20 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.1.4
 
+- The firmware 4.1.3 sequence engine (`fn.check()`, `fn.timeline()`, `fn.simulate()`) and its tables (features rev 47).
+  With firmware 4.1.3 the pod's compiler takes the SDK's Python forms itself (`n += 1`, `a < b < c`, `assert`,
+  `.voltage`, `with prepare():`, `task(cancel_at_end=)`); the SDK still rewrites them for older firmware. A failed
+  check names its values (`check failed: v > 3.0 (v = 2.71)`), and times in messages read `250 us`, `1.5 ms`, `2 s`.
+- The engine file in the package is now `sequences/sequence_engine.wasm` (was `sensor_def.wasm`), as in the CLI.
+- On a timeline, a bounded `bp.adc_read(...)` returns an `AdcReading` with its `source` (the pod sends only the
+  value for a bounded read; `count` and `span` stay 0 there).
+- Helpers a sequence calls (`pulse(bp)`) may come from another file (`from rigs import pulse`), not only from the
+  sequence's own file above it. The SDK sends them first with a line map (`Program.linemap`), so refusals, fault lines
+  and warnings name the helper's file and line, and `SequenceResult.where(line)` maps a line of a result to
+  `(file, line)`. Saved runs keep the map.
+- `fn.simulate()` skips a `bp.capture(...)` step (no samples are modeled, the run goes on) instead of failing with a plan
+  mismatch, and refuses `with fault_set(...)` by name (fault sets are not modeled).
 - `fn.simulate()` runs the program on the pod's own sequence executor, compiled to WebAssembly into the engine
   file (`seq_simulate`), on a virtual clock and a scripted world, instead of the SDK's Python model. The steps
   now have the pod's timing (`issued`, `late`, `effect`, the result's `timing`), a wait sees its edge through
@@ -17,12 +30,6 @@
 - `bp.can_fault_remove(...)`: with firmware 4.1.2 it removes the newest rule with that id, ext and action, so a
   fault set's switch-off leaves a rule you added before the run.
 
-- Helpers a sequence calls (`pulse(bp)`) may come from another file (`from rigs import pulse`), not only from the
-  sequence's own file above it. The SDK sends them first with a line map (`Program.linemap`), so refusals, fault lines
-  and warnings name the helper's file and line, and `SequenceResult.where(line)` maps a line of a result to
-  `(file, line)`. Saved runs keep the map.
-- `fn.simulate()` skips a `bp.capture(...)` step (no samples are modeled, the run goes on) instead of failing with a plan
-  mismatch, and refuses `with fault_set(...)` by name (fault sets are not modeled).
 - A run that a `wait_timeout`, `start_timeout` or `deadline` fault stopped, with that fault set to `"warn"` or
   `"ignore"`, is still `inconclusive` (the pod stops the body at it), but `verdict_reason` now names the fault, for
   example "the wait_for at line 12 timed out (wait_timeout: warn) and stopped the body; the steps after it did not
