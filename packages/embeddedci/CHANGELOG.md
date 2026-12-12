@@ -1,6 +1,12 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.1.3
+
+- The firmware 4.1.2 sequence engine (`fn.check()`, `fn.timeline()`) and its tables. With firmware 4.1.2,
+  `if a and b:` (an `and` chain at the top of an `if` or `elif` condition) stops at the first part that is false,
+  so a read in a later part does not run; `fn.simulate()` does the same.
+- `bp.can_fault_remove(...)`: with firmware 4.1.2 it removes the newest rule with that id, ext and action, so a
+  fault set's switch-off leaves a rule you added before the run.
 
 - A run that a `wait_timeout`, `start_timeout` or `deadline` fault stopped, with that fault set to `"warn"` or
   `"ignore"`, is still `inconclusive` (the pod stops the body at it), but `verdict_reason` now names the fault, for
