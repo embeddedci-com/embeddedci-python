@@ -273,7 +273,7 @@ helper's file and line. `fn.compile()`, `fn.plan()` and `fn.simulate()` take the
   (`from rigs import pulse`, then `pulse(bp)`; import it without `as`). Then the pod gets the helpers first, in one
   text, and its line numbers are lines of that text: refusals, faults and warnings name the right file and line
   (`rigs.py:12`), and in a result `r.where(line)` gives the `(file, line)` of any `line` it holds (a step's, a
-  fault's, a print's). (With `on_pod_source(text)` the text holds the helpers first and the sequence last.)
+  fault's, a print's; `r.linemap` is the table behind it, `None` when everything is in one file). (With `on_pod_source(text)` the text holds the helpers first and the sequence last.)
 * Needs pod firmware 4.1.0 or later with `sequence_calls`; on an older pod the call raises `UnsupportedFeatureError`
   before anything is sent.
 

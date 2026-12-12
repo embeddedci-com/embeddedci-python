@@ -16,7 +16,7 @@ tl_fake = pytest.importorskip("tl_fake")
 
 from embeddedci.benchpod import BenchPod, Wiring  # noqa: E402
 from embeddedci.benchpod.sequences import core as seq_core  # noqa: E402
-from embeddedci.benchpod.sequences import load_engine  # noqa: E402
+from embeddedci.benchpod.sequences import SequenceResult, load_engine  # noqa: E402
 
 import embeddedci_mcp.guide as guide  # noqa: E402
 import embeddedci_mcp.session as session_mod  # noqa: E402
@@ -372,6 +372,12 @@ def test_check_sequence_accepts_the_4_1_x_statements_and_plans_them():
 NO_FAULT_SET = STATEMENTS.replace('    with fault_set("noisy"):\n        bp.gpio(4).low()\n', "")
 
 
+# the simulation skips capture steps and names fault sets from this SDK on; the minimum pinned SDK from PyPI does not
+needs_new_sdk = pytest.mark.skipif(not hasattr(SequenceResult, "where"),
+                                   reason="needs the SDK with simulate support for capture steps and fault sets")
+
+
+@needs_new_sdk
 def test_check_sequence_simulate_skips_a_capture_step_and_refuses_fault_sets_by_name():
     _engine()
     r = call("check_sequence", source=NO_FAULT_SET, args={}, simulate={"inputs": {5: 1}})
@@ -380,6 +386,7 @@ def test_check_sequence_simulate_skips_a_capture_step_and_refuses_fault_sets_by_
         call("check_sequence", source=STATEMENTS, args={}, simulate={"inputs": {5: 1}})
 
 
+@needs_new_sdk
 def test_check_sequence_simulates_and_chains_prints_and_helper_calls():
     _engine()
     r = call("check_sequence", source=NO_FAULT_SET, args={},
