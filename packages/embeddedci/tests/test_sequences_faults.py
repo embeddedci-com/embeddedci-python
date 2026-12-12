@@ -26,9 +26,10 @@ def seq(bp):
 
 @pytest.fixture(autouse=True)
 def _clean_project_layers():
+    saved = F.project_faults()
     F._project.clear()
     yield
-    F._project.clear()
+    F.restore_project_faults(saved)
 
 
 def fault(category="step_error", line=0, step=0, code="", msg="boom"):
@@ -88,6 +89,28 @@ def test_stopped_run_without_a_failing_fault_is_inconclusive():
     with pytest.warns(BenchPodFaultWarning) as rec:
         r = seq(bp)
     assert r.verdict == "inconclusive" and any("inconclusive" in str(w.message) for w in rec)
+
+
+@pytest.mark.parametrize("category, action, said", [
+    ("wait_timeout", "warn", "timed out (wait_timeout: warn) and stopped the body; the steps after it did not run"),
+    ("deadline", "ignore", "ran out (deadline: ignore) and stopped the body; the steps after it did not run"),
+    ("start_timeout", "warn", "the start_on edge did not come in time (start_timeout: warn), so the body did not run"),
+])
+def test_a_stopping_fault_that_only_warns_is_named_in_the_inconclusive_reason(category, action, said):
+    from embeddedci.benchpod.sequences import core
+
+    core.collect_results(None)
+    pod, bp = make()
+    line = seq.line_offset + 3
+    pod.inject = [fault(category, line=line, step=0)]     # the pod stops the body at it whatever the policy
+    bp.faults.set(**{category: action})
+    with pytest.warns(BenchPodFaultWarning) as rec:
+        r = seq(bp)
+    assert r.status == "failed" and r.verdict == "inconclusive"
+    assert said in r.verdict_reason and "no failing fault" not in r.verdict_reason
+    if category != "start_timeout":
+        assert f"at line {line}" in r.verdict_reason
+    assert any(said in str(w.message) for w in rec)
 
 
 def test_levels_most_specific_wins():
@@ -179,7 +202,7 @@ def test_retry_reruns_and_keeps_the_attempts():
         r = seq(bp)
     assert len(runs) == 3 and r.attempt == 3 and r.verdict == "passed"
     assert len(r.attempts) == 2 and [a.attempt for a in r.attempts] == [1, 2]
-    assert r.attempts[0].faults[0].action == "retry(2)" and len(rec) == 2
+    assert r.attempts[0].faults[0].action == "retry(2)" and sum(issubclass(w.category, BenchPodFaultWarning) for w in rec) == 2
 
 
 def test_retries_run_out_and_the_fault_fails():

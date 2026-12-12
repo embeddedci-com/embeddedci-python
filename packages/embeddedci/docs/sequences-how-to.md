@@ -60,7 +60,8 @@ r.steps[2].planned                    # event_time + 60 us, if BOOT0 was planned
 
 **Timeout.** No edge within the timeout is a `wait_timeout` fault (owner: the DUT, fails by default): the wait
 step says `ok=False`, the steps after it do not run and `finally` runs. Relax it with
-`faults={"wait_timeout": "warn"}` where an absent edge is acceptable.
+`faults={"wait_timeout": "warn"}` where an absent edge is acceptable: the body still stops at the wait, so the test
+does not fail but the verdict is `inconclusive`, and `r.verdict_reason` names the wait that timed out.
 
 **Start on an edge.** `start_on` makes t0 the external edge: the pod prepares and arms the whole run, then
 waits for the edge, and the body's steps keep their times from it. The first step comes at least the reaction
@@ -722,6 +723,11 @@ Actions: `fail`, `warn`, `ignore`, and `retry(n)` (run the whole sequence again,
 times; bench faults only). Set one with a category, with `bench` or `dut` (every category with
 that owner except `unsplit`, which you name on its own), or with a BP code such as `"BP0042"`,
 the finest level.
+
+A `wait_timeout`, `start_timeout` or `deadline` fault always stops the body on the pod (`finally` still runs),
+whatever the policy: `"warn"` or `"ignore"` only keep the test from failing. The verdict is then `inconclusive`, and
+`r.verdict_reason` says which fault stopped the run, for example "the wait_for at line 12 timed out (wait_timeout:
+warn) and stopped the body; the steps after it did not run".
 
 Where it is set, most specific first:
 

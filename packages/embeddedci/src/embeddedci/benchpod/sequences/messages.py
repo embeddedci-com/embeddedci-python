@@ -7,7 +7,7 @@ The pod and the sequence engine write ``LA4`` and ``10000 us``; the test wrote `
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Callable, Dict, Mapping, Optional, Tuple
 
 from .result import format_time
 
@@ -53,72 +53,55 @@ def polish(text: str, wiring_names: Optional[Mapping[str, str]] = None) -> str:
             .replace("`rail`", "`supply`").replace("rail must be", "supply must be"))
 
 
-#: Keyword names the commands take, tried against the compiler when a keyword is misspelled. The compiler
-#: knows the real list; this is the vocabulary of the SDK's own calls.
-_KEYWORDS = ("width", "count", "level", "mode", "supply", "rail", "delay", "timeout", "every", "range", "source",
-             "pin", "pull", "id", "data", "address", "register", "value", "baud", "edge", "fault", "name",
-             "confirm", "on_fail", "extended", "dlc", "frequency", "freq", "duty", "period", "invert", "efuse",
-             "voltage", "current", "mv", "ma", "ms", "us", "gap", "length", "pattern", "bytes", "cs", "speed")
-_BAD_ARG = re.compile(r"^(?P<call>[\w.]+) has no argument `(?P<arg>\w+)`")
+_BAD_ARG = re.compile(r"has no argument `(?P<arg>\w+)`")
+_ARG_LIST = re.compile(r"^its arguments: (?P<args>[\w, ]+)$")
 
 
-def keyword_hint(message: str, source: str, line: int, col: int, compile_fn: Any) -> Tuple[str, str]:
-    """For ``bp.gpio.pulse has no argument `widht` ``: ``("", fix)`` with the spelling the compiler accepts
-    (``did you mean `width`?``) and the other arguments it takes, found by trying names from the SDK's
-    vocabulary on the compiler. ``compile_fn(source)`` returns the compiler's answer. ``("", "")`` when
-    nothing is known."""
-    m = _BAD_ARG.match(message)
-    lines = source.split("\n")
-    if not m or not 1 <= line <= len(lines) or col < 1:
-        return "", ""
-    bad = m.group("arg")
-    text = lines[line - 1]
-    if text[col - 1: col - 1 + len(bad)] != bad:
-        return "", ""
-
-    def accepted(name: str) -> bool:
-        lines[line - 1] = text[: col - 1] + name + text[col - 1 + len(bad):]
-        try:
-            doc = compile_fn("\n".join(lines))
-        except Exception:
-            return False
-        lines[line - 1] = text
-        if doc.get("ok"):
-            return True
-        return not (doc.get("line") == line and "has no argument" in str(doc.get("message") or ""))
-
+def keyword_hint(message: str, fix: str) -> str:
+    """The fix for ``bp.gpio.pulse has no argument `widht_us` ``. The pod's compiler (firmware 4.1.0 or later) says
+    ``did you mean `width`?`` for a name a few edits away, else lists the command's arguments
+    (``its arguments: pin, width, count``); for the list, this adds the closest one by :func:`difflib.get_close_matches`
+    (``did you mean `width`? its arguments: ...``). Any other fix comes back as it is."""
+    m, args = _BAD_ARG.search(message), _ARG_LIST.match(fix.strip())
+    if not m or not args:
+        return fix
     import difflib
-    valid = [k for k in _KEYWORDS if k != bad and accepted(k)]
-    close = [k for k in difflib.get_close_matches(bad, valid, n=1, cutoff=0.6)]
-    parts = []
-    if close:
-        parts.append(f"did you mean `{close[0]}`?")
-    if valid:
-        parts.append(f"{m.group('call')} takes: " + ", ".join(valid[:8]))
-    return "", " ".join(parts)
+
+    names = [a.strip() for a in args.group("args").split(",") if a.strip() and a.strip() != m.group("arg")]
+    close = difflib.get_close_matches(m.group("arg"), names, n=1, cutoff=0.6)
+    return f"did you mean `{close[0]}`? {fix.strip()}" if close else fix
 
 
-_RESOURCES = {"fpga": "pin writes on the FPGA link", "stepper": "the step train", "power_i2c": "the power controller",
-              "can1": "the CAN controller", "adc": "the ADC", "bus": "the bus"}
-_GAP = re.compile(r"step (\d+) comes ([\d.]+) us after step (\d+); the masked writes need ([\d.]+) us")
+_LINES = re.compile(r"\b(lines?) (\d+)(?: and (\d+))?\b")
 
 
-def schedule_message(values: Mapping[str, Any], wiring_names: Optional[Mapping[str, str]] = None) -> Tuple[str, str]:
-    """The message and fix for a schedule conflict (``BP0110``): what is too close to what, in the test's words."""
+def file_lines(text: str, line_of: Callable[[int], int]) -> str:
+    """``lines 3 and 5`` / ``line 3`` in a message, each number through ``line_of`` (the pod's line to the user's)."""
+    def one(m: "re.Match[str]") -> str:
+        out = f"{m.group(1)} {line_of(int(m.group(2)))}"
+        return out + (f" and {line_of(int(m.group(3)))}" if m.group(3) else "")
+
+    return _LINES.sub(one, text)
+
+
+def schedule_message(values: Mapping[str, object], wiring_names: Optional[Mapping[str, str]] = None,
+                     line_of: Optional[Callable[[int], int]] = None) -> Tuple[str, str]:
+    """The message and fix for a schedule conflict (``BP0110``), in the test's words. The pod's text for pin writes on
+    the FPGA link names the lines and the time to leave (firmware 4.1.0 or later): it is kept, with its fix. The texts
+    that still lead with step numbers (the step train, trigger_out, a long masked window) get a sentence in front."""
     resource = str(values.get("resource") or "")
-    what = _RESOURCES.get(resource, f"steps on {resource}" if resource else "two steps")
     detail = str(values.get("detail") or "")
-    m = _GAP.search(detail)
-    if m:
-        gap, need = format_time(float(m.group(2)) * 1e-6), format_time(float(m.group(4)) * 1e-6)
-        return (f"two {what} come {gap} apart, and they need {need} between them",
-                f"sleep at least {need} between them, or pass allow_overlap=True to run them anyway")
+    pod_fix = str(values.get("fix") or "")
+    if detail and not detail.startswith("step "):
+        text = polish(file_lines(detail, line_of) if line_of else detail, wiring_names)
+        return text, (polish(pod_fix) if pod_fix else
+                      "leave more time between the two steps, or pass allow_overlap=True to run them anyway")
     return (f"two steps on {resource or 'the same resource'} come too close: {polish(detail, wiring_names)}",
             "leave more time between the two steps, or pass allow_overlap=True to run them anyway")
 
 
 def level_fix(required: str) -> str:
-    """The fix for a step that cannot keep the level a run requires (``BP0111``)."""
+    """The fix for a step that cannot keep the level a run requires (``BP0111``), when the pod gave none."""
     if required == "hard":
         return ("use a command that can run hard (see 'Timing levels' in the docs), or require=\"bounded\", "
                 "or drop require")

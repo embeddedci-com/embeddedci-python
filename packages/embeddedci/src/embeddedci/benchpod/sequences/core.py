@@ -36,7 +36,7 @@ from . import faults as _faults
 from .calls import CallsError, collect as _collect_calls, functions_of, sequence_of
 from .engine import load_engine
 from .faults import Resolver
-from .messages import keyword_hint, level_fix, polish, schedule_message
+from .messages import file_lines, keyword_hint, level_fix, polish, schedule_message
 from .names import SequenceWordError, translate
 from .measure import CaptureSpec, SequenceCapture, clock_uncertainty, measure_steps, parse_capture
 from .result import Plan, SequenceFault, SequenceResult
@@ -436,11 +436,7 @@ class OnPodFunction:
         except Exception:
             return
         if doc.get("ok") is False and doc.get("code") == RESOURCE_SHARED:
-            shift = self._program.line_offset
-            doc = {**doc, "line": int(doc.get("line") or 0) + shift}
-            if doc.get("other_line"):
-                doc["other_line"] = int(doc["other_line"]) + shift
-            _raise_if_error(doc, self._program)
+            _raise_if_error(_shift_refusal(doc, self._program.line_offset), self._program)
 
     def plan(self, *args: Any, wiring: Any = None, **kwargs: Any) -> Plan:
         """The planned steps and times for these arguments, without a pod (the arguments are those
@@ -460,9 +456,7 @@ class OnPodFunction:
         # The planner numbers lines from the start of the source; the user's file starts further down.
         shift = self._program.line_offset
         if doc.get("ok") is False and doc.get("line"):
-            doc = {**doc, "line": int(doc["line"]) + shift}
-            if doc.get("other_line"):
-                doc["other_line"] = int(doc["other_line"]) + shift
+            doc = _shift_refusal(doc, shift)
         _raise_if_error(doc, self._program)
         doc = {**doc, "steps": [{**st, "line": int(st.get("line") or 0) + shift} if st.get("line") else st
                                 for st in doc.get("steps") or [] if isinstance(st, dict)],
@@ -507,9 +501,7 @@ class OnPodFunction:
         doc = load_engine().plan(self._program.source, arguments, w, opts)
         shift = self._program.line_offset
         if doc.get("ok") is False and doc.get("line"):
-            doc = {**doc, "line": int(doc["line"]) + shift}
-            if doc.get("other_line"):
-                doc["other_line"] = int(doc["other_line"]) + shift
+            doc = _shift_refusal(doc, shift)
         _raise_if_error(doc, self._program)
         sim = Simulation(self._program.source, doc, arguments, wiring=w, inputs=inputs, replies=replies,
                          options=self.options, timeout=self.timeout, line_offset=shift)
@@ -570,13 +562,24 @@ def _plannable_options(options: Mapping[str, Any], wiring: Mapping[str, str]) ->
     return out
 
 
+def _shift_refusal(doc: Mapping[str, Any], shift: int) -> Dict[str, Any]:
+    """A refusal of the offline planner, which numbers lines from the start of the source, with the lines the pod
+    would give (the file's): ``line``, ``other_line`` and the lines its message names."""
+    out = {**doc, "line": int(doc.get("line") or 0) + shift}
+    if out.get("other_line"):
+        out["other_line"] = int(out["other_line"]) + shift
+    if shift and isinstance(out.get("message"), str):
+        out["message"] = file_lines(out["message"], lambda n: n + shift)
+    return out
+
+
 def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
     __tracebackhide__ = True
     if doc.get("ok") is False:
         name = str(doc.get("code", "") or "")
         line = int(doc.get("line") or 0)
         if name in (SCHEDULE_CONFLICT, LEVEL_NOT_MET):
-            values = {k: v for k, v in doc.items() if k not in ("ok", "code", "message", "fix")}
+            values = {k: v for k, v in doc.items() if k not in ("ok", "code", "message")}   # the pod's fix stays
             values.setdefault("detail", str(doc.get("message") or ""))
             # The plan carries level and required (firmware ac3ef03a on); older engines did not:
             # only require="bounded" refused a step in a plan, and it is a best-effort step it refused.
@@ -594,24 +597,12 @@ def _raise_if_error(doc: Mapping[str, Any], program: Program) -> None:
 
 def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileError:
     filename, line = program.where(exc.line)
-    message, fix = exc.message, exc.fix
-    if message.count("`") % 2 == 1 and fix.startswith("`"):
-        # the engine split one sentence at its closing backtick: put it back together
-        message, fix = message + fix, ""
-    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col, fix=polish(fix),
-                              code=exc.code)
-    if "has no argument" in message and program.linemap is None:
-        try:
-            from .engine import load_engine
-            engine = load_engine()
-            _, hint = keyword_hint(message, program.source, exc.line - program.line_offset, exc.col, engine.compile)
-            if hint:
-                kw["fix"] = hint
-        except Exception:
-            pass
+    message = exc.message
+    kw: Dict[str, Any] = dict(filename=filename, line=line if exc.line else 0, col=exc.col,
+                              fix=polish(keyword_hint(message, exc.fix)), code=exc.code)
     v = exc.values
     if exc.name == SCHEDULE_CONFLICT:
-        message, kw["fix"] = schedule_message(v)
+        message, kw["fix"] = schedule_message(v, line_of=lambda n: program.where(n)[1])
         return SequenceScheduleError(message, step=_int(v.get("step")), other=_int(v.get("other")),
                                      resource=str(v.get("resource") or ""), **kw)
     if exc.name == RESOURCE_SHARED:
@@ -627,7 +618,7 @@ def compile_error(exc: WireCompileError, program: Program) -> SequenceCompileErr
             task=str(v.get("task") or ""), other_task=str(v.get("other_task") or ""),
             other_line=other_line if isinstance(other_line, int) and not isinstance(other_line, bool) else 0, **kw)
     if exc.name == LEVEL_NOT_MET:
-        kw["fix"] = level_fix(str(v.get("required") or ""))
+        kw["fix"] = polish(str(v.get("fix") or "")) or level_fix(str(v.get("required") or ""))
         return SequenceLevelError(polish(exc.message), step=_int(v.get("step")), level=str(v.get("level") or ""),
                                   required=str(v.get("required") or ""), **kw)
     return SequenceCompileError(polish(message), **kw)

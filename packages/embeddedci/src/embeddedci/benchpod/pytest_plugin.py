@@ -346,8 +346,20 @@ def _pyproject_faults(config: "pytest.Config") -> Dict[str, Any]:
 
 
 def pytest_sessionstart(session: "pytest.Session") -> None:
+    from .sequences import faults as _faults
+
+    session.config._benchpod_outer_faults = _faults.project_faults()     # type: ignore[attr-defined]
     _configure_faults(session.config)
     _configure_html(session.config)
+
+
+def pytest_unconfigure(config: "pytest.Config") -> None:
+    # The project fault level is module state: a session run in this process (pytester) puts back the one before it.
+    outer = getattr(config, "_benchpod_outer_faults", None)
+    if outer is not None:
+        from .sequences import faults as _faults
+
+        _faults.restore_project_faults(outer)
 
 
 def _configure_html(config: "pytest.Config") -> None:

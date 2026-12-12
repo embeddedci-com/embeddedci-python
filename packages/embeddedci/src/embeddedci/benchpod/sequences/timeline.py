@@ -944,7 +944,10 @@ class TimelineSession(PinClaims):
         self._settle()
         if self.result is not None and self.result.verdict == "passed" and self.result.status not in ("done", ""):
             self.result.verdict = "inconclusive"
-            self.result.verdict_reason = f"the timeline ended {self.result.status} with no failing fault"
+            from .faults import stop_reason
+
+            self.result.verdict_reason = (stop_reason(self.result)
+                                          or f"the timeline ended {self.result.status} with no failing fault")
             warnings.warn(BenchPodFaultWarning(f"timeline inconclusive: {self.result.verdict_reason}"), stacklevel=4)
 
     def _end_run(self) -> Dict[str, Any]:
