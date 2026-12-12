@@ -109,6 +109,14 @@ def test_a_read_is_a_sync_point_and_returns_the_real_reply(monkeypatch):
     assert tl.result.steps and tl.result.steps[0].cmd == "adc_read" and tl.result.steps[0].value["uv"] == 3_301_000
 
 
+def test_a_bounded_read_gets_its_source_from_the_request(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    pod.read_replies["adc_read"] = lambda now: {"mv": 1200, "uv": 1_200_400}   # a bounded read: the value alone
+    with bp.timeline(lead=20 * ms):
+        v = bp.adc_read("cal1")
+    assert v.source == "cal1" and v.voltage == pytest.approx(1.2004)
+
+
 def test_commands_are_batched_and_never_late(monkeypatch):
     t, pod, bp = make(monkeypatch, jitter=0.3e-3)
     with bp.timeline(lead=50 * ms):
