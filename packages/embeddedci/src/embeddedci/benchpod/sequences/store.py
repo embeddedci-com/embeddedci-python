@@ -108,6 +108,7 @@ def dump_result(r: SequenceResult) -> Dict[str, Any]:
            "options": r.options, "firmware": r.firmware, "plan": r.plan}
     if r.simulated:
         doc["simulated"] = True
+        doc["simulator"] = r.simulator
     doc.update(_result_doc(r))
     return doc
 
@@ -220,6 +221,7 @@ def load_result(path: Any) -> SequenceResult:
     r.firmware = str(doc.get("firmware") or "")
     r.plan = list(doc.get("plan") or [])
     r.simulated = bool(doc.get("simulated"))
+    r.simulator = str(doc.get("simulator") or ("model" if r.simulated else ""))
     attempts: List[SequenceResult] = []
     for a in doc.get("attempts") or []:
         ar = _build(a)

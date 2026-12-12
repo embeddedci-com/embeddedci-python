@@ -283,13 +283,15 @@ def test_a_joined_task_runs_next_to_the_body_and_ends_done():
     r, err = _sim(blinker)
     assert err is None and r.simulated and r.verdict == "passed"
     t, = r.tasks
-    assert (t.name, t.outcome, t.start, t.end) == ("heartbeat", "done", 0.0, pytest.approx(3.04e-3))
+    # (the executor's times: a task starts when its first step is issued, a little before the plan's 0)
+    assert (t.name, t.outcome) == ("heartbeat", "done")
+    assert t.start == pytest.approx(0.0, abs=5e-5) and t.end == pytest.approx(3.04e-3, abs=5e-5)
     hb = [s for s in r.steps if s.task_no == 1]
     assert len(hb) == 6 and all(s.section == "body" for s in hb)
     # the task's loop runs its own times (the planner moves a step 20 us after the loop's decision)
-    assert hb[0].planned == 0.0 and hb[1].planned == pytest.approx(500e-6)
+    assert hb[0].planned == pytest.approx(0.0, abs=1e-7) and hb[1].planned == pytest.approx(500e-6, abs=1e-7)
     body = [s for s in r.steps if s.task == "body"]
-    assert [s.planned for s in body] == [0.0, pytest.approx(1e-3)]        # the body does not wait for the task
+    assert [s.planned for s in body] == [pytest.approx(0.0, abs=1e-7), pytest.approx(1e-3, abs=1e-7)]   # the body does not wait for the task
     text = r.table()
     assert "task" in next(ln for ln in text.split("\n") if ln.startswith("line")) and 'task 1 "heartbeat"' in text
 
@@ -312,9 +314,9 @@ def test_a_task_without_join_is_cancelled_when_the_body_ends():
     r, err = _sim(unjoined)
     assert err is None
     t, = r.tasks
-    assert t.cancelled and t.end == pytest.approx(2e-3)
+    assert t.cancelled and t.end == pytest.approx(2e-3, abs=5e-5)
     ran = [s for s in r.steps if s.task_no == 1]
-    assert ran and all(s.planned < 2e-3 for s in ran)                     # the step that was next did not run
+    assert ran and all(s.planned < 2e-3 + 1e-7 for s in ran)                     # the step that was next did not run
     assert len(ran) < 60
 
 
@@ -335,9 +337,9 @@ def test_a_task_that_waits_does_not_hold_the_body_and_its_join_waits_for_the_edg
     t, = r.tasks
     assert t.done and t.end >= 3e-3
     body = [s for s in r.steps if s.task == "body"]
-    assert [s.planned for s in body] == [0.0, pytest.approx(1e-3)]
+    assert [s.planned for s in body] == [pytest.approx(0.0, abs=1e-7), pytest.approx(1e-3, abs=1e-7)]
     wait = next(s for s in r.steps if s.task_no == 1 and s.is_wait)
-    assert wait.ok and wait.event_time == pytest.approx(3e-3)
+    assert wait.ok and wait.event_time == pytest.approx(3e-3, abs=1e-7)
     assert any(s.task_no == 1 and s.cmd == "gpio" for s in r.steps)
 
 
@@ -346,7 +348,7 @@ def test_a_wait_timeout_in_a_task_fails_the_task_and_stops_the_body():
     r, err = _sim(waiting_task, inputs={"ALARM": 0})
     assert err is not None and r.verdict == "failed"
     t, = r.tasks
-    assert t.failed and t.end == pytest.approx(5e-3)
+    assert t.failed and t.end == pytest.approx(5e-3, abs=1e-4)
     f = r.faults[0]
     assert f.category == "wait_timeout" and f.task_no == 1
     # the body's second step (at 1 ms) ran before the task's timeout at 5 ms; nothing after it
@@ -381,7 +383,7 @@ def body_fails(bp):
             sleep(500 * us)
             bp.gpio("HB").low()
             sleep(500 * us)
-    sleep(2 * ms)
+    sleep(2250 * us)            # (not at the worker's own 2 ms step: two steps at one time run one after the other)
     check(bp.gpio("ALARM").read() == 0, "alarm is on")
 
 
@@ -390,14 +392,15 @@ def test_a_fault_in_the_body_cancels_the_tasks_at_that_time():
     r, err = _sim(body_fails, inputs={"ALARM": 1})
     assert err is not None and r.faults[0].category == "expect" and r.faults[0].task == "body"
     t, = r.tasks
-    assert t.cancelled and t.end == pytest.approx(2e-3)
-    assert all(s.planned <= 2e-3 for s in r.steps if s.task_no == 1)
+    assert t.cancelled and t.end == pytest.approx(2.25e-3, abs=5e-5)
+    assert all(s.planned <= 2.25e-3 for s in r.steps if s.task_no == 1)
 
 
 @on_pod
 def early_return(bp):
     bp.gpio("RUN").high()
     with task(name="a"):
+        sleep(100 * us)         # (a step of the body is due at 0: two hard steps at one time cannot both meet it)
         bp.gpio("HB").high()
         sleep(1 * ms)
         if bp.gpio("ALARM").read() == 0:

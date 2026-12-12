@@ -11,6 +11,7 @@ copies each input into memory from ``sd_alloc``, makes the call, reads the JSON 
     sd_alloc(n) -> ptr          sd_free(ptr)           out_ptr() -> ptr
     seq_compile(src, src_len, line_offset: i32) -> len
     seq_plan(src, src_len, args, args_len, wiring, wiring_len, opts, opts_len) -> len
+    seq_simulate(src, src_len, run, run_len, world, world_len, line_offset: i32) -> len   (firmware 4.1.3 or later)
 
 ``sensor_def.wasm`` ships in this folder (built in benchpod-firmware, the same file the sensor
 engine uses; ``sensor_def.wasm.json`` records the firmware commit and the sha256;
@@ -130,6 +131,22 @@ class SequenceEngine:
         opts = json.dumps(planned).encode("utf-8") if planned else b""
         return self._call("seq_plan", [source.encode("utf-8"), json.dumps(dict(args or {})).encode("utf-8"),
                                        json.dumps(dict(wiring or {})).encode("utf-8"), opts])
+
+
+    @property
+    def can_simulate(self) -> bool:
+        """True when this engine runs the pod's executor (``seq_simulate``): a WASM file built from firmware 4.1.3
+        or later. ``fn.simulate`` falls back to the SDK's model of the executor without it."""
+        return "seq_simulate" in self._ex
+
+    def simulate(self, source: str, run: Mapping[str, Any], world: str, line_offset: int = 0) -> Dict[str, Any]:
+        """``seq_simulate``: compile, prepare and run the program on the pod's own executor with a virtual clock.
+        ``run`` is the run request (``args``, ``wiring``, ``timeout_s`` and the run options), ``world`` the scripted
+        inputs as text (:func:`.exec_sim.world_text`). Returns ``{"ok": true, "result": {...}}`` (the result
+        document of a run, done or failed), a refusal of compile or prepare (``ok`` false, ``code`` ``seq_...``) or
+        ``{"ok": false, "code": "sim_missing_input" | "sim_too_long" | "sim_bad_input", ...}``."""
+        return self._call("seq_simulate", [source.encode("utf-8"), json.dumps(dict(run), separators=(",", ":")).encode("utf-8"),
+                                           world.encode("utf-8")], int(line_offset))
 
 
 _cached: Optional[SequenceEngine] = None

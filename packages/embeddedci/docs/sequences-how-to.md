@@ -652,6 +652,7 @@ def pulse_and_ack(bp, width=1 * ms):
 wiring = Wiring.coerce({"version": 2, "signals": [{"name": "WAKE", "la": 3}, {"name": "READY", "la": 4}]})
 r = pulse_and_ack.simulate(wiring=wiring, inputs={"READY": [(0, 0), (3 * ms, 1)]})
 r.simulated                 # True
+r.simulator                 # "executor": the pod's own executor, on a virtual clock
 r.value                     # 1
 print(r.table())         # the wait saw the edge at 3 ms; the read ran at 3.1 ms
 ```
@@ -659,7 +660,11 @@ print(r.table())         # the wait saw the edge at 3 ms; the read ran at 3.1 ms
 `simulate(*args, inputs=None, replies=None, wiring=None, **kwargs)` takes the function's arguments
 (those after `benchpod`) and `wiring` as `plan()` does. The program is compiled and planned by
 the pod's compiler first, so it raises the same errors as `plan()` (`SequenceCompileError`,
-`SequenceScheduleError`, `SequenceLevelError`). Then a model of the pod's executor runs it:
+`SequenceScheduleError`, `SequenceLevelError`). Then the pod's own sequence executor, compiled to
+WebAssembly into the same engine file, runs it on a virtual clock and a scripted world instead of
+the hardware. `r.simulator` says who ran it: `"executor"`, or `"model"` for the SDK's own Python
+model of the executor, which runs the program when the engine file has no executor (an older
+file) or the executor's prepare step refuses the program on the simulated pod.
 
 * `inputs` is what the program reads and waits on. A key is a pin (a wiring name, an LA number or
   `"LA5"`) or an ADC source (`"ext"`); its value is a number that never changes, or a list of
@@ -677,28 +682,34 @@ the pod's compiler first, so it raises the same errors as `plan()` (`SequenceCom
   timeout is a `wait_timeout` fault, as on the pod.
 
 The result has the pod's shape: the steps (every occurrence, with `iter`, and the first 128 then
-each step's last, as the pod lists them), `faults`, `checks`, `value`, `monitors`, `safe_state`
-and `max_duration`. The function's fault policy applies as in a real call: a failing fault raises
+each step's last, as the pod lists them), `faults`, `checks`, `value`, `monitors`, `safe_state`,
+`max_duration` and, with the executor, the timing of each step (`issued`, `late`, `effect`) and
+the run's `timing`. The function's fault policy applies as in a real call: a failing fault raises
 `SequenceFaultError`, with the result in `err.result`. `r.simulated` is True, and a saved simulated
 result stays marked.
 
-What the model keeps from the pod: the timeline rules (`sleep()` and `at()`, `at()` after a wait
-counting from its edge, a step 60 us after a wait's edge or 2.06 ms after one with a timeout over
-100 ms, 20 us after a decision, chained steps as the plan has them), the expression rules, reads in
-a condition running as their own steps, deadlines, polled waits on their `every`, monitors (with no
-samples during an edge wait, as on the pod), `max_duration` timers, the run's `timeout`, `safe_state`
-and `finally`.
+With the executor the program runs the pod's own code, so what the pod decides in software is the
+pod's: the timeline rules, the expressions, deadlines, polled waits on their `every`, monitors,
+`max_duration` timers, the run's `timeout`, `safe_state`, `finally`, tasks, the planning of hard
+steps (the FPGA's strobe and the edge latch for `wait_for`) and the fault wording. The virtual
+pod has a cost for each command (a target power change 300 us, an I2C transfer 250 us, a GPIO
+write 30 us, and so on) and an FPGA counter at 24 MHz, so a wait sees its edge to within one
+41.7 ns clock, UART bytes and CAN frames when the executor next polls for them, and a decision
+after a slow step comes later, as it does on the pod. The times are the simulation's: they follow
+the firmware's logic and a cost table, not a measurement of a pod.
 
 What it does not model, so check these on a pod:
 
-* How long a command takes: every step takes no time, so a decision after a slow step (an ADC read,
-  an I2C transfer) comes earlier than on the pod. The result has no `issued`, `late`, `effect` or
-  `timing`, and `assert_timing()` raises `SequenceSimulationError` on it. The levels are the plan's.
+* The cost of a command is a typical one, not yours: use a pod to see how long your DUT's
+  I2C transfer really takes. `assert_timing()` raises `SequenceSimulationError` on a simulated
+  result.
 * Gate checks and refusals by a command's handler (a pin in use, CAN not started), and errors a
   command returns: every command succeeds.
-* UART bytes and CAN frames are seen when they arrive; the pod sees them up to about 1 ms later.
 * A `max_duration` on a pin assumes the pin was released before the run, as the plan does.
-* `capture=`, `trigger_out`, `mark_steps`, the link timeout, aborts and retries.
+* `capture=` (the run has no capture data), `trigger_out`, `mark_steps`, the link timeout, aborts
+  and retries: they are left out of the run. A program the executor's prepare step refuses on the
+  simulated pod runs on the SDK's model (`r.simulator == "model"`), which keeps
+  every step at its planned time.
 
 ## Fault policy
 
