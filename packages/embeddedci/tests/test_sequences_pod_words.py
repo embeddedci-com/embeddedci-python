@@ -54,6 +54,19 @@ def test_the_planners_fpga_conflict_keeps_the_pods_text_at_the_files_lines():
     assert e.fix == "sleep at least 17 us between them, or pass allow_overlap=True"
 
 
+@needs_engine
+def test_the_planners_fpga_lines_are_mapped_once():
+    """The planner numbers lines from the start of the source; the message's lines are shifted to the file's once
+    (Program.where is the identity without a line map, so compile_error does not shift them again)."""
+    from embeddedci.benchpod.sequences import on_pod_source
+
+    src = "def f(bp):\n    bp.gpio(1).high()\n    sleep(1 * us)\n    bp.gpio(2).high()\n"
+    fn = on_pod_source(src, filename="rig.py", line_offset=40)
+    with pytest.raises(SequenceScheduleError) as info:
+        fn.plan()
+    assert "(lines 42 and 44)" in info.value.message and info.value.line == 44
+
+
 def test_the_pods_fpga_conflict_keeps_its_text_and_fix():
     pod, bp = make()
     pod.run_error = firmware_error("", cmd="sequence", code="BP0110", values={
