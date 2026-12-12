@@ -766,6 +766,10 @@ class TimelineSession(PinClaims):
                     item.outcome = dict(o)
                     if item.read and "data" in o:
                         item.reply = o["data"] if isinstance(o["data"], dict) else {"value": o["data"]}
+                        # a bounded read's data is the value alone ({"mv","uv"}): its source is the request's
+                        src = item.req.get("source")
+                        if isinstance(src, str) and "source" not in item.reply and ("mv" in item.reply or "uv" in item.reply):
+                            item.reply = {"source": src, **item.reply}
                 for fd in d.get("faults") or []:
                     if isinstance(fd, Mapping):
                         self._ack = max(self._ack, int(fd.get("o") or 0))
