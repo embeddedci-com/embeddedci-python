@@ -598,15 +598,14 @@ class SequenceWire:
                 length = timeout_s
             else:
                 length = DEFAULT_TIMEOUT_S if cloud else 0.0
-            async_ = length > limit
+            async_ = bool((options or {}).get("link_timeout_ms")) or length > limit
         poll_max = POLL_MAX_S
         if auto_link and async_ and "link_timeout_ms" not in (options or {}):
             options = {**(options or {}), "link_timeout_ms": LINK_TIMEOUT_CLOUD_MS if cloud else LINK_TIMEOUT_LOCAL_MS}
         if not async_ and (options or {}).get("link_timeout_ms"):
             # A sync run sends no commands on its connection while it runs, so a heartbeat would only trip it:
             # a closed connection is what ends a sync run early (the pod sees it at once).
-            _log.debug("sequence: link_timeout applies to async runs only; this run is sync, so it is not sent")
-            options = {k: v for k, v in (options or {}).items() if k != "link_timeout_ms"}
+            raise ValueError("link_timeout needs heartbeat polls. Remove async_=False or disable link_timeout.")
         link_ms = (options or {}).get("link_timeout_ms")
         if async_ and isinstance(link_ms, int) and link_ms > 0:
             poll_max = min(POLL_MAX_S, max(POLL_FIRST_S, link_ms / 4000.0))

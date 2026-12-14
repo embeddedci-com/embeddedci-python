@@ -723,7 +723,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
       body (a failed ``check``, ``fail()``, a step error, a wait timeout). Needs firmware with ``sequence_safety``
     * ``link_timeout``: seconds without a command from this connection after which the pod trips (``safe_state``,
       then ``finally``) and records a ``connection`` fault. The SDK's status polls are the commands, so it applies
-      to async runs: the default is 2 s on the LAN and USB and 10 s over the cloud; ``None`` or 0 turns it off.
+      to async runs. A positive explicit timeout selects polling even for short runs. The default is 2 s on the LAN and USB and 10 s over the cloud; ``None`` or 0 turns it off.
       A closed connection trips the run at once, whatever this says. Needs firmware with ``sequence_safety``
 
     Inside the function ``bp.wait_for(rising("ACK"), timeout=10 * ms)`` waits for an edge on the pod, and the
