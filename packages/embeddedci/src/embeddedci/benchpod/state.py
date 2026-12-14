@@ -128,7 +128,9 @@ class SupplyState:
     enabled: bool
     #: The eFuse tripped (over-current / short on the supply). Always False for ``"3v3"``/``"1v8"``.
     fault: bool = False
-    #: The state pins were readable (``enabled``/``fault`` are meaningful).
+    #: The eFuse AUXOFF signal indicates valid input and completed inrush. It can be low
+    #: with the supply disabled. Check ``enabled`` and ``fault`` separately and use
+    #: ``BenchPod.power_status()`` to read bus voltage.
     valid: bool = True
 
 
