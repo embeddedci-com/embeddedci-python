@@ -4233,6 +4233,9 @@ async def run_sequence(
             run_options["safe_state_on"] = safe_state_on
         if link_timeout_s is not None:
             run_options["link_timeout"] = link_timeout_s
+            # SDK 4.1.4 drops positive timeouts on synchronous short runs.
+            if link_timeout_s > 0:
+                run_options["async_"] = True
         if start_on is not None:
             run_options["start_on"] = start_on
         if start_timeout_s is not None:
