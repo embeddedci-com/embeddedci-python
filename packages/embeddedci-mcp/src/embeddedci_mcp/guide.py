@@ -10,19 +10,21 @@ INSTRUCTIONS = """\
 Drive an EmbeddedCI BenchPod: a hardware-in-the-loop tester wired to a real target board (the DUT).
 
 Start every session with connect (a host[:port], 'usb' or 'embeddedci:<device>'; omit it for the configured or only pod),
-then Call `wiring` first: the bench's profile says which DUT signal is on which LA channel, the I/O voltage and the
+then call `wiring` first: the bench's profile says which DUT signal is on which LA channel, the I/O voltage and the
 target-power rail; arguments you omit come from it, and channel arguments take its names. If a tool says a pin is missing,
 ask the user which LA channel it is on. If status warns that no I/O voltage is selected, ask the user for the DUT's
-voltage and set it (set_wiring la_mv, or set_la_voltage). status shows firmware, capabilities and open sessions.
+voltage and set it (set_wiring la_mv, or set_la_voltage). status shows firmware, capabilities and open sessions. Needs pod firmware 4.0.0+: FirmwareTooOldError means tell the
+user to update the pod firmware; ClientTooOldError means tell them to update embeddedci-mcp.
 
 Rules: refusals carry a stable BP code and a fix: follow it. Every LA channel has one owner at a time (gpio_release hands
 it back; PinConflictError says who holds it). Power the DUT with power_on / power_off, not by hand. Free pins and power
 when you are done. Do not guess pins, voltages or file names.
 
 Timed work (the order and spacing of pin changes, power, CAN frames or bytes matter): run_sequence, after check_sequence;
-the language is in the resource benchpod://sequences. Measurements: measure_power, capture_la, capture_adc, decode_la,
-trigger_la. Flashing: flash (flash runs OpenOCD; detect() reads what is on the board without halting it, invasive
-only for the targets it names).
+the language is in the resource benchpod://sequences. Measurements: measure_power, capture_la, capture_adc, decode_la
+(capture_la and capture_adc take a trigger_la parameter). Flashing: flash (SWD/JTAG runs OpenOCD; pin programmers such as
+UPDI and PIC via target=; detect() reads what is on the board without halting it, invasive only for the targets it
+names), usb_flash (a board in its USB bootloader).
 
 More, read when you need it: the resource benchpod://help (flows for flashing, capture, USB, sensors, expansion, cloud
 pods, error contract), benchpod://wiring (LA channels, pulls, eFuses, analog paths).
@@ -50,7 +52,7 @@ More GPIOs: expansion(chip, addr, sda, scl) attaches an I2C/SPI expander breakou
 
 Typical flows:
 - Flash and boot: flash(file) then power_cycle_and_capture(until_regex) — with a wiring profile that is all; otherwise pass swclk, swdio, target, nreset and rx, tx.
-- Flash a chip over its own programming pins (firmware with `prog_flash`, no SWD or bootloader needed): flash(target='avr-updi' | 'pic' | 'efm8' | 'attiny-tpi' | 'xmega' | 'msp430', file=.hex/.elf/.bin). The pod runs UPDI (tinyAVR 0/1/2, megaAVR 0, AVR DA/DB/DD), PIC ICSP (PIC16F1xxx, PIC16F18xxx, PIC18F Q), C2 (Silicon Labs EFM8, C8051F), TPI (ATtiny4/5/9/10/20/40/102/104) PDI (XMEGA) or Spy-Bi-Wire (MSP430 FRAM parts: clk = TEST, data = RST, gateware v52+) itself and the SDK splits the image into the chip's memories (flash, EEPROM, fuses, user row). Pins: a wiring-profile signal named for the protocol (UPDI, ICSPCLK/ICSPDAT, C2CK/C2D, TPICLK/TPIDATA, PDI_CLK/PDI_DATA, SBWTCK/SBWTDIO, MCLR) or swd_swclk/swd_swdio, or pass clk, data, reset_pin; pic and attiny-tpi use the pod's reset pin (nreset). Run flash(..., dry_run=true) first: it only reads the chip's ID (dry_run exists for these targets only; an SWD, JTAG or ESP32 flash refuses it). erase is 'chip' by default (unlocks a locked chip, erases it); device names the chip when you want the check. ATtiny4/5/9/10/20/40 need 5 V, which the pod cannot give. A failure says what to check; the xip_prog blob (`benchpod install-blobs`) must be installed.
+- Flash a chip over its own programming pins (firmware with `prog_flash`, no SWD or bootloader needed): flash(target='avr-updi' | 'pic' | 'efm8' | 'attiny-tpi' | 'xmega' | 'msp430', file=.hex/.elf/.bin). The pod runs UPDI (tinyAVR 0/1/2, megaAVR 0, AVR DA/DB/DD), PIC ICSP (PIC16F1xxx, PIC16F18xxx, PIC18F Q), C2 (Silicon Labs EFM8), TPI (ATtiny4/5/9/10/20/40/102/104) PDI (XMEGA) or Spy-Bi-Wire (MSP430 FRAM parts: clk = TEST, data = RST, gateware v52+) itself and the SDK splits the image into the chip's memories (flash, EEPROM, fuses, user row). Pins: a wiring-profile signal named for the protocol (UPDI, ICSPCLK/ICSPDAT, C2CK/C2D, TPICLK/TPIDATA, PDI_CLK/PDI_DATA, SBWTCK/SBWTDIO, MCLR) or swd_swclk/swd_swdio, or pass clk, data, reset_pin; pic and attiny-tpi use the pod's reset pin (nreset). Run flash(..., dry_run=true) first: it only reads the chip's ID (dry_run exists for these targets only; an SWD, JTAG or ESP32 flash refuses it). erase is 'chip' by default (unlocks a locked chip, erases it); device names the chip when you want the check. ATtiny4/5/9/10/20/40 need a 5 V supply, which the pod's 1.8 and 3.3 V programming pins cannot give: flash fails before writing. A failure says what to check; the xip_prog blob (`benchpod install-blobs`) must be installed.
 - Find out what is on the board: detect() (power_on first). It reads the debug port IDs over SWD and JTAG without halting or resetting the chip (pod firmware with `dap_id`; older firmware is listed in skipped), the device mounted on the USB host port (usb_host first; detect never turns host mode on), and with invasive=true (the default) also the programming-mode ID of UPDI, PIC, C2, TPI, PDI and MSP430 Spy-Bi-Wire chips and the ESP32 ROM loader, which reset the chip (invasive=false: only SWD, JTAG, USB). A probe runs only when the wiring profile has its pins, a programming protocol only for a signal named for it (never on the SWD pins), and a pin owned by gpio, uart or a sensor is skipped with its owner. Read each finding's confidence: high is an exact match, medium a known vendor and core but an unknown part, low a debug port alone. detect finds the chip; flash writes it.
 - SPI flash (a 25-series chip on four LA pins, wiring spi_sclk/spi_mosi/spi_miso/spi_cs): spi_flash_info to see it answers, then spi_flash_program(file, addr); hold_reset=true keeps the DUT off the bus. spi_transfer talks to any other SPI device.
 - Flash over USB (firmware 4.0.3+, LAN or cloud, not connection 'usb'): the pod hosts the board's USB port (digital v4: its USB-A port; older pods: USB-C through a breakout). usb_host reads or starts host mode and reports the device that enumerated; usb_flash(file) starts host mode itself and picks the loader from the file and the board: UF2 or drag-and-drop drive (Pico, Adafruit, DAPLink), DFU and the STM32 ROM loader, Teensy, Arduino AVR and SAMD, ESP32 (`reason` says why; .hex and .dfu files are converted). There is no mode to choose; the board must already be in its bootloader where it needs a button (Pico BOOTSEL, STM32 BOOT0, Teensy). connected=false in usb_host means no D+/D- link; line_speed 'low' means D+/D- are swapped. A Pico in BOOTSEL gets a .bin or .hex through PICOBOOT (every page read back); verify=true reads a drive back (FAIL.TXT, CURRENT.UF2). The board's serial port is a UART like any other: uart_open(port='usb') or capture_uart(port='usb') (baud, dtr, rts; no pins) reads its boot log over the cable it was flashed through. usb_check(test) measures the board's own USB firmware with its VBUS on the 5v supply (eFuse 1) (power_on first): enumerate, power, suspend, reset, replug; passed false is a result. usb_hid(action) lists the board's HID interfaces and catches its input reports: list, start, read, stop.
@@ -95,12 +97,13 @@ NUCLEO-F446RE; profile 'process-node-stm32' from the examples repository), is wi
   ALARM (DUT output)          LA5                          signal "ALARM"
   Target power                the pod's 5 V (5v supply)    supply='5v' (your own: 'external')
 
-Pull resistors: set_pull(la=[...], pull="up"|"down"|"off"); the pod picks the value. Today's boards
-(pull_status shows each channel's supported directions; they pull to the LA voltage, 1.8 V or 3.3 V):
-  LA1, LA2   4.7k up             LA3, LA4   2.2k up             LA5, LA6   10k up
-  LA7, LA8   10k down only       LA9-LA14   none
+Pull resistors: set_pull(la=[...], pull="up"|"down"|"off"); the pod picks the value. pull_status shows each
+channel's supported directions; they pull to the LA voltage (v3 boards) or to J1 pin 21 (BenchPod v4).
+  v3 boards: LA1, LA2   4.7k up      LA3, LA4   2.2k up      LA5, LA6   10k up
+             LA7, LA8   10k down only    LA9-LA14   none
+  BenchPod v4 (digital v3r4): every channel pulls up or down, 10k or 2.2k (the pod picks by pin function); pull_status shows it.
 
-LA I/O bank: 1.8 V or 3.3 V, matching the DUT's I/O voltage: the wiring profile's la_mv (set_la_voltage overrides it for a session). On BenchPod v4 the pod supplies J1 pin 21 (the reference of the level shifters and pulls) itself; when the user says the DUT's own I/O rail is wired to pin 21, the wiring profile's vref is \"dut\" (power_on applies it after the supply is on; BP0096 means pin 21 is not 1.65 to 5.5 V: power the DUT, check the wire). Never set it on a guess.
+LA I/O bank: v3 boards 1.8 V or 3.3 V, v4 also 5.0 V, matching the DUT's I/O voltage: the wiring profile's la_mv (set_la_voltage overrides it for a session). On BenchPod v4 the pod supplies J1 pin 21 (the reference of the level shifters and pulls) itself; when the user says the DUT's own I/O rail is wired to pin 21, the wiring profile's vref is \"dut\" (power_on applies it after the supply is on; BP0096 means pin 21 is not 1.65 to 5.5 V: power the DUT, check the wire). Never set it on a guess.
 
 Analog:
   DAC outputs  '3v3', '5v', '12v' (bipolar +/-12 V)   — dac_output, generate, replay

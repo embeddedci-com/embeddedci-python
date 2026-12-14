@@ -8,14 +8,14 @@ import sys
 __version__ = "0.2.4"
 
 _MESSAGE = """\
-embeddedci 2.x requires Python 3.10 or newer, and you are on Python {version}.
+embeddedci requires Python 3.10 or newer, and you are on Python {version}.
 
-pip could not install 2.x here, so it fell back to this placeholder rather than silently giving \
+pip could not install the current release here, so it fell back to this placeholder rather than silently giving \
 you the old pre-2.0 API (that is what happened before this release existed).
 
 To fix it, use Python 3.10+ and then:
 
-    pip install "embeddedci>=2,<3"
+    pip install embeddedci
 
 If you genuinely need the old 0.x API, pin it explicitly:
 

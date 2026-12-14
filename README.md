@@ -19,7 +19,7 @@ wrapper land in one commit; each is published to PyPI on its own tag.
 ## Versioning and stability
 
 The stability promise began with 2.0 (see the 2.0.0 entries in the changelogs). Today `embeddedci` and
-`embeddedci-mcp` are on the **4.0.x** line, released together with the BenchPod firmware (4.0.x) they
+`embeddedci-mcp` are on the **4.x** line, released together with the BenchPod firmware (4.x) they
 pair with, and `embeddedci-openhtf` is on **3.0.x**. Major versions have followed the pod: 3.0 moved
 wiring profiles onto the pod, and 4.0 requires firmware 4.0 or later (TLS-only LAN API). Each
 package's changelog lists the breaking changes of every major release.
@@ -58,7 +58,10 @@ embeddedci-python/
 ├── packages/
 │   ├── embeddedci/           # SDK + pytest plugin
 │   ├── embeddedci-mcp/       # MCP server (console script: embeddedci-mcp)
-│   └── embeddedci-openhtf/   # OpenHTF plug (direct TCP/serial)
+│   ├── embeddedci-openhtf/   # OpenHTF plug (direct connection to a pod)
+│   └── embeddedci-py39-shim/ # placeholder published as embeddedci 0.2.4 for Python 3.9
+├── prog-devices/             # pin programmers' chip table (one YAML per chip)
+├── scripts/                  # sync, generator and release-check scripts
 └── .github/workflows/        # CI for all packages; per-package publish tags
 ```
 
@@ -69,7 +72,7 @@ Python 3.10+.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e "packages/embeddedci[dev]" -e "packages/embeddedci-mcp[dev]" -e "packages/embeddedci-openhtf[dev]"
-pytest packages/embeddedci packages/embeddedci-mcp packages/embeddedci-openhtf
+make test   # one pytest run per package: their tests/conftest.py modules share a name
 ```
 
 Hardware tests skip without a pod. To run them against one:
