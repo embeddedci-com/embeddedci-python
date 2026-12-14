@@ -1506,7 +1506,8 @@ class BenchPod:
 
     def target_status(self) -> TargetStatus:
         """The supplies by name (:attr:`TargetStatus.supplies`): enabled, tripped (``fault``), and
-        whether the state was readable. On BenchPod v4 also ``"3v3"`` and ``"1v8"``: on or off."""
+        the eFuse input and inrush signal (``valid``). For measured bus voltage use
+        :meth:`power_status`. On BenchPod v4 also ``"3v3"`` and ``"1v8"``: on or off."""
         return TargetStatus.from_reply(self.command({"cmd": "target_status"}))
 
     def power_status(self) -> PowerStatus:

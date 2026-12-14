@@ -267,7 +267,11 @@ def test_rev3_tools(connected):
     """The reset pin, the 1.8 V bank and USB-C CC through the tools an agent would call."""
     expected = os.environ.get("BENCHPOD_E2E_BOARD_REV", "")
     if expected:
-        assert connected["firmware"].get("board_rev") == expected, connected["firmware"]
+        # Match the SDK bench fixture. A family such as v3 includes v3r2,
+        # while an explicit revision such as v3r2 still requires an exact match.
+        actual = str(connected["firmware"].get("board_rev", ""))
+        family = len(expected) == 2 and actual.startswith(expected + "r") and actual[3:].isdigit()
+        assert actual == expected or family, connected["firmware"]
     if not connected["firmware"].get("nrst_pin"):
         pytest.skip("not a rev3 pod")
     caps = connected["capabilities"]

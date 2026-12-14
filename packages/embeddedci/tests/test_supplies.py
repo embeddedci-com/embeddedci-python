@@ -224,3 +224,14 @@ def test_flash_target_power_takes_a_supply_and_the_old_numbers_warn():
         assert bp._power_arg(1) == "5v"
     with pytest.raises(ValueError, match="supply must be"):
         bp._power_arg("12v")
+
+
+def test_auxoff_low_does_not_hide_supply_status():
+    from embeddedci.benchpod.state import TargetStatus
+    st = TargetStatus.from_reply({"status_supported": True, "supplies": {
+        "5v": {"enabled": False, "fault": False, "valid": False},
+        "external": {"enabled": True, "fault": True, "valid": False},
+    }})
+    assert st.supported
+    assert not st.supply("5v").enabled and not st.supply("5v").valid
+    assert st.supply("external").enabled and st.supply("external").fault
