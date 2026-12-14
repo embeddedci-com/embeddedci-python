@@ -1245,7 +1245,7 @@ async def flash(
         "OpenOCD target config, e.g. target/stm32f4x.cfg; omit for the profile's swd_target. "
         "'esp32' (or esp32s3, esp32c3, ...) flashes an ESP32-family target over its UART ROM "
         "bootloader instead of SWD. 'avr-updi' (tinyAVR 0/1/2, megaAVR 0, AVR DA/DB/DD), 'pic' "
-        "(PIC16F1xxx, PIC16F18xxx, PIC18F Q), 'efm8' (Silicon Labs EFM8, C8051F), 'attiny-tpi' "
+        "(PIC16F1xxx, PIC16F18xxx, PIC18F Q), 'efm8' (Silicon Labs EFM8), 'attiny-tpi' "
         "(ATtiny4/5/9/10/20/40/102/104), 'xmega' and 'msp430' (MSP430 FRAM parts over Spy-Bi-Wire: "
         "clk = TEST, data = RST; gateware v52+) flash a chip over its own programming pins "
         "instead (updi, pic, c2, tpi, pdi and sbw work too)."))] = "",
@@ -1345,7 +1345,7 @@ async def flash(
 
     A chip with its own programming pins and no SWD, JTAG or bootloader is flashed by the pod:
     target 'avr-updi' (AVR tinyAVR 0/1/2, megaAVR 0, AVR DA/DB/DD, one pin), 'pic' (PIC16F1xxx,
-    PIC16F18xxx, PIC18F Q-series, low-voltage entry), 'efm8' (Silicon Labs EFM8 and C8051F, C2),
+    PIC16F18xxx, PIC18F Q-series, low-voltage entry), 'efm8' (Silicon Labs EFM8, C2),
     'attiny-tpi' (ATtiny4/5/9/10/20/40/102/104), 'xmega' (XMEGA, PDI) or 'msp430' (MSP430 FRAM parts,
     Spy-Bi-Wire: clk = TEST, data = RST, needs gateware v52+). `file` is a .hex, .elf or
     .bin; the tool reads the chip's ID, finds it in its device table, cuts the image into the
@@ -1355,8 +1355,8 @@ async def flash(
     else the profile's swd_swclk and swd_swdio; pic and attiny-tpi also use the pod's reset pin
     (`nreset`, the default) for MCLR or RESET. `erase` is 'chip' by default; `dry_run` only reads
     the chip's ID (check the wiring first). `dry_run` is for these targets only: an SWD, JTAG or
-    ESP32 flash refuses it (use `detect` to see what answers on those pins). ATtiny4/5/9/10/20/40 need 5 V, which the pod's 1.8 and
-    3.3 V I/O cannot give: the call fails before anything is written. A failure is ok=false with
+    ESP32 flash refuses it (use `detect` to see what answers on those pins). ATtiny4/5/9/10/20/40 need a 5 V supply, which the pod's 1.8 and
+    3.3 V programming pins cannot give: the call fails before anything is written. A failure is ok=false with
     stderr_tail saying what to check (wiring, power, locked chip: erase 'chip' unlocks it). When the
     pod warns that the data line is on an LA channel without a pull-up (v3 boards: only LA1-LA6 can
     pull up), `warning` and `warning_code` carry it: tell the user, and move the data pin to a

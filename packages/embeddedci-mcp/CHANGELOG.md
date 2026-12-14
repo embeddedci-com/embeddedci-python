@@ -1,5 +1,11 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- Docs and instruction text only: no C8051F in the `efm8` description, `msp430`/`sbw` in the README's `flash` row,
+  firmware 4.0.0+ and the two too-old errors in the server instructions, pull and I/O voltage text for BenchPod v4,
+  and the serial console described as `status` only.
+
 ## 4.1.1
 
 - `run_timeline` takes `alongside`: the source of one guard `def` (`monitor(...)`, `with task(...)`, `with safe_state():`)

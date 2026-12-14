@@ -1218,7 +1218,7 @@ no USB cable to the chip. It is the same `flash()` call, with one of these `targ
 |---|---|---|---|
 | `avr-updi` | `updi` | AVR tinyAVR 0/1/2, megaAVR 0, AVR DA/DB/DD | UPDI on `data` |
 | `pic` | | PIC16F1xxx, PIC16F18xxx, PIC18F Q-series (low-voltage entry) | ICSPCLK on `clk`, ICSPDAT on `data`, MCLR on the pod's reset pin or `reset_pin` |
-| `efm8` | `c2` | Silicon Labs EFM8 and C8051F | C2CK on `clk`, C2D on `data` |
+| `efm8` | `c2` | Silicon Labs EFM8 | C2CK on `clk`, C2D on `data` |
 | `attiny-tpi` | `tpi` | ATtiny4/5/9/10/20/40/102/104 | TPICLK on `clk`, TPIDATA on `data`, RESET on the pod's reset pin or `reset_pin` |
 | `xmega` | `pdi` | AVR XMEGA | PDI_CLK (the chip's RESET pin) on `clk`, PDI_DATA on `data` |
 | `msp430` | `sbw` | MSP430 FRAM parts (FR2433 so far) over Spy-Bi-Wire | SBWTCK (the chip's TEST pin) on `clk`, SBWTDIO (its RST pin) on `data`; gateware v52+; about 70 s for 16 KB |
@@ -1256,8 +1256,8 @@ bp.flash(target="efm8", file="build/app.hex", device="EFM8BB10F8G", erase="page"
   Run it first on a new wiring.
 * Every page written is read back and compared. `FlashResult.stdout` lists the chip and every
   region written.
-* **Voltage.** The pod's I/O is 1.8 or 3.3 V, the chip's supply. The ATtiny4/5/9/10/20/40 can be
-  programmed at 5 V only (4.75-5.5 V), which the pod cannot give: `flash()` raises
+* **Voltage.** The programming pins are 1.8 or 3.3 V, the chip's supply. The ATtiny4/5/9/10/20/40 can be
+  programmed at 5 V only (4.75-5.5 V), which the pod's 1.8 and 3.3 V programming pins cannot give: `flash()` raises
   `ProgDeviceError` before anything is written. PIC bulk erase needs the supply above the chip's
   brown-out level (about 2.7 V on most): `erase="chip"` at 1.8 V is refused for those chips.
 * A failure raises `ProgFlashError` (a `FlashError`) with `result` (the pod's outcome), `phase`,
