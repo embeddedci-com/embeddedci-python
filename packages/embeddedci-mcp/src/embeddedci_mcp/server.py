@@ -4026,7 +4026,7 @@ LinkTimeout = Annotated[Optional[float], Field(ge=0, le=600, description=(
     "Heartbeat in seconds (0.2 to 600; 0 turns it off): the pod trips (safe_state, then finally) when no "
     "command arrives on the run's connection for this long, for a connection that is open but dead (a pulled "
     "cable). A closed connection always trips at once. Default: 2 s on the LAN and USB, 10 s over the cloud, "
-    "for runs that are polled (more than 2 s). Needs `sequence_safety`."))]
+    "for polled runs (over 2 s locally or 5 s in the cloud). A positive value forces polling. Needs `sequence_safety`."))]
 StartOn = Annotated[Optional[Union[Annotated[int, Field(ge=1, le=14)], str, Dict[str, Any]]], Field(description=(
     "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, "
     "and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms "

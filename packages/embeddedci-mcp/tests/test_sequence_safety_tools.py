@@ -100,9 +100,16 @@ def test_the_safety_and_start_options_reach_the_pod(pod):
     assert last_run(pod).get("start_on") == {"la": "LA6", "edge": "falling"}
 
 
-def test_the_link_timeout_is_sent_for_polled_runs_only(pod):
-    call("run_sequence", steps="all", source=SAFE, link_timeout_s=5)               # a short run is one request: no heartbeat
-    assert "link_timeout_ms" not in last_run(pod)
+def test_explicit_heartbeat_polls_even_short_runs(pod):
+    call("run_sequence", steps="all", source=SAFE, link_timeout_s=0.2)
+    assert last_run(pod)["async"] and last_run(pod)["link_timeout_ms"] == 200
+
+
+def test_one_second_run_forwards_explicit_heartbeat(pod):
+    program = SAFE.replace("sleep(40 * ms)", "sleep(1)").replace("max_duration=50 * ms", "max_duration=2")
+    call("run_sequence", source=program, link_timeout_s=0.2)
+    req = last_run(pod)
+    assert (req.get("async"), req.get("link_timeout_ms")) == (True, 200)
 
 
 def test_without_the_options_none_are_sent(pod):
