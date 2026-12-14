@@ -20,7 +20,9 @@ engine uses; ``sequence_engine.wasm.json`` records the firmware commit and the s
 
 from __future__ import annotations
 
+import atexit
 import json
+import threading
 from importlib import resources
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Union
@@ -63,8 +65,8 @@ def bundled_wasm() -> Optional[Path]:
 
 
 class SequenceEngine:
-    """One WASM instance: ``compile`` and ``plan`` return the parsed JSON document. Not thread safe;
-    :func:`load_engine` gives each caller its own."""
+    """One WASM instance: ``compile`` and ``plan`` return the parsed JSON document. Calls on a
+    shared instance serialize access to its store and scratch memory."""
 
     def __init__(self, wasm: Union[str, bytes, Path]) -> None:
         wt = _wasmtime()
@@ -73,6 +75,7 @@ class SequenceEngine:
             module = wt.Module.from_file(engine, str(wasm))
         else:                                     # WAT text or wasm bytes (tests)
             module = wt.Module(engine, wasm)
+        self._lock = threading.Lock()
         self._store = wt.Store(engine)
         instance = wt.Instance(self._store, module, [])
         ex = instance.exports(self._store)
@@ -88,14 +91,24 @@ class SequenceEngine:
         ptr = self._ex["sd_alloc"](self._store, len(data))
         if not ptr:
             raise EngineUnavailableError("the engine is out of memory")
-        self._mem.write(self._store, data, ptr)
+        try:
+            self._mem.write(self._store, data, ptr)
+        except BaseException:
+            self._ex["sd_free"](self._store, ptr)
+            raise
         return int(ptr)
 
     def _call(self, name: str, inputs: "list[bytes]", *extra: int) -> Dict[str, Any]:
+        with self._lock:
+            return self._invoke(name, inputs, *extra)
+
+    def _invoke(self, name: str, inputs: "list[bytes]", *extra: int) -> Dict[str, Any]:
         if name not in self._ex:
             raise EngineUnavailableError(f"the WASM file has no export {name!r}: it is too old for this SDK")
-        ptrs = [self._put(b) for b in inputs]
+        ptrs = []
         try:
+            for data in inputs:
+                ptrs.append(self._put(data))
             argv = []
             for ptr, data in zip(ptrs, inputs):
                 argv += [ptr, len(data)]
@@ -150,6 +163,14 @@ class SequenceEngine:
 
 
 _cached: Optional[SequenceEngine] = None
+_cache_lock = threading.Lock()
+
+
+@atexit.register
+def _release_cached_engine() -> None:
+    # Drop native handles before Python tears down the wasmtime bindings.
+    global _cached
+    _cached = None
 
 
 def load_engine(wasm: Union[str, bytes, Path, None] = None) -> SequenceEngine:
@@ -158,12 +179,13 @@ def load_engine(wasm: Union[str, bytes, Path, None] = None) -> SequenceEngine:
     global _cached
     if wasm is not None:
         return SequenceEngine(wasm)
-    if _cached is None:
-        _wasmtime()                              # the install hint first
-        path = bundled_wasm()
-        if path is None:
-            raise EngineUnavailableError(
-                "this install has no sequence engine file (sequence_engine.wasm), so compile() and "
-                "plan() are not available offline; run the function on a pod instead")
-        _cached = SequenceEngine(path)
-    return _cached
+    with _cache_lock:
+        if _cached is None:
+            _wasmtime()                              # the install hint first
+            path = bundled_wasm()
+            if path is None:
+                raise EngineUnavailableError(
+                    "this install has no sequence engine file (sequence_engine.wasm), so compile() and "
+                    "plan() are not available offline; run the function on a pod instead")
+            _cached = SequenceEngine(path)
+        return _cached

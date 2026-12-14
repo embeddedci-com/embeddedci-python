@@ -16,6 +16,7 @@ from __future__ import annotations
 import http.client
 import json
 import random
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -132,7 +133,21 @@ def _device_problem(device: str, code: int, detail: str) -> Optional[Exception]:
 def _not_forwarded(code: int, detail: str) -> bool:
     """The server refused before forwarding the command to the pod (another instance holds its
     connection), so a retry cannot run it twice."""
-    return code == 503 and "retry shortly" in detail
+    if code != 503:
+        return False
+    try:
+        payload = json.loads(detail)
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    if "code" in payload:
+        return payload["code"] == "device_reconnecting"
+    # Older deployments omitted the code. An arbitrary 503 can follow execution.
+    return payload.get("error") in (
+        "pod is connected to another server instance; retry shortly",
+        "device is connected to another server instance; retry shortly",
+    )
 
 
 def _edge_failure(code: int, detail: str) -> bool:
@@ -151,10 +166,13 @@ def _edge_failure(code: int, detail: str) -> bool:
 
 def _redact(text: str, secrets: "tuple[str, ...]") -> str:
     """``text`` with every secret (a session token, say) replaced, for error messages."""
-    for secret in secrets:
-        if secret:
-            text = text.replace(secret, "[redacted]").replace(quote(secret, safe=""), "[redacted]")
-    return text
+    values = {value for s in secrets if s for value in (s, quote(s, safe=""))}
+    if not values:
+        return text
+    # Match short placeholder credentials only as whole tokens, never inside JSON field names.
+    patterns = [re.escape(v) if len(v) >= 5 else r"(?<!\w)" + re.escape(v) + r"(?!\w)"
+                for v in sorted(values, key=len, reverse=True)]
+    return re.sub("|".join(patterns), "[redacted]", text)
 
 
 #: Commands that only read state: repeating one after an edge error cannot change the pod or
@@ -472,13 +490,18 @@ class CloudTransport(TcpTransport):
             if (payload.get("status") == "error"
                     and str(payload.get("code") or "") == _DEVICE_BUSY
                     and time.monotonic() + wait < busy_until):
+                delay = wait * random.uniform(0.75, 1.25)
+                if time.monotonic() + delay >= busy_until:
+                    break
+                time.sleep(delay)
+                if time.monotonic() >= busy_until:
+                    break
                 self.busy_retries = getattr(self, "busy_retries", 0) + 1
                 if "req_id" in req:
                     # A busy refusal ran nothing and an error outcome is final for its id: ask again with a new one.
                     req = {**req, "req_id": new_request_id()}
                     body = json.dumps(
                         {"command": stamp_request(req), "timeout_ms": int(timeout * 1000)}).encode("utf-8")
-                time.sleep(wait * random.uniform(0.75, 1.25))
                 wait = min(wait * _BUSY_RETRY_GROWTH, _BUSY_RETRY_MAX_WAIT)
                 continue
             break
@@ -507,7 +530,8 @@ class CloudTransport(TcpTransport):
         while True:
             request = urllib.request.Request(url, data=body, method="POST")
             request.add_header("Content-Type", "application/json")
-            request.add_header("Authorization", f"Bearer {self._session_token()}")
+            token = self._session_token()
+            request.add_header("Authorization", f"Bearer {token}")
             request.add_header("Accept", "application/json")
             request.add_header("User-Agent", USER_AGENT)
             if self.lease_id:
@@ -518,7 +542,10 @@ class CloudTransport(TcpTransport):
                     raw = resp.read()
                 break
             except urllib.error.HTTPError as exc:
-                detail = exc.read().decode("utf-8", "replace")[:300]
+                try:
+                    detail = exc.read(8192).decode("utf-8", "replace")
+                finally:
+                    exc.close()
                 # The server rejects the token before running anything, so a retry is safe.
                 if exc.code == 401 and not renewed and self._invalidate_token():
                     renewed = True
@@ -529,6 +556,7 @@ class CloudTransport(TcpTransport):
                     time.sleep(_RETRY_DELAYS[attempt])
                     attempt += 1
                     continue
+                detail = _redact(detail, (token, self.lease_id or "", self.api_key or ""))[:300]
                 problem = _device_problem(self.device_name, exc.code, detail)
                 if problem is not None:
                     raise problem from exc

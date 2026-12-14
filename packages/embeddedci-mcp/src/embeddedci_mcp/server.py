@@ -181,7 +181,7 @@ def _refusal_hint(exc: BenchPodError) -> str:
         return ("The credential in use is not allowed to do this. It needs an organization owner "
                 "or admin (an API key needs the benchpod:admin scope), or access to this device.")
     if isa("TransportTimeout"):
-        return "The pod did not answer in time. Check that it is online (status), then retry."
+        return "The pod did not answer in time. Check status and read back the result before retrying a write."
     if isa("UnsupportedFeatureError"):  # embeddedci after 2.7.0
         if getattr(exc, "feature", "") == "analog":
             return ("This is the digital-only board: it has no analog front end (ADC, DAC, "
