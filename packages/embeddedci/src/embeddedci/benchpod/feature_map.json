@@ -4,7 +4,7 @@
   "revision": 47,
   "api": 2,
   "min_client_api": 2,
-  "table_sha256": "2cff52c0b371689365d67066e8a053cd0cec9074c0a2a412f95b4a10fc77163a",
+  "table_sha256": "69839440ee50d48e780363ccc38066c81bb35fa573f3709b7b7120883efbdec2",
   "floor": "3.9.2",
   "docs_base": "https://github.com/embeddedci-com/benchpod-firmware/blob/main/docs/",
   "facts": {
@@ -225,6 +225,11 @@
       "firmware": "4.1.3",
       "gateware": 71,
       "date": "2026-12-12"
+    },
+    {
+      "firmware": "4.2.0",
+      "gateware": 72,
+      "date": "2026-12-14"
     }
   ],
   "features": {

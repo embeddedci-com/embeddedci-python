@@ -1,5 +1,10 @@
 # Changelog — `embeddedci-mcp`
 
+## 4.1.2
+
+- Honor explicit heartbeats for short sequences and explain how to check the outcome after a timeout.
+- Require SDK 4.1.5 for cloud retry and sequence engine fixes.
+
 ## 4.1.1
 
 - `run_timeline` takes `alongside`: the source of one guard `def` (`monitor(...)`, `with task(...)`, `with safe_state():`)
