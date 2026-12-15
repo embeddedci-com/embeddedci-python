@@ -1,5 +1,12 @@
 # Changelog — `embeddedci`
 
+## 4.1.5
+
+- Use the firmware 4.2.0 sequence engine and honor explicit heartbeats on short runs.
+- Serialize shared engine calls and release temporary allocations on failure.
+- Avoid retrying uncertain cloud writes and redact credentials from errors.
+- Clarify supply validity after switching power off.
+
 ## 4.1.4
 
 - The firmware 4.1.3 sequence engine (`fn.check()`, `fn.timeline()`, `fn.simulate()`) and its tables (features rev 47).
