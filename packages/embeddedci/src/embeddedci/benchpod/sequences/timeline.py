@@ -588,7 +588,7 @@ class TimelineSession(PinClaims):
             self._pending.append(item)
             if read:
                 self._push_all()          # the read waits for its value anyway: everything before it is in
-            elif self._due():
+            elif self._due(recording=True):
                 self._flush()
         if not read:
             return None
@@ -597,7 +597,7 @@ class TimelineSession(PinClaims):
         self._restart()
         return dict(item.reply or {})
 
-    def _due(self) -> bool:
+    def _due(self, *, recording: bool = False) -> bool:
         """Whether the pending batch must go now: full, or its first command is close to the pod's clock."""
         if not self._pending:
             return False
@@ -612,6 +612,17 @@ class TimelineSession(PinClaims):
             # lead in USB round trips. Allow two heartbeat ticks for a partial
             # batch, in addition to the normal two round trips.
             horizon = min(horizon, 2 * HEARTBEAT_TICK_S + 2 * rtt)
+            # Once a dense stream falls inside that horizon, flushing on
+            # each append turns every remaining item into a USB round trip.
+            # Let the heartbeat send a partial batch if recording pauses.
+            # Reads and close force a flush. Keep short leads and sparse
+            # commands on the immediate path.
+            if recording and self.lead >= 4 * HEARTBEAT_TICK_S:
+                first = self._pending[0]
+                previous = self._items.get(first.n - 1)
+                if (previous is not None and not previous.read and first.n > self._batch_max
+                        and first.t_ns - previous.t_ns <= HEARTBEAT_TICK_S * 1e9):
+                    return False
         return ahead_us / 1e6 < max(horizon, 2 * rtt)
 
     def _next_batch(self) -> List[TimelineItem]:

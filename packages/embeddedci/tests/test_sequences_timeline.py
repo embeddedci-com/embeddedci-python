@@ -476,3 +476,23 @@ def test_pipeline_coalesces_partial_batch_until_heartbeat_needs_it(monkeypatch):
             t.sleep(0.017)
             assert tl._due()
     assert [r["n"] for r in pod.ran] == [1]
+
+
+def test_dense_pipeline_under_pressure_waits_for_batch_or_heartbeat(monkeypatch):
+    t, pod, bp = make(monkeypatch, batch_max=4)
+    with bp.timeline(lead=50 * ms) as tl:
+        for k in range(5):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(1 * ms)
+        t.sleep(0.049)
+        with monkeypatch.context() as m:
+            m.setattr(tl, "_slots", 2)
+            m.setattr(tl, "_bg", object())
+            assert not tl._due(recording=True)
+            assert tl._due()  # the next heartbeat can send the partial batch
+            for k in range(2):
+                bp.set_gpio(3, k % 2)
+            assert len(tl._pending) == 3
+            bp.set_gpio(3, 1)
+            assert not tl._pending
+    assert [len(q["items"]) for q in pod.requests if q.get("op") == "tl_push"] == [4, 4]
