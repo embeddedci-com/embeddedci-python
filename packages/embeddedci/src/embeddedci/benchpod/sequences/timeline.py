@@ -250,11 +250,15 @@ class TimelineSession(PinClaims):
         self._pending: List[TimelineItem] = []
         # Pushes sent and not answered yet (pipelined), oldest first: (reply, its items).
         self._inflight: List[Tuple["concurrent.futures.Future[TimedReply]", List[TimelineItem]]] = []
+        self._order_send = None
+        self._last_send: Optional[threading.Event] = None
         self._pusher: Optional[concurrent.futures.ThreadPoolExecutor] = None
         self._slots = 1                   # pushes on the wire at once (with a pusher)
         self._push_wire = self._wire
         self._gaps = 0                      # gap refusals in a row (pipelined pushes out of order)
         self._sent_upto = 0                 # the last n the pod accepted
+        self._room_until = 0               # highest item number known to fit, from a push reply
+        self._polled_at = 0                 # accepted through here at the last outbox drain
         self._done = 0                      # the last n the pod ran
         self._ack = 0
         self._lost = 0                      # the pod's count of records dropped from its outbox
@@ -538,6 +542,7 @@ class TimelineSession(PinClaims):
             # (about 100 ms) is the limit, so send the most a push may carry (the pod takes up to 8).
             self._batch_max = max(self._batch_max, BATCH_MAX)
         if _pipelined(self._pod):
+            self._order_send = getattr(self._pod._transport, "_ordered_send", None)
             self._pusher = concurrent.futures.ThreadPoolExecutor(max_workers=PIPELINE, thread_name_prefix="benchpod-tl-push")
             self._push_wire = TimelineWire(_Transport(self._pod), clock=lambda: _clock())
             self._slots = PIPELINE
@@ -660,9 +665,22 @@ class TimelineSession(PinClaims):
                 if self._pusher is None:
                     self._absorb_result(self._send_push(batch), batch)
                     continue
-                self._inflight.append((self._pusher.submit(self._send_push, batch), batch))
+                # The pool takes work FIFO, but its threads can reach sendall in either order.
+                if self._order_send is not None:
+                    sent = threading.Event()
+                    future = self._pusher.submit(self._ordered_push, batch, self._last_send, sent)
+                    self._last_send = sent
+                else:
+                    future = self._pusher.submit(self._send_push, batch)
+                self._inflight.append((future, batch))
             if self._state != "open":
                 self._pending.clear()     # the pod stopped the timeline: nothing more goes out
+
+    def _ordered_push(self, batch: List[TimelineItem], previous: Optional[threading.Event],
+                      sent: threading.Event) -> Any:
+        assert self._order_send is not None
+        with self._order_send(previous, sent):
+            return self._send_push(batch)
 
     def _send_push(self, batch: List[TimelineItem]) -> Any:
         """One push: its reply, or the firmware error it got (handled by :meth:`_absorb_result`)."""
@@ -730,15 +748,20 @@ class TimelineSession(PinClaims):
 
     def _make_room(self, count: int) -> None:
         """Wait until the pod's queue can take ``count`` more commands (they leave it when they run)."""
-        while True:
-            inflight = range(self._done + 1, self._sent_upto + 1)
-            if len(inflight) + count + sum(len(b) for _, b in self._inflight) <= self._depth:
+        while self._state == "open":
+            end = self._sent_upto + count + sum(len(b) for _, b in self._inflight)
+            if end <= self._done + self._depth:
+                return
+            # Each accepted push reports the remaining input slots. Reserve space for
+            # unanswered pushes too. Limit this shortcut to one ring between polls so
+            # a continuous stream still collects faults. Never infer execution from
+            # free slots (a refused item consumes a number but no queue space).
+            if end <= min(self._room_until, self._polled_at + self._depth):
                 return
             if self._inflight:
                 self._drain()             # their acc first, then count again
                 continue
-            need = len(inflight) + count - self._depth
-            target = self._items[inflight[need - 1]]
+            target = self._items[end - self._depth]
             self._sleep_until(self.clock.host_when_passed(self._epoch_us + target.t_ns / 1000))
             self._poll()
 
@@ -746,6 +769,10 @@ class TimelineSession(PinClaims):
         d = r.data
         acc = d.get("acc")
         self._sent_upto = max(self._sent_upto, int(acc) if isinstance(acc, int) else batch[-1].n)
+        free = d.get("free")
+        if (self.report == "faults" and self._slots > 1 and type(acc) is int and acc == self._sent_upto
+                and type(free) is int and 0 <= free <= self._depth):
+            self._room_until = acc + free
         for ref in d.get("refused") or []:
             if not isinstance(ref, Mapping):
                 continue
@@ -804,6 +831,7 @@ class TimelineSession(PinClaims):
                     self._state = "stopped"
                     self._stop_reason = str(d.get("reason") or "")
                 if not d.get("more"):
+                    self._polled_at = self._sent_upto
                     return
 
     def _fault(self, fd: Mapping[str, Any]) -> SequenceFault:
