@@ -459,7 +459,7 @@ that arrives on the run's connection keeps it alive, and the SDK's `status` poll
 
 | Run option | Value | Effect |
 |---|---|---|
-| `link_timeout` | seconds (0.2 to 600), `None` or 0 for off; default 2 s on the LAN and USB, 10 s over the cloud | the heartbeat; applies to async runs (a sync run sends no commands while it runs, so the SDK does not send it) |
+| `link_timeout` | seconds (0.2 to 600), `None` or 0 for off; default 2 s on the LAN and USB, 10 s over the cloud | heartbeat for polled runs. In SDK 4.1.5 an explicit positive value selects polling even for a short run. Combining it with `async_=False` raises `ValueError` before the run starts. |
 | `safe_state_on` | `"emergency"` (default) or `"any_fault"` | which faults run `safe_state` |
 | `max_misses`, `miss_ignore` | from the fault policy | see below |
 
