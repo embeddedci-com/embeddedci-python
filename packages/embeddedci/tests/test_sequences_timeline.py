@@ -523,3 +523,16 @@ def test_ignore_unusable_push_space(monkeypatch, report, free):
     tl._depth, tl._slots = 8, 2
     tl._absorb_push(tl_mod.TimedReply({"acc": 6, "free": free}, 0, 1), [])
     assert tl._room_until == tl._done == 0
+
+
+@pytest.mark.parametrize("usb,lead,queued", [(True, 50, 0), (True, 5, 1), (False, 50, 1)])
+def test_usb_paces_full_batches_only_with_reserve(monkeypatch, usb, lead, queued):
+    _, pod, bp = make(monkeypatch, batch_max=2)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    pod.usb_net = usb
+    with bp.timeline(lead=lead * ms) as tl:
+        bp.set_gpio(3, 1)
+        bp.sleep(1 * ms)
+        bp.set_gpio(3, 0)
+        assert len(tl._inflight) == queued
+    assert [r["n"] for r in pod.ran] == [1, 2]

@@ -72,6 +72,8 @@ DEPTH = 32
 #: Pushes on the wire at once over a connection that answers requests in order (TCP: LAN, USB network).
 #: The next push goes out while the pod plans the one before; the cloud relay takes one at a time.
 PIPELINE = 2
+#: Reserve enough lead to ride out a slow USB push and still refill the queue.
+USB_REFILL_RESERVE_US = 13000
 #: How often the heartbeat thread looks at the pending batch, at most, seconds; it polls the pod when
 #: nothing was sent for a quarter of the link timeout (at most 0.5 s).
 HEARTBEAT_TICK_S = 0.002
@@ -250,6 +252,7 @@ class TimelineSession(PinClaims):
         self._pending: List[TimelineItem] = []
         # Pushes sent and not answered yet (pipelined), oldest first: (reply, its items).
         self._inflight: List[Tuple["concurrent.futures.Future[TimedReply]", List[TimelineItem]]] = []
+        self._usb_net = False
         self._order_send = None
         self._last_send: Optional[threading.Event] = None
         self._pusher: Optional[concurrent.futures.ThreadPoolExecutor] = None
@@ -542,6 +545,7 @@ class TimelineSession(PinClaims):
             # (about 100 ms) is the limit, so send the most a push may carry (the pod takes up to 8).
             self._batch_max = max(self._batch_max, BATCH_MAX)
         if _pipelined(self._pod):
+            self._usb_net = bool(getattr(self._pod._transport, "usb_net", False))
             self._order_send = getattr(self._pod._transport, "_ordered_send", None)
             self._pusher = concurrent.futures.ThreadPoolExecutor(max_workers=PIPELINE, thread_name_prefix="benchpod-tl-push")
             self._push_wire = TimelineWire(_Transport(self._pod), clock=lambda: _clock())
@@ -673,6 +677,13 @@ class TimelineSession(PinClaims):
                 else:
                     future = self._pusher.submit(self._send_push, batch)
                 self._inflight.append((future, batch))
+                # A queued USB push blocks the next interactive request behind
+                # the pod's planner. Apply backpressure at a full batch while
+                # comfortably ahead. When catching up, keep both slots active.
+                if self._usb_net and len(batch) == self._batch_max:
+                    ahead_us = self._epoch_us + batch[0].t_ns / 1000 - self.clock.pod_hi(_clock())
+                    if ahead_us > USB_REFILL_RESERVE_US:
+                        self._drain()
             if self._state != "open":
                 self._pending.clear()     # the pod stopped the timeline: nothing more goes out
 
