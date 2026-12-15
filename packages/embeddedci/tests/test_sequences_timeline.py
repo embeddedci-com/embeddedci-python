@@ -496,3 +496,43 @@ def test_dense_pipeline_under_pressure_waits_for_batch_or_heartbeat(monkeypatch)
             bp.set_gpio(3, 1)
             assert not tl._pending
     assert [len(q["items"]) for q in pod.requests if q.get("op") == "tl_push"] == [4, 4]
+
+
+def test_push_space_is_bounded_and_never_completes_a_command(monkeypatch):
+
+    _, _, bp = make(monkeypatch)
+    tl = bp.timeline()
+    tl._state, tl._depth, tl._slots = "open", 8, 2
+    tl._polled_at = 6
+    tl._absorb_push(tl_mod.TimedReply({"acc": 10, "free": 6}, 0, 1), [])
+    assert tl._done == 0
+    tl._make_room(4)  # fits the reported free slots and the poll interval
+    assert tl._done == 0
+    # One outstanding batch also needs reserving. Even with enough reported
+    # input space, drain it for the outbox after a ring's worth of pushes.
+    tl._inflight = [(None, [None])]
+    monkeypatch.setattr(tl, "_drain", lambda: setattr(tl, "_state", "stopped"))
+    tl._make_room(4)
+    assert tl._state == "stopped"
+
+
+@pytest.mark.parametrize("report,free", [("all", 4), ("faults", None), ("faults", True), ("faults", 9)])
+def test_ignore_unusable_push_space(monkeypatch, report, free):
+    _, _, bp = make(monkeypatch)
+    tl = bp.timeline(report=report)
+    tl._depth, tl._slots = 8, 2
+    tl._absorb_push(tl_mod.TimedReply({"acc": 6, "free": free}, 0, 1), [])
+    assert tl._room_until == tl._done == 0
+
+
+@pytest.mark.parametrize("usb,lead,queued", [(True, 50, 0), (True, 5, 1), (False, 50, 1)])
+def test_usb_paces_full_batches_only_with_reserve(monkeypatch, usb, lead, queued):
+    _, pod, bp = make(monkeypatch, batch_max=2)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    pod.usb_net = usb
+    with bp.timeline(lead=lead * ms) as tl:
+        bp.set_gpio(3, 1)
+        bp.sleep(1 * ms)
+        bp.set_gpio(3, 0)
+        assert len(tl._inflight) == queued
+    assert [r["n"] for r in pod.ran] == [1, 2]
