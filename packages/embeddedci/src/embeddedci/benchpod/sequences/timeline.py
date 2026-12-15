@@ -605,7 +605,14 @@ class TimelineSession(PinClaims):
             return True
         ahead_us = self._epoch_us + self._pending[0].t_ns / 1000 - self.clock.pod_hi(_clock())
         rtt = self.clock.stats().get("accept_rtt_ms", 0.0) / 1000
-        return ahead_us / 1e6 < max(self.lead / 2, 2 * rtt)
+        horizon = self.lead / 2
+        if self._slots > 1 and self._bg is not None:
+            # A 32-item ring at 1 kHz often has less than half the default
+            # lead left. Sending each new item alone then burns the remaining
+            # lead in USB round trips. Allow two heartbeat ticks for a partial
+            # batch, in addition to the normal two round trips.
+            horizon = min(horizon, 2 * HEARTBEAT_TICK_S + 2 * rtt)
+        return ahead_us / 1e6 < max(horizon, 2 * rtt)
 
     def _next_batch(self) -> List[TimelineItem]:
         batch: List[TimelineItem] = []
@@ -713,7 +720,7 @@ class TimelineSession(PinClaims):
     def _make_room(self, count: int) -> None:
         """Wait until the pod's queue can take ``count`` more commands (they leave it when they run)."""
         while True:
-            inflight = [n for n in range(self._done + 1, self._sent_upto + 1)]
+            inflight = range(self._done + 1, self._sent_upto + 1)
             if len(inflight) + count + sum(len(b) for _, b in self._inflight) <= self._depth:
                 return
             if self._inflight:
