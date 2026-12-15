@@ -461,3 +461,18 @@ def test_claiming_a_pin_again_in_the_block_adds_no_item(monkeypatch):
         bp.gpio(5).low()                             # ... once
     assert [(i["bi"], i["req"]["la"]) for i in pod.pushed()] == [
         ("gpio.high", 3), ("gpio.low", 3), ("gpio.low", 5), ("gpio.high", 5), ("gpio.low", 5)]
+
+
+def test_pipeline_coalesces_partial_batch_until_heartbeat_needs_it(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with bp.timeline(lead=50 * ms) as tl:
+        bp.set_gpio(3, 1)
+        t.sleep(0.030)
+        assert tl._due()    # no heartbeat to send it later
+        with monkeypatch.context() as m:
+            m.setattr(tl, "_slots", 2)
+            m.setattr(tl, "_bg", object())  # simulate a running heartbeat on the fake clock
+            assert not tl._due()
+            t.sleep(0.017)
+            assert tl._due()
+    assert [r["n"] for r in pod.ran] == [1]
