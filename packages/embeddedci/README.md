@@ -3423,3 +3423,5 @@ python -m pip install build twine
 python -m build           # -> dist/embeddedci-*.tar.gz and *.whl
 twine check dist/*
 ```
+
+See [BenchPod RF](docs/rf.md) for BLE, Wi-Fi and the `rf` pytest fixture.

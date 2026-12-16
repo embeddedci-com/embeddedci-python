@@ -424,6 +424,11 @@ server's device lease, the one the web app and other runs see.
 | `vision_cloud_boards` | The AI Vision boards on embeddedci.com, online or not, with the `connection` to pass to `vision_connect`. | none |
 | `vision_connect` | Open the AI Vision connection (a LAN address, `discover` or `embeddedci:<name>`; closing a previous one) and report its status. | `connection`, `token`, `lease_as` |
 | `vision_disconnect` | Close the connection and release its lease. | none |
+| `rf_status` | Inspect the RF agent configured via RF_CONNECTION, RF_TOKEN and RF_CA_FILE. | none |
+| `rf_wifi_scan` | Passively scan the dedicated test interface. | `ssid`, `channel`, `timeout` |
+| `rf_ble_scan` | Scan allowed BLE devices under a temporary lease. | `name`, `timeout` |
+| `rf_ble_discover` | Connect to the named DUT and list its GATT services. | `name` |
+| `rf_ble_echo` | Write the specified test characteristic, verify notification and readback, then disconnect. | `name`, `uuid`, `value_b64` |
 | `vision_status` | Version, calibration, camera lock, actuators, lease, capabilities, with warnings. | none |
 | `vision_look` | The screen as an image (an image content block), or what the camera sees; a `region` zooms in at full sensor resolution. | `space=screen`, `overlay`, `region` |
 | `vision_ocr` | All text on the screen or in a region, in reading order, with boxes. | `region`, `zoom` |

@@ -43,6 +43,7 @@ EXPECTED_TOOLS = {
     "cloud_run_get",
     "cloud_run_compare",
     "cloud_run_trace",
+    "rf_status", "rf_wifi_scan", "rf_ble_scan", "rf_ble_discover", "rf_ble_echo",
     "vision_cloud_boards", "vision_connect", "vision_disconnect", "vision_status", "vision_look", "vision_ocr", "vision_find",
     "vision_wait_for", "vision_compare", "vision_screen_health", "vision_calibrate", "vision_add_reference",
     "vision_press", "vision_tap",
