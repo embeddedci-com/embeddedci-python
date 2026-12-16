@@ -39,6 +39,7 @@ import math
 import threading
 import time
 import warnings
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
@@ -151,7 +152,7 @@ class TimelineResult(SequenceResult):
     lead: float = 0.0
     clock: ClockModel = field(default_factory=ClockModel)
     sites: Dict[int, Tuple[str, int]] = field(default_factory=dict, repr=False)
-    #: Records the pod dropped because they were not polled in time (step records and faults of its 2 KB outbox).
+    #: Records the pod dropped because they were not polled in time (step records and faults in its outbox).
     #: 0 normally; a timing fault says so when it is not.
     records_lost: int = 0
 
@@ -234,7 +235,10 @@ class TimelineSession(PinClaims):
         self._safe: List[Tuple[str, Tuple[str, int]]] = []
         self.clock = ClockSync()
         self._direct = 0
-        self._wire = TimelineWire(_Direct(self), clock=lambda: _clock())
+        # The session owns this wire. A strong back-reference would keep all
+        # its stamped requests alive until a cyclic collection, potentially
+        # pausing the writer in the middle of the next timeline.
+        self._wire = TimelineWire(_Direct(weakref.proxy(self)), clock=lambda: _clock())
         self._lock = threading.RLock()
         # Set when the timeline opens.
         self.run_id = 0

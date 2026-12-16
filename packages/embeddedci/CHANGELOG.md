@@ -3,6 +3,7 @@
 ## 4.1.6
 
 - Keep timeline pushes in order over TCP and pace USB batches when the pod has enough queued work.
+- Release completed timeline requests promptly to reduce garbage collection pauses in later runs.
 - Group partial pushes during dense timelines and keep clock estimates stable during bursts.
 - Update offline sequence checks and the feature map for BenchPod firmware 4.2.1 and gateware 76.
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 import time
 import warnings
+import weakref
 
 import pytest
 
@@ -40,6 +42,22 @@ def test_a_pod_without_the_feature_is_refused_before_anything_is_sent():
             bp.set_gpio(3, 1)
     assert not [q for q in pod.requests if q["cmd"] == "sequence"]
     assert bp._recorder is None and tl_mod.current() is None
+
+
+@pytest.mark.skipif(sys.implementation.name != "cpython", reason="requires reference counting")
+def test_completed_timeline_releases_requests_without_cyclic_gc(monkeypatch):
+    _, _, bp = make(monkeypatch)
+    with bp.timeline() as tl:
+        for i in range(100):
+            bp.set_gpio(3, i % 2)
+            tl.sleep(5 * ms)
+    session = weakref.ref(tl)
+    item = weakref.ref(tl._items[1])
+    result = tl.result
+    del tl
+    assert session() is None
+    assert item() is None
+    assert result.items == len(result.sites) == 100
 
 
 def test_a_pulse_is_stamped_on_the_pods_clock(monkeypatch):
