@@ -39,6 +39,7 @@ import math
 import threading
 import time
 import warnings
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
@@ -74,6 +75,8 @@ DEPTH = 32
 PIPELINE = 2
 #: Reserve enough lead to ride out a slow USB push and still refill the queue.
 USB_REFILL_RESERVE_US = 13000
+USB_LONG_DEPTH = 256
+USB_LONG_LEAD_S = 0.250
 #: How often the heartbeat thread looks at the pending batch, at most, seconds; it polls the pod when
 #: nothing was sent for a quarter of the link timeout (at most 0.5 s).
 HEARTBEAT_TICK_S = 0.002
@@ -151,7 +154,7 @@ class TimelineResult(SequenceResult):
     lead: float = 0.0
     clock: ClockModel = field(default_factory=ClockModel)
     sites: Dict[int, Tuple[str, int]] = field(default_factory=dict, repr=False)
-    #: Records the pod dropped because they were not polled in time (step records and faults of its 2 KB outbox).
+    #: Records the pod dropped because they were not polled in time (step records and faults in its outbox).
     #: 0 normally; a timing fault says so when it is not.
     records_lost: int = 0
 
@@ -234,7 +237,10 @@ class TimelineSession(PinClaims):
         self._safe: List[Tuple[str, Tuple[str, int]]] = []
         self.clock = ClockSync()
         self._direct = 0
-        self._wire = TimelineWire(_Direct(self), clock=lambda: _clock())
+        # The session owns this wire. A strong back-reference would keep all
+        # its stamped requests alive until a cyclic collection, potentially
+        # pausing the writer in the middle of the next timeline.
+        self._wire = TimelineWire(_Direct(weakref.proxy(self)), clock=lambda: _clock())
         self._lock = threading.RLock()
         # Set when the timeline opens.
         self.run_id = 0
@@ -527,6 +533,12 @@ class TimelineSession(PinClaims):
         options = dict(self.options)
         options["stop_on"] = self._stop_on()
         options[TIMELINE_OPTION] = {"lead_us": int(round(self.lead * 1e6)), "report": self.report}
+        # A longer lead only covers a dense stream if it fits on the pod.
+        # Ask for extra slots only on USB and only at an explicit long lead.
+        # Older pods ignore the hint. Always honor the actual depth below.
+        if (self.report == "faults" and self.lead >= USB_LONG_LEAD_S and not self._cloud
+                and getattr(self._pod._transport, "usb_net", False)):
+            options[TIMELINE_OPTION]["depth"] = USB_LONG_DEPTH
         timeout = self._timeout if self._timeout is not None else 600.0
         sent = _clock()
         reply = seq.start({}, timeout_s=timeout, async_=True, wiring={}, options=options, prog_hash=compiled.prog_hash)

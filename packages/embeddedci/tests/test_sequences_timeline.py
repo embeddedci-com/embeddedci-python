@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 import time
 import warnings
+import weakref
 
 import pytest
 
@@ -40,6 +42,22 @@ def test_a_pod_without_the_feature_is_refused_before_anything_is_sent():
             bp.set_gpio(3, 1)
     assert not [q for q in pod.requests if q["cmd"] == "sequence"]
     assert bp._recorder is None and tl_mod.current() is None
+
+
+@pytest.mark.skipif(sys.implementation.name != "cpython", reason="requires reference counting")
+def test_completed_timeline_releases_requests_without_cyclic_gc(monkeypatch):
+    _, _, bp = make(monkeypatch)
+    with bp.timeline() as tl:
+        for i in range(100):
+            bp.set_gpio(3, i % 2)
+            tl.sleep(5 * ms)
+    session = weakref.ref(tl)
+    item = weakref.ref(tl._items[1])
+    result = tl.result
+    del tl
+    assert session() is None
+    assert item() is None
+    assert result.items == len(result.sites) == 100
 
 
 def test_a_pulse_is_stamped_on_the_pods_clock(monkeypatch):
@@ -536,3 +554,37 @@ def test_usb_paces_full_batches_only_with_reserve(monkeypatch, usb, lead, queued
         bp.set_gpio(3, 0)
         assert len(tl._inflight) == queued
     assert [r["n"] for r in pod.ran] == [1, 2]
+
+
+@pytest.mark.parametrize("usb,lead,report,hint,depth", [
+    (True, 300, "faults", 256, 32),
+    (True, 250, "faults", 256, 256),
+    (True, 249, "faults", None, 32),
+    (True, 300, "all", None, 32),
+    (False, 300, "faults", None, 32),
+])
+def test_usb_long_lead_uses_advertised_depth(monkeypatch, usb, lead, report, hint, depth):
+    _, pod, bp = make(monkeypatch, depth=depth)
+    pod.usb_net = usb
+    with bp.timeline(lead=lead * ms, report=report) as tl:
+        for _ in range(300):
+            bp.set_gpio(3, 1)
+            tl.sleep(1 * ms)
+    assert pod.run_opts["timeline"].get("depth") == hint
+    assert tl._depth == depth
+    assert tl.result.items == 300
+
+
+@pytest.mark.parametrize("usb,depth,size", [(True, 256, 8), (True, 64, 5), (False, 64, 5)])
+def test_usb_queue_uses_advertised_batch_size(monkeypatch, usb, depth, size):
+    _, pod, bp = make(monkeypatch, batch_max=size, depth=depth)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    pod.usb_net = usb
+    with bp.timeline(lead=300 * ms) as tl:
+        for _ in range(size):
+            bp.set_gpio(3, 1)
+            bp.sleep(1 * ms)
+        if usb:
+            assert not tl._inflight
+    assert [r["n"] for r in pod.ran] == list(range(1, size + 1))
+    assert tl._batch_max == size

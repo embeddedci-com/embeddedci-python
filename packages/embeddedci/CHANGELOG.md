@@ -1,5 +1,13 @@
 # Changelog — `embeddedci`
 
+## 4.1.6
+
+- Keep timeline pushes in order over TCP and pace USB batches when the pod has enough queued work.
+- Request up to 256 queued commands for faults-only USB network timelines with at least 250 ms of lead on supported pods. The default lead stays at 50 ms.
+- Release completed timeline requests promptly to reduce garbage collection pauses in later runs.
+- Group partial pushes during dense timelines and keep clock estimates stable during bursts.
+- Update offline sequence checks and the feature map for BenchPod firmware 4.2.1 and gateware 76.
+
 ## 4.1.5
 
 - Use the firmware 4.2.0 sequence engine and honor explicit heartbeats on short runs.
