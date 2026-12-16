@@ -97,3 +97,46 @@ def test_single_channel_power():
     assert sc16_power(struct.pack("<hh", -32768, 0), reference_dbm=-20)["dbm"] is None
     with pytest.raises(ValueError):
         sc16_power(b"abc")
+
+
+def test_common_product_api(server, monkeypatch):
+    from embeddedci import rf
+    monkeypatch.setenv(rf.ENV_CONNECTION, server)
+    monkeypatch.setenv(rf.ENV_TOKEN, "secret")
+    with rf.RF() as agent:
+        assert agent.url == rf.resolve_connection() == server
+        assert agent.has("ble.gatt")
+        assert agent.radios(kind="wifi")[0]["id"] == "wifi1"
+        assert agent.lease() is None
+        lease = agent.acquire_lease("suite", ttl_s=20, renew=False)
+        assert lease == agent.lease() and lease.who == "suite"
+        agent.release_lease()
+        assert agent.lease() is None
+        assert agent.acquire_lease("next").id != lease.id
+        with pytest.raises(ValueError):
+            agent.update_firmware("bogus")
+
+
+def test_rf_roles_and_typed_errors(server):
+    from embeddedci.rf import WiFiAuthError, NotFoundError
+    with RF(server, token="secret", lease="roles") as agent:
+        wifi = agent.wifi(role="station")
+        client = agent.ble()
+        assert client.find_one(name="BP-Pi4", address_type="public")["name"] == "BP-Pi4"
+        with pytest.raises(NotFoundError):
+            client.find_one(name="BP-Pi4", address_type="random")
+        with pytest.raises(WiFiAuthError) as rejected:
+            wifi.connect(wifi.find_one(ssid="BP-Test"), passphrase="incorrect-test")
+        assert rejected.value.code == "wifi_auth_failed" and rejected.value.status == 502
+        assert "incorrect-test" not in str(rejected.value)
+        with wifi.connect(wifi.find_one(ssid="BP-Test"), passphrase="benchpod-test") as link:
+            assert link.echo(bytes(16))["verified"]
+        assert agent.firmware()["staged"] is False
+
+
+def test_firmware_contract(monkeypatch):
+    calls = []
+    with RF("test.local", token="secret") as agent:
+        monkeypatch.setattr(agent, "_call", lambda path, body, **kwargs: calls.append((path, body)))
+        agent.update_firmware("A" * 64, verify_only=True)
+        assert calls == [("/radios/ble1/firmware/update", {"sha256": "a" * 64, "verify_only": True})]
