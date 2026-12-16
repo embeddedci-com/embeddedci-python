@@ -1694,3 +1694,11 @@ def test_can_write_refuses_a_temporary_rule_that_would_remove_the_users(connecte
         call("can_write", can_id=0x7E8, data=[1], fault={"action": "skip"})
     assert len(connected.can_faults) == 1                       # the user's rule is still there
     call("can_write", can_id=0x7E8, data=[1], fault={"action": "corrupt"})     # another action: fine
+
+
+def test_rf_requires_recent_sdk(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "embeddedci.rf", None)
+    with pytest.raises(ToolError, match="upgrade embeddedci"):
+        call("rf_status")
