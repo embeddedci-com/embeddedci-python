@@ -1,4 +1,16 @@
-# BenchPod RF
+# EmbeddedCI RF
+
+Import `RF` from `embeddedci.rf`, alongside `BenchPod` from `embeddedci.benchpod`
+and `AIVision` from `embeddedci.aivision`. Each product has a separate connection
+and lease. The RF agent controls Wi-Fi and BLE together. Actuator operations
+remain available through the existing AI Vision API.
+
+The [combined example](../examples/rf_echo.py) exercises the physical AP,
+station and GATT peer. Use `rf.has("wifi.ap")` for capability checks and
+`rf.radios(kind="wifi")` for per-radio inventory. Select by role when exactly
+one device implements it, or by ID with `rf.wifi("wifi2")`. Choose a lease
+at construction with `lease`, `lease_ttl_s` and `lease_wait`, or use
+`acquire_lease`, `lease()` and `release_lease()` for explicit control.
 
 Install the SDK with the discovery and pytest extras. Set `RF_CONNECTION` to
 an HTTPS origin or `discover` (exactly one local agent). Set `RF_TOKEN` to
@@ -21,9 +33,10 @@ with RF(lease="bench/echo") as rf:
 ```
 
 The `rf` pytest fixture uses the same environment or `--rf` and `--rf-token`.
-It leases the agent per test and renews every third of the TTL. A plain
+It skips unconfigured benches, accepts the `rf` ini option and `--rf-lease`,
+and leases the agent per session and renews every third of the TTL. A plain
 `RF()` client may inspect inventory and capabilities without a lease. Use
-`client.acquire("owner")` before operating radios. A lost renewal invalidates
+`client.acquire_lease("owner")` before operating radios. A lost renewal invalidates
 the session. Writes are never retried automatically.
 
 Call `link.pair(level=2)` for encryption. Verify the returned security level
@@ -58,3 +71,17 @@ single-channel SDR-M2 little-endian IQ and returns sample count, rail hits
 and integrated power in dBFS. Specify the actual sample full scale and a
 measured `reference_dbm` for the exact receive path to obtain dBm. Zero or
 clipped captures have no dBm result. Never mix interleaved receive channels.
+
+
+`WiFiAuthError` means the supplicant reported an authentication rejection.
+`WaitTimeout` means the operation deadline expired. Both cases require a
+fresh scan before a new association. Use `ble.find_one(address_type="random")`
+to filter random addresses. Identity resolving keys stay on the RF host.
+
+With an idle agent, `rf.firmware()` returns the current Nordic version and
+the operator-staged image metadata. With a fresh lease, use
+`rf.update_firmware(expected_sha256, verify_only=True)` to check the expected
+digest without flashing. For installation, put the configured peer into USB
+DFU using its side RESET and call `rf.update_firmware(expected_sha256)` under
+a new lease. Check the running version after re-enumeration. A lost response
+may mean a transfer completed, so inspect before retrying.

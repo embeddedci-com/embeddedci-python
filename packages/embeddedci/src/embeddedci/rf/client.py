@@ -1,4 +1,4 @@
-"""Synchronous BenchPod RF v1 client. No requests are retried implicitly."""
+"""Synchronous EmbeddedCI RF v1 client. No requests are retried implicitly."""
 from __future__ import annotations
 
 import base64
@@ -17,10 +17,32 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 
+ENV_CONNECTION = "RF_CONNECTION"
+ENV_TOKEN = "RF_TOKEN"
+ENV_CA_FILE = "RF_CA_FILE"
+
+
+@dataclass(frozen=True)
+class Lease:
+    id: str
+    who: str
+    expires: str
+    ttl_s: int
+
+
 class RFError(Exception):
     def __init__(self, message, code="rf_error", detail=None, status=None):
         super().__init__(message)
-        self.code, self.detail, self.status = code, detail or {}, status
+        self.message = message
+        self.code, self.detail, self.status = code, detail or {}, status or 0
+
+
+class WiFiAuthError(RFError):
+    """The test network rejected the station credentials."""
+
+
+class FirmwareError(RFError):
+    """The configured image, device or physical bootloader could not be verified."""
 
 
 class TransportError(RFError): pass
@@ -82,26 +104,39 @@ def discover(timeout=2):
     return sorted(set(listener.found.values()))
 
 
-class RF:
-    """Use RF_CONNECTION, RF_TOKEN and optionally RF_CA_FILE, or pass explicit values."""
+def resolve_connection(connection: str | None = None) -> str:
+    """Resolve an HTTPS host or discovery result. HTTP is limited to local simulation."""
+    origin = (connection or os.getenv(ENV_CONNECTION, "")).strip()
+    if not origin:
+        raise ValueError("set RF_CONNECTION or supply an RF agent")
+    if origin == "discover":
+        origin = _one(discover())
+    url = urllib.parse.urlsplit(origin if "://" in origin else "https://" + origin)
+    if (not url.hostname or url.username is not None or url.path not in ("", "/")
+            or url.query or url.fragment or url.port == 0):
+        raise ValueError("expected an RF host or origin")
+    if url.scheme != "https":
+        if url.scheme != "http" or not ipaddress.ip_address(url.hostname).is_loopback:
+            raise ValueError("plaintext RF requires numeric loopback")
+    return f"{url.scheme}://{url.netloc}" + (":8444" if url.port is None else "")
 
-    def __init__(self, connection=None, *, token=None, lease=None, ttl=300, ca_file=None):
-        origin = connection or os.getenv("RF_CONNECTION")
-        token = token or os.getenv("RF_TOKEN")
-        if not origin or not token:
-            raise AuthError("RF connection and token required")
-        if origin == "discover":
-            origin = _one(discover())
-        url = urllib.parse.urlsplit(origin if "://" in origin else "https://" + origin)
-        if not url.hostname or url.username is not None or url.path not in ("", "/") or url.query or url.fragment:
-            raise ValueError("expected an RF host or origin")
-        if url.scheme != "https":
-            if url.scheme != "http" or not ipaddress.ip_address(url.hostname).is_loopback:
-                raise ValueError("plaintext RF requires numeric loopback")
-        self.origin = f"{url.scheme}://{url.netloc}" + (":8444" if url.port is None else "")
+
+class RF:
+    """An EmbeddedCI RF connection. All radios share one agent lease."""
+
+    def __init__(self, connection: str | None = None, *, token: str | None = None,
+                 timeout: float = 30.0, lease: str | None = None, lease_ttl_s: int = 300,
+                 lease_wait: float = 0.0, ca_file=None, ttl: int | None = None):
+        self.url = resolve_connection(connection)
+        token = token if token is not None else os.getenv(ENV_TOKEN)
+        if not token:
+            raise AuthError("RF token required")
+        self.timeout = timeout
+        self.origin = self.url
+        self._held = None
         self._opener = urllib.request.build_opener(
             _NoRedirect(), urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca_file or os.getenv("RF_CA_FILE"))))
+            urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca_file or os.getenv(ENV_CA_FILE))))
         self._token = token
         self._lease = None
         self._lost = None
@@ -109,9 +144,9 @@ class RF:
         self._thread = None
         self._closed = False
         if lease:
-            self.acquire(lease, ttl)
+            self.acquire_lease(lease, ttl_s=lease_ttl_s if ttl is None else ttl, wait=lease_wait)
 
-    def _call(self, path, body=None, method=None, *, timeout=15, cleanup=False):
+    def _call(self, path, body=None, method=None, *, timeout=None, cleanup=False):
         if self._closed:
             raise LeaseError("RF client closed")
         if self._lost and not cleanup:
@@ -122,7 +157,7 @@ class RF:
         data = None if body is None else json.dumps(body, allow_nan=False).encode()
         request = urllib.request.Request(self.origin + "/api/v1" + path, data, headers, method=method)
         try:
-            with self._opener.open(request, timeout=timeout) as response:
+            with self._opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             with exc:
@@ -131,7 +166,10 @@ class RF:
                 except (ValueError, KeyError, TypeError):
                     err = {}
             code = err.get("code", "http_error")
-            cls = {"busy": BusyError, "event_gap": EventGap, "lease_required": LeaseError,
+            cls = {"wifi_auth_failed": WiFiAuthError, "bootloader_required": FirmwareError,
+                   "digest_mismatch": FirmwareError, "dfu_failed": FirmwareError,
+                   "not_staged": FirmwareError, "invalid_image": FirmwareError,
+                   "busy": BusyError, "event_gap": EventGap, "lease_required": LeaseError,
                    "stale_handle": LeaseError}.get(code) or {
                 401: AuthError, 403: AuthError, 404: NotFoundError, 408: WaitTimeout,
                 422: BadRequestError}.get(exc.code, RFError)
@@ -151,36 +189,74 @@ class RF:
     def events(self, after=0, limit=100):
         return self._call("/events?" + urllib.parse.urlencode({"after": after, "limit": limit}))
 
-    def acquire(self, who, ttl=300):
-        if self._lease or not isinstance(ttl, int) or not 3 <= ttl <= 86400:
-            raise LeaseError("expected an unleased client and TTL of 3 to 86400 seconds")
-        body = {"who": who, "ttl_s": ttl}
-        self._lease = _id(self._call("/lease", body)["lease_id"])
+    def has(self, capability: str) -> bool:
+        return capability in self.capabilities()
 
-        def renew():
-            while not self._stop.wait(ttl / 3):
+    def lease(self) -> Lease | None:
+        return self._held if self._lost is None else None
+
+    def acquire_lease(self, who: str, *, ttl_s: int = 300, renew: bool = True,
+                      wait: float = 0.0) -> Lease:
+        """Take one lease across all radios, optionally waiting for a busy bench."""
+        if self._lease or type(ttl_s) is not int or not 3 <= ttl_s <= 86400:
+            raise LeaseError("expected an unleased client and TTL of 3 to 86400 seconds")
+        body = {"who": who, "ttl_s": ttl_s}
+
+        def take(timeout):
+            data = self._call("/lease", body, timeout=timeout)
+            return Lease(_id(data["lease_id"]), data["who"], data["expires"], data["ttl_s"])
+
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                current = take(self.timeout)
+                break
+            except BusyError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(.5, remaining))
+        self._lease, self._held = current.id, current
+        self._stop.clear()
+
+        def renew_loop():
+            while not self._stop.wait(ttl_s / 3):
                 try:
-                    if self._call("/lease", body, timeout=min(ttl / 3, 10))["lease_id"] != self._lease:
+                    new = take(min(ttl_s / 3, 10))
+                    if new.id != current.id:
                         raise LeaseError("RF lease changed")
+                    self._held = new
                 except Exception as exc:
                     self._lost = exc
                     return
 
-        self._thread = threading.Thread(target=renew, daemon=True, name="rf-lease")
-        self._thread.start()
+        if renew:
+            self._thread = threading.Thread(target=renew_loop, daemon=True, name="rf-lease")
+            self._thread.start()
+        return current
+
+    def acquire(self, who, ttl=300):
+        """Compatibility alias. New code can use acquire_lease."""
+        self.acquire_lease(who, ttl_s=ttl)
         return self
 
-    def close(self):
-        if self._closed:
-            return
+    def release_lease(self) -> None:
         self._stop.set()
         if self._thread:
             self._thread.join()
+            self._thread = None
         try:
             if self._lease:
                 self._call("/lease/" + self._lease, method="DELETE", cleanup=True)
         finally:
-            self._closed = True
+            self._lease = self._held = self._lost = None
+
+    def close(self):
+        if not self._closed:
+            try:
+                self.release_lease()
+            finally:
+                self._closed = True
 
     def __enter__(self):
         return self
@@ -192,10 +268,32 @@ class RF:
             if exc_type is None:
                 raise
 
+    def radios(self, *, kind: str | None = None) -> list[dict]:
+        return [r for r in self.status()["radios"] if kind is None or r["kind"] == kind]
+
+    def firmware(self, radio_id="ble1"):
+        """Inspect the current and locally staged firmware."""
+        return self._call("/radios/" + _id(radio_id) + "/firmware")
+
+    def update_firmware(self, sha256: str, *, radio_id="ble1", verify_only=False):
+        """Apply an operator-staged Nordic image with a fresh lease and physical DFU."""
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+            raise ValueError("expected SHA-256 hex digest")
+        return self._call("/radios/" + _id(radio_id) + "/firmware/update",
+                          {"sha256": sha256.lower(), "verify_only": verify_only}, timeout=95)
+
     def ble(self, radio_id="ble1"):
         return BLE(self, "/radios/" + _id(radio_id) + "/ble")
 
-    def wifi(self, radio_id="wifi1"):
+    def wifi(self, radio_id=None, *, role=None):
+        """Select by ID or by one unambiguous station/AP capability. Default to wifi1."""
+        if role is not None:
+            if radio_id is not None or role not in ("station", "ap"):
+                raise ValueError("select one radio ID or role='station' or role='ap'")
+            radio_id = _one([r["id"] for r in self.radios(kind="wifi")
+                             if "wifi." + role in r["capabilities"]])
+        if radio_id is None:
+            radio_id = "wifi1"
         return WiFi(self, "/radios/" + _id(radio_id) + "/wifi")
 
 
@@ -211,8 +309,13 @@ class BLE(_Endpoint):
     def scan(self, name="", timeout=5, active=True):
         return self._post("/scan", timeout, name=name, active=active)["devices"]
 
-    def find_one(self, **kwargs):
-        return _one(self.scan(**kwargs))
+    def find_one(self, *, address=None, address_type=None, **kwargs):
+        """Filter allowlisted scan results by public or random address."""
+        if address_type not in (None, "public", "random"):
+            raise ValueError("expected public or random address type")
+        return _one([d for d in self.scan(**kwargs)
+                     if (address is None or d["address"].lower() == address.lower())
+                     and (address_type is None or d["address_type"] == address_type)])
 
     def connect(self, device, timeout=8, max_attempts=1):
         info = self._post("/connections", timeout, device_id=device["device_id"], max_attempts=max_attempts)
@@ -334,6 +437,11 @@ class Station(Resource):
 
 
 class WiFi(_Endpoint):
+    def find_one(self, *, ssid, bssid=None, **kwargs):
+        """Select a unique network, optionally pinning a known access point."""
+        return _one([n for n in self.scan(ssid, **kwargs)
+                     if bssid is None or n["bssid"].lower() == bssid.lower()])
+
     def scan(self, ssid="", channel=0, timeout=10):
         return self._post("/scan", timeout, ssid=ssid, channel=channel)["devices"]
 

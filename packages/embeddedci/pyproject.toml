@@ -56,7 +56,7 @@ analysis = ["numpy>=1.21"]
 [project.entry-points.pytest11]
 benchpod = "embeddedci.benchpod.pytest_plugin"
 aivision = "embeddedci.aivision.pytest_plugin"
-benchpod_rf = "embeddedci.rf.pytest_plugin"
+rf = "embeddedci.rf.pytest_plugin"
 
 [project.scripts]
 embeddedci-upload-build = "embeddedci.upload_build:main"
