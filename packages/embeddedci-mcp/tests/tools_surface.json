@@ -4915,6 +4915,109 @@
       "type": "object"
     }
   },
+  "rf_ble_discover": {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Discover GATT services"
+    },
+    "input": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "rf_ble_echo": {
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Verify BLE echo"
+    },
+    "input": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": "string"
+        },
+        "value_b64": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "uuid",
+        "value_b64"
+      ],
+      "type": "object"
+    }
+  },
+  "rf_ble_scan": {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Scan BLE targets"
+    },
+    "input": {
+      "properties": {
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "timeout": {
+          "default": 5,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "rf_status": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "RF agent status"
+    },
+    "input": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "rf_wifi_scan": {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Scan test Wi-Fi"
+    },
+    "input": {
+      "properties": {
+        "channel": {
+          "default": 0,
+          "type": "integer"
+        },
+        "ssid": {
+          "default": "",
+          "type": "string"
+        },
+        "timeout": {
+          "default": 10,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    }
+  },
   "run_sequence": {
     "annotations": {
       "destructiveHint": true,

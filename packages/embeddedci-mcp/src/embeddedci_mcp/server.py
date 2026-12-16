@@ -4748,6 +4748,8 @@ def capture_decode_resource() -> str:
 from . import vision as _vision  # noqa: E402  (registers the vision_* tools on this server)
 
 _vision.register(mcp)
+from . import rf as _rf  # noqa: E402
+_rf.register(mcp)
 
 
 # -- smaller tool definitions ---------------------------------------------------------------

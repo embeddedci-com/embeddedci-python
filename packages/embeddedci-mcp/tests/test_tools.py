@@ -43,6 +43,7 @@ EXPECTED_TOOLS = {
     "cloud_run_get",
     "cloud_run_compare",
     "cloud_run_trace",
+    "rf_status", "rf_wifi_scan", "rf_ble_scan", "rf_ble_discover", "rf_ble_echo",
     "vision_cloud_boards", "vision_connect", "vision_disconnect", "vision_status", "vision_look", "vision_ocr", "vision_find",
     "vision_wait_for", "vision_compare", "vision_screen_health", "vision_calibrate", "vision_add_reference",
     "vision_press", "vision_tap",
@@ -1693,3 +1694,18 @@ def test_can_write_refuses_a_temporary_rule_that_would_remove_the_users(connecte
         call("can_write", can_id=0x7E8, data=[1], fault={"action": "skip"})
     assert len(connected.can_faults) == 1                       # the user's rule is still there
     call("can_write", can_id=0x7E8, data=[1], fault={"action": "corrupt"})     # another action: fine
+
+
+def test_rf_requires_recent_sdk(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "embeddedci.rf", None)
+    with pytest.raises(ToolError, match="upgrade embeddedci"):
+        call("rf_status")
+
+
+def test_rf_echo_only_writes_fixture_characteristic():
+    with pytest.raises(ToolError, match="echo UUID"):
+        call("rf_ble_echo", name="BP-Pi4", uuid="2a19", value_b64="YQ==")
+    with pytest.raises(ToolError, match="echo bytes"):
+        call("rf_ble_echo", name="BP-Pi4", uuid="8d1fa002-1832-4ea6-9eb2-17c7529025db", value_b64="")
