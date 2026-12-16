@@ -1,6 +1,6 @@
 {
   "file": "sequence_engine.wasm",
-  "bytes": 585322,
-  "sha256": "167cb517b03ebdb75323b78d05a22569a8b6d25205c7938a9a8fea461daa9cf1",
-  "firmware_commit": "dd024b4b46a7aba385612dd5df2e0fa0a5c64d63"
+  "bytes": 585294,
+  "sha256": "1a5f7ef9b0bc21dc9bc8d16c855e111bb5ae71b07ad40ec377c058b08a005fe4",
+  "firmware_commit": "3fc6b2a0f62f1b153853f338cc5c5f0e0cfe958b"
 }

@@ -1147,6 +1147,11 @@ How it works:
 * The `lead` absorbs the network and the Python code between commands: 50 ms by default on the LAN and USB, 500 ms over
   the cloud. Time spent in Python does not move the timeline, so a test that computes for longer than the lead makes
   the next commands late: call `tl.sync()` first.
+* For dense USB network streams, try `with bp.timeline(lead=300 * ms, report="faults") as tl:`.
+  A lead of at least 250 ms in this mode requests up to 256 slots on supported pods with enough
+  free memory. At one command per millisecond, a full queue covers about 256 ms. Smaller queues
+  and partially filled queues cover less. Longer lead also increases the wait at startup and after
+  each sync point. Use `@on_pod` for timing that must be independent of host pauses.
 * A command that reaches the pod after its time runs at once and is a `timing` fault with `late_arrival` (and
   `late_us` in `fault.raw`). With the default policy it is a warning at the line of the command;
   `faults={"timing": "fail"}`, or `tol=` on the `sleep` before it, makes it fail the test.

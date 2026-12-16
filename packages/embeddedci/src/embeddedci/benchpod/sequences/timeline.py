@@ -75,6 +75,8 @@ DEPTH = 32
 PIPELINE = 2
 #: Reserve enough lead to ride out a slow USB push and still refill the queue.
 USB_REFILL_RESERVE_US = 13000
+USB_LONG_DEPTH = 256
+USB_LONG_LEAD_S = 0.250
 #: How often the heartbeat thread looks at the pending batch, at most, seconds; it polls the pod when
 #: nothing was sent for a quarter of the link timeout (at most 0.5 s).
 HEARTBEAT_TICK_S = 0.002
@@ -531,6 +533,12 @@ class TimelineSession(PinClaims):
         options = dict(self.options)
         options["stop_on"] = self._stop_on()
         options[TIMELINE_OPTION] = {"lead_us": int(round(self.lead * 1e6)), "report": self.report}
+        # A longer lead only covers a dense stream if it fits on the pod.
+        # Ask for extra slots only on USB and only at an explicit long lead.
+        # Older pods ignore the hint. Always honor the actual depth below.
+        if (self.report == "faults" and self.lead >= USB_LONG_LEAD_S and not self._cloud
+                and getattr(self._pod._transport, "usb_net", False)):
+            options[TIMELINE_OPTION]["depth"] = USB_LONG_DEPTH
         timeout = self._timeout if self._timeout is not None else 600.0
         sent = _clock()
         reply = seq.start({}, timeout_s=timeout, async_=True, wiring={}, options=options, prog_hash=compiled.prog_hash)

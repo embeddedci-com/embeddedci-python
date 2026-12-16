@@ -554,3 +554,37 @@ def test_usb_paces_full_batches_only_with_reserve(monkeypatch, usb, lead, queued
         bp.set_gpio(3, 0)
         assert len(tl._inflight) == queued
     assert [r["n"] for r in pod.ran] == [1, 2]
+
+
+@pytest.mark.parametrize("usb,lead,report,hint,depth", [
+    (True, 300, "faults", 256, 32),
+    (True, 250, "faults", 256, 256),
+    (True, 249, "faults", None, 32),
+    (True, 300, "all", None, 32),
+    (False, 300, "faults", None, 32),
+])
+def test_usb_long_lead_uses_advertised_depth(monkeypatch, usb, lead, report, hint, depth):
+    _, pod, bp = make(monkeypatch, depth=depth)
+    pod.usb_net = usb
+    with bp.timeline(lead=lead * ms, report=report) as tl:
+        for _ in range(300):
+            bp.set_gpio(3, 1)
+            tl.sleep(1 * ms)
+    assert pod.run_opts["timeline"].get("depth") == hint
+    assert tl._depth == depth
+    assert tl.result.items == 300
+
+
+@pytest.mark.parametrize("usb,depth,size", [(True, 256, 8), (True, 64, 5), (False, 64, 5)])
+def test_usb_queue_uses_advertised_batch_size(monkeypatch, usb, depth, size):
+    _, pod, bp = make(monkeypatch, batch_max=size, depth=depth)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    pod.usb_net = usb
+    with bp.timeline(lead=300 * ms) as tl:
+        for _ in range(size):
+            bp.set_gpio(3, 1)
+            bp.sleep(1 * ms)
+        if usb:
+            assert not tl._inflight
+    assert [r["n"] for r in pod.ran] == list(range(1, size + 1))
+    assert tl._batch_max == size
