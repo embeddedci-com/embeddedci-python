@@ -45,11 +45,15 @@ def register(mcp):
     def rf_ble_echo(name: str, uuid: str, value_b64: str) -> dict[str, Any]:
         """Write a known echo characteristic and verify notification and readback."""
         import base64
+        if not name.strip() or uuid.lower() != "8d1fa002-1832-4ea6-9eb2-17c7529025db":
+            raise ValueError("expected the named BenchPod echo fixture and its echo UUID")
         value = base64.b64decode(value_b64, validate=True)
+        if not 1 <= len(value) <= 20:
+            raise ValueError("expected 1 to 20 echo bytes")
         with _client(lease="mcp/ble-echo") as client:
             ble = client.ble()
             with ble.connect(ble.find_one(name=name), max_attempts=3) as link:
-                echo = link.discover().characteristic(uuid)
+                echo = link.discover().characteristic(uuid, service="8d1fa001-1832-4ea6-9eb2-17c7529025db")
                 with echo.notifications() as notifications:
                     echo.write(value)
                     return {"notification_matches": notifications.next().value == value,

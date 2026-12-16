@@ -1702,3 +1702,10 @@ def test_rf_requires_recent_sdk(monkeypatch):
     monkeypatch.setitem(sys.modules, "embeddedci.rf", None)
     with pytest.raises(ToolError, match="upgrade embeddedci"):
         call("rf_status")
+
+
+def test_rf_echo_only_writes_fixture_characteristic():
+    with pytest.raises(ToolError, match="echo UUID"):
+        call("rf_ble_echo", name="BP-Pi4", uuid="2a19", value_b64="YQ==")
+    with pytest.raises(ToolError, match="echo bytes"):
+        call("rf_ble_echo", name="BP-Pi4", uuid="8d1fa002-1832-4ea6-9eb2-17c7529025db", value_b64="")

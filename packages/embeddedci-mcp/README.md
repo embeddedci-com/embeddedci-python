@@ -428,7 +428,7 @@ server's device lease, the one the web app and other runs see.
 | `rf_wifi_scan` | Passively scan the dedicated test interface. | `ssid`, `channel`, `timeout` |
 | `rf_ble_scan` | Scan allowed BLE devices under a temporary lease. | `name`, `timeout` |
 | `rf_ble_discover` | Connect to the named DUT and list its GATT services. | `name` |
-| `rf_ble_echo` | Write the specified test characteristic, verify notification and readback, then disconnect. | `name`, `uuid`, `value_b64` |
+| `rf_ble_echo` | Write 1–20 bytes to the BenchPod echo fixture (UUID 8d1fa002-1832-4ea6-9eb2-17c7529025db), verify notification and readback, then disconnect. | `name`, `uuid`, `value_b64` |
 | `vision_status` | Version, calibration, camera lock, actuators, lease, capabilities, with warnings. | none |
 | `vision_look` | The screen as an image (an image content block), or what the camera sees; a `region` zooms in at full sensor resolution. | `space=screen`, `overlay`, `region` |
 | `vision_ocr` | All text on the screen or in a region, in reading order, with boxes. | `region`, `zoom` |
