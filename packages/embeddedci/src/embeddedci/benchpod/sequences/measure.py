@@ -80,11 +80,20 @@ class CaptureSpec:
         baud = opts.get("baud", int(names.get("uart_baud", "115200")))
         parity = opts.get("parity", getattr(wiring, "uart_parity", "none"))
         stop = opts.get("stop_bits", getattr(wiring, "uart_stop_bits", 1))
-        if not isinstance(baud, int) or isinstance(baud, bool) or baud <= 0 or baud * 2 > (self.rate_hz or 12000000):
-            raise ValueError("capture uart needs a positive integer baud and at least two samples per bit")
+        if not isinstance(baud, int) or isinstance(baud, bool) or baud <= 0:
+            raise ValueError("capture uart needs a positive integer baud")
+        # Match the firmware's nearest integer divider of the 24 MHz FPGA clock.
+        # A requested rate just above 2x baud can round below the decoder's floor.
+        rate = self.uart_rate(baud)
+        if rate <= 0 or 2 * baud * max(2, int(24_000_000 / rate + 0.5)) > 24_000_000:
+            raise ValueError("capture uart needs at least two samples per bit after LA clock rounding")
         if parity not in ("none", "even", "odd") or isinstance(stop, bool) or stop not in (1, 2):
             raise ValueError("capture uart expects none/even/odd parity and 1 or 2 stop bits")
         return {"rx": rx, "baud": baud, "parity": parity, "stop_bits": stop}
+
+    def uart_rate(self, baud: int) -> int:
+        """Pin the rate for UART. The generic auto planner can slow down to fit a long window."""
+        return int(self.rate_hz) if self.rate_hz is not None else min(12_000_000, max(367, 8 * baud))
 
     def to_option(self, la_default: Sequence[int]) -> Dict[str, Any]:
         """The pod's ``capture`` object."""

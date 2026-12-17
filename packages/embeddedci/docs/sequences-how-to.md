@@ -864,7 +864,9 @@ t0. Each log entry starts at its first byte and retains the newline or trailing 
 line. `uart_frames()` gives individual bytes and framing errors in microseconds from t0.
 The SDK decodes the FPGA waveform after the run, so `bp.uart.wait_for` can use the same
 RX line. Its event time is when the pod saw a match. The capture records the bits on
-the pin. Use a sample rate well above the baud rate and check the available window.
+the pin. UART requests default to eight times the baud rate, within the LA limits.
+The pod rounds to a clock divider and truncates a long window instead of slowing the
+sampling rate. Explicit rates must still give at least two samples per bit after rounding.
 At 1 MS/s a 115200 baud line has about 8.7 samples per bit and fits about 2.1 seconds.
 USB serial and continuous console sessions use separate APIs.
 

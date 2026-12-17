@@ -270,7 +270,7 @@ def test_shared_uart_and_supply_clock(with_plan, monkeypatch):
                "stats": {"supply": "5v", "run_id": 1, "start_us": -200, "n": 2}}
     monkeypatch.setattr(bp, "_power_profile_chunks", chunks)
     r = boot(bp)
-    assert pod.capture_requests == [{"la": ["LA3", "LA8"], "power": "5v"}]
+    assert pod.capture_requests == [{"la": ["LA3", "LA8"], "power": "5v", "rate_hz": 800000}]
     for cap in (r.capture, type(r.capture).from_saved(r.capture.to_saved())):
         lines = cap.uart_log()
         assert [line for _, line in lines] == [b"A\n", b"B"]
@@ -316,6 +316,8 @@ def test_bad_supply_readback_preserves_logic_trace(with_plan, monkeypatch, run_i
 
 
 def test_capture_meter_and_uart_validation():
+    with pytest.raises(ValueError, match="clock rounding"):
+        seq_core.parse_capture({"uart": {"rx": 4, "baud": 4500000}, "rate": 9000000}).uart_settings({}, None)
     with pytest.raises(ValueError, match="metered"):
         on_pod(capture={"power": "3v3"})
     with pytest.raises(ValueError, match="uart_rx"):

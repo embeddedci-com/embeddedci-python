@@ -1316,6 +1316,8 @@ def _read_capture(bp: Any, result: SequenceResult) -> None:
     from ..capture import read_run_capture
 
     cap = result.capture
+    if cap is not None and cap.uart and cap.la_samples and (cap.la_rate_hz or 0) < 2 * cap.uart["baud"]:
+        result.faults.append(SequenceFault(category="capture", message="UART trace has fewer than two samples per bit"))
     if cap is not None and result.options.get("capture", {}).get("power"):
         from ..power import PowerProfile
 
@@ -1567,6 +1569,7 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
         opts["capture"] = _capture_option(capture, plan, names, opts)
         if uart:
             # All LA channels are recorded. Include RX even for an ADC-only selection.
+            opts["capture"]["rate_hz"] = capture.uart_rate(uart["baud"])
             channels = opts["capture"].setdefault("la", [])
             pin = f"LA{uart['rx']}"
             if pin not in channels and not any(names.get(ch) == pin for ch in channels):
