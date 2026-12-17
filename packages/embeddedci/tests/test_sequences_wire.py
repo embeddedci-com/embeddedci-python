@@ -90,6 +90,24 @@ def test_async_run_polls_until_done_and_aborts_on_interrupt(monkeypatch):
     assert pod.aborted == [2]                    # stopped on the pod, so `finally` runs there
 
 
+@pytest.mark.parametrize("length,heartbeat,callback,expected", [
+    (0.051, 2000, False, 0.071),
+    (0.051, 100, False, 0.020),
+    (0.051, 2000, True, 0.020),
+    (None, 2000, False, 0.020),
+    (3.0, 2000, False, 0.020),
+])
+def test_short_capture_poll_respects_heartbeat_and_callbacks(monkeypatch, length, heartbeat, callback, expected):
+    waits = []
+    monkeypatch.setattr(W, "_sleep", waits.append)
+    pod, bp = make(async_polls=1)
+    w = W.SequenceWire(bp)
+    w.compile("def f(bp):\n    bp.gpio(1).high()\n")
+    w.run({}, planned_s=length, options={"capture": {"la": ["LA1"]}, "link_timeout_ms": heartbeat},
+          on_poll=(lambda status: None) if callback else None)
+    assert waits == pytest.approx([expected])
+
+
 def test_async_gives_up_after_the_deadline(monkeypatch):
     t = [0.0]
     monkeypatch.setattr(W, "_clock", lambda: t[0])
