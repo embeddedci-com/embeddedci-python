@@ -247,6 +247,85 @@ def test_uart_frame(with_plan):
     assert r.steps[0].measured == pytest.approx(0.0002, abs=2e-6) and r.steps[0].measured_ok is True
 
 
+def test_shared_uart_and_supply_clock(with_plan, monkeypatch):
+    pod, _ = make(features_rev=48)
+    bp = BenchPod(transport=pod, lease=False, api_key="", api_base="",
+                  wiring=dict(WIRING, uart_rx=8, uart_baud=100000))
+
+    @on_pod(capture={"uart": True, "power": "5v"})
+    def boot(bp):
+        bp.gpio("WAKE").high()
+    with_plan(gpio(3, 1))
+    ev = [(-1, 1)]
+    for j, byte in enumerate(b"A\nB"):
+        bits = [0] + [(byte >> n) & 1 for n in range(8)] + [1]
+        ev.extend(((200 + 120 * j + 10 * k) * us, bit) for k, bit in enumerate(bits))
+    arm(pod, {8: ev, 3: [(0, 1)]})
+    pod.capture_report["power"] = "5v"
+
+    def chunks(req):
+        assert req == {"cmd": "power_profile", "action": "stop", "run_id": 1}
+        yield {"t_us": [100], "current_ua": [200], "bus_mv": [5000]}
+        yield {"t_us": [400], "current_ua": [300000], "bus_mv": [4900],
+               "stats": {"supply": "5v", "run_id": 1, "start_us": -200, "n": 2}}
+    monkeypatch.setattr(bp, "_power_profile_chunks", chunks)
+    r = boot(bp)
+    assert pod.capture_requests == [{"la": ["LA3", "LA8"], "power": "5v", "rate_hz": 800000}]
+    for cap in (r.capture, type(r.capture).from_saved(r.capture.to_saved())):
+        lines = cap.uart_log()
+        assert [line for _, line in lines] == [b"A\n", b"B"]
+        assert lines[0][0] == pytest.approx(199.5 * us)
+        t, amps, volts = cap.power_trace()
+        assert t == pytest.approx([-100 * us, 200 * us])
+        assert amps == [0.0002, 0.3] and volts == [5, 4.9]
+        cap.ppm = 100
+        assert cap.uart_log()[0][0] == pytest.approx(199.5 * us / 1.0001)
+        assert cap.power_trace()[0] == t
+
+
+def test_meter_refuses_older_firmware_before_run():
+    pod, bp = make(features_rev=47)
+
+    @on_pod(capture={"power": "external"})
+    def boot(bp):
+        bp.gpio("WAKE").high()
+
+    with pytest.raises(UnsupportedFeatureError, match="sequence_power_capture"):
+        boot(bp)
+    assert pod.runs == 0
+
+
+@pytest.mark.parametrize("run_id,n,issue", [(42, 1, "mismatched"), (1, 0, "no supply readings")])
+def test_bad_supply_readback_preserves_logic_trace(with_plan, monkeypatch, run_id, n, issue):
+    pod, bp = make(features_rev=48)
+
+    @on_pod(capture={"power": "external"})
+    def boot(bp):
+        bp.gpio("WAKE").high()
+
+    with_plan(gpio(3, 1))
+    arm(pod, {3: [(0, 1)]})
+    pod.capture_report["power"] = "external"
+    chunk = {"stats": {"supply": "external", "run_id": run_id, "n": n, "start_us": 15},
+             "t_us": [45] * n, "current_ua": [100] * n, "bus_mv": [4900] * n}
+    monkeypatch.setattr(bp, "_power_profile_chunks", lambda req: iter([chunk]))
+    with pytest.warns(BenchPodFaultWarning, match=issue):
+        r = boot(bp)
+    assert r.capture.has_la and not r.capture.read_error
+    assert (r.capture.power is None) == (run_id != 1)
+
+
+def test_capture_meter_and_uart_validation():
+    with pytest.raises(ValueError, match="clock rounding"):
+        seq_core.parse_capture({"uart": {"rx": 4, "baud": 4500000}, "rate": 9000000}).uart_settings({}, None)
+    with pytest.raises(ValueError, match="metered"):
+        on_pod(capture={"power": "3v3"})
+    with pytest.raises(ValueError, match="uart_rx"):
+        seq_core.parse_capture({"uart": True}).uart_settings({}, None)
+    with pytest.raises(ValueError, match="samples per bit"):
+        seq_core.parse_capture({"uart": {"rx": 4}, "rate": 100000}).uart_settings({}, None)
+
+
 # -- analog --------------------------------------------------------------------------------------
 
 def test_dac_step_crosses_fifty_percent(with_plan):

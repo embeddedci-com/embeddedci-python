@@ -1,5 +1,9 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- Decode UART and align DUT supply readings with measured `@on_pod` runs. Saved runs retain both traces. Supply capture requires firmware feature `sequence_power_capture`.
+
 ## 4.1.6
 
 - Keep timeline pushes in order over TCP and pace USB batches when the pod has enough queued work.

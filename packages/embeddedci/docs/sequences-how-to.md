@@ -823,6 +823,8 @@ buses it uses (the pod always records all 14 channels; the list says which ones 
 |---|---|---|
 | `la` | channels: numbers, `"LA5"` or wiring names | the channels the program drives |
 | `adc` | `True` (as routed), a source (`"ext"`, `"cal1"`, `"cal2"`, `"current_in"`) or `{"source": "ext", "rate_hz": 400000}` | no ADC |
+| `uart` | `True` for the wired RX line or `{"rx": "LA3", "baud": 115200}`. Accepts `parity` and `stop_bits` from the wiring or overrides. | off |
+| `power` | `"5v"` or `"external"` for the DUT supply monitor. Requires firmware feature `sequence_power_capture` and a direct USB or LAN connection. | off |
 | `pre` | how long before t0 the capture starts, seconds (`100 * us`) | 100 us |
 | `post` | how long after the body's last step it goes on, seconds (`1 * ms`) | 1 ms |
 | `rate` | the LA sample rate, hertz (24 MHz divided by a whole number, at most 12 MS/s) | the fastest rate whose memory holds the window |
@@ -833,6 +835,52 @@ holds the part from `pre` on and says `truncated`. The pod refuses a capture it 
 `BP0112` (`seq_capture_unavailable`, with a `reason`: `rate`, `memory`, `bandwidth`, `engine`,
 `gateware` or `board`, and the fix); nothing ran. A body step that needs the capture engine
 (`adc_read`, `adc_range`) cannot run in the body of a captured run.
+
+### UART and supply current on the same timeline
+
+To inspect a boot, connect the DUT TX to the pin named `uart_rx` in the wiring profile.
+In this example the pod already supplies the target and the test fixture controls reset.
+Start the boot during the observation window. Capturing a rail does not switch it on.
+
+```python
+from embeddedci.benchpod import on_pod, sleep, ms
+
+@on_pod(capture={"uart": True, "power": "5v", "rate": 1_000_000, "pre": 20 * ms})
+def observe(bp):
+    sleep(500 * ms)
+    bp.ping()
+
+def test_boot(benchpod):
+    cap = observe(benchpod).capture
+    assert not cap.truncated and not cap.read_error
+    assert cap.power and cap.power.samples and not cap.power.truncated
+    t, amps, volts = cap.power_trace()
+    for when, line in cap.uart_log():
+        print(when, line)
+```
+
+Both methods return times in seconds from the start of the body. Negative values precede
+t0. Each log entry starts at its first byte and retains the newline or trailing partial
+line. `uart_frames()` gives individual bytes and framing errors in microseconds from t0.
+The SDK decodes the FPGA waveform after the run, so `bp.uart.wait_for` can use the same
+RX line. Its event time is when the pod saw a match. The capture records the bits on
+the pin. UART requests default to eight times the baud rate, within the LA limits.
+The pod rounds to a clock divider and truncates a long window instead of slowing the
+sampling rate. Explicit rates must still give at least two samples per bit after rounding.
+At 1 MS/s a 115200 baud line has about 8.7 samples per bit and fits about 2.1 seconds.
+USB serial and continuous console sessions use separate APIs.
+
+`cap.power` is a normal `PowerProfile` with its own relative timestamps. `power_trace()`
+aligns them to t0 without applying the FPGA frequency correction. The pod targets 200 Hz
+and keeps up to 2048 individual readings. Supply samples are taken only during executor
+yields. Dense steps, short waits and safety handling can leave gaps. Compare adjacent
+timestamps before attributing a current change to a log line. Each point timestamps the
+shunt register read and carries the most recent voltage, typically refreshed every 10 ms.
+The monitor averages over its conversion period. A short spike may be missed.
+
+An empty, truncated or mismatched profile raises a capture fault (a warning by default).
+A partial profile remains available. Finish reading any standalone power profile before
+the run. The saved sequence includes the UART settings and power samples.
 
 ### What a step gets
 

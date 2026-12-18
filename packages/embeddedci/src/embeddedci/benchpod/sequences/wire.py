@@ -660,6 +660,13 @@ class SequenceWire:
             raise BenchPodError(f"sequence run answered neither a result nor a run_id: {reply!r}")
         deadline = _clock() + (timeout_s or DEFAULT_TIMEOUT_S) + POLL_GRACE_S
         wait = POLL_FIRST_S
+        # USB traffic during a dense capture can cost a 41 us GPIO step its
+        # arm deadline. Keep the immediate status check, then let a short
+        # capture finish before polling again. Allow one interval for setup.
+        # Preserve callback cadence and the link heartbeat budget.
+        if (on_poll is None and (options or {}).get("capture") and planned_s is not None
+                and POLL_FIRST_S <= planned_s and planned_s + POLL_FIRST_S <= min(0.1, poll_max)):
+            wait = planned_s + POLL_FIRST_S
         try:
             while True:
                 st = self.status(run_id)
