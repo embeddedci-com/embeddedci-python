@@ -70,10 +70,19 @@ def test_board_strap_reads_as_rev3_or_later(v3):
     # R164 over R163 10 k from +3V3: 1 k ~3.0 V (v3), 2.2 k ~2.7 V (v3r2). Near a bucket edge means
     # a wrong part or a bad joint.
     bands = {"v3": (2900, 3250), "v3r2": (2550, 2849)}
-    assert status["board_rev"] in bands, status
-    low, high = bands[status["board_rev"]]
-    strap = v3.diag().get("board_rev_mv")   # in diag from firmware 3.10.9, in status before
-    assert strap is not None and low <= strap <= high, (strap, status)
+    diag = v3.diag()
+    strap = diag["board_rev_mv"]
+    if status["board_rev"] == "v4":
+        # PA3 and PF12 are dividers. Use the firmware's per-mille bands.
+        vdda = diag["vdda_mv"]
+        assert vdda > 0
+        assert 950 <= (strap * 1000 + vdda // 2) // vdda <= 995, (strap, vdda)
+        second = diag["board_rev2_mv"]
+        assert 400 <= (second * 1000 + vdda // 2) // vdda <= 600, (second, vdda)
+    else:
+        assert status["board_rev"] in bands, status
+        low, high = bands[status["board_rev"]]
+        assert low <= strap <= high, (strap, status)
     caps = v3.refresh_capabilities()
     assert caps.board_rev == status["board_rev"] and caps.nrst_pin and caps.usb_cc, caps
 

@@ -89,6 +89,11 @@ def test_status_and_typed_state(connected):
     assert [w for w in connected["warnings"] if "default USB power" not in w] == []
     assert "supplies" in call("power_status")
     channels = call("pull_status")["channels"]
+    if connected["firmware"].get("board_rev") == "v4":
+        assert [c["supported"] for c in channels] == [["up", "down"]] * 14
+        for c in channels:
+            assert c["direction"] in (c["supported"] if c["enabled"] else [None])
+        return
     assert [c["direction"] for c in channels] == ["up"] * 6 + ["down"] * 2 + [None] * 6
     assert [c["supported"] for c in channels] == [["up"]] * 6 + [["down"]] * 2 + [[]] * 6
 
@@ -164,7 +169,7 @@ def test_digital_board_refuses_the_analog_tools(connected):
     assert not connected["capabilities"].get("scope")
     for tool, args in (("dac_output", {"path": "5v", "volts": 1.0}), ("adc_read", {"source": "cal1"}),
                        ("current_out", {"current": 0.012}), ("capture_adc", {"samples": 1024})):
-        with pytest.raises(ToolError, match=r"UnsupportedFeatureError: .*digital-only board"):
+        with pytest.raises(ToolError, match=r"UnsupportedFeatureError: .*(?:BP0046|digital-only board)"):
             call(tool, **args)
     call("dac_stop")  # the cleanup every agent runs still works
     assert "supplies" in call("power_status")

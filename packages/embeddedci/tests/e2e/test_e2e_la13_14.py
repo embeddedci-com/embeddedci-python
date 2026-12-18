@@ -55,7 +55,11 @@ def test_pin_table_lists_all_fourteen_channels(pod, fourteen):
     pins = {p.la: p for p in pod.la_pins()}
     assert sorted(pins) == list(range(1, 15))
     for la in (13, 14):
-        assert pins[la].function == "none" and pins[la].pull is None   # LA9-LA14 have no resistor
+        assert pins[la].function == "none"
+        if pod.supports("la_pull_strength"):
+            assert pins[la].pull_dirs == ("up", "down")
+        else:
+            assert pins[la].pull is None
     assert set(pod.pin_levels()) == set(range(1, 15))
 
 
