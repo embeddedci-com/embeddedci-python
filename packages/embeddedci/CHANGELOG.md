@@ -1,10 +1,11 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.2.0
 
-- Run NB-IoT test-SIM authentication and UDP over the optional IQ simulation backend.
-- Preview NB-IoT attach, rejection and UDP tests on the RF agent simulator.
-- Inspect synthetic SC16 captures, power, spectrum and the active image.
+- Connect to BenchPod RF over the LAN or through EmbeddedCI with RF("embeddedci:radio-lab", lease="test").
+- Discover radios and test Wi-Fi and Bluetooth LE under one renewable reservation.
+- Test NB-IoT attach, SIM authentication, rejection and UDP echo in software. Choose the IQ simulator for signal processing or the scripted simulator for quick checks.
+- Measure power and spectrum from simulated SC16 samples. Cellular hardware support is still in development.
 
 ## 4.1.6
 

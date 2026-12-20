@@ -61,7 +61,7 @@ def register(mcp):
 
     @mcp.tool(annotations=ToolAnnotations(title="Test simulated NB-IoT attach", openWorldHint=False, readOnlyHint=False, destructiveHint=False))
     def rf_nbiot_iq(profile: str = "lab-echo") -> dict[str, Any]:
-        """Run a simulated IQ attach and verify a fixed UDP echo or report rejection. No RF transmission."""
+        """Simulate NB-IoT with IQ samples. Use lab-echo for a valid SIM and UDP echo, lab-bad-sim for failed authentication or lab-reject for an unknown subscriber. No RF transmission."""
         if profile not in ("lab-echo", "lab-reject", "lab-bad-sim"):
             raise ValueError("expected a lab profile")
         with _client(lease="mcp/nbiot") as client:
