@@ -424,7 +424,9 @@ server's device lease, the one the web app and other runs see.
 | `vision_cloud_boards` | The AI Vision boards on embeddedci.com, online or not, with the `connection` to pass to `vision_connect`. | none |
 | `vision_connect` | Open the AI Vision connection (a LAN address, `discover` or `embeddedci:<name>`; closing a previous one) and report its status. | `connection`, `token`, `lease_as` |
 | `vision_disconnect` | Close the connection and release its lease. | none |
-| `rf_status` | Inspect the RF agent configured via RF_CONNECTION, RF_TOKEN and RF_CA_FILE. | none |
+| `rf_status` | Inspect the agent selected by RF_CONNECTION. Use `embeddedci:<name>` with CLI login or BENCHPOD_API_KEY, or a LAN origin with RF_TOKEN and RF_CA_FILE. | none |
+| `rf_nbiot_iq` | Run a simulated NB-IoT attach and check the UDP echo or rejection timeline. | `profile=lab-echo` |
+| `rf_iq_power` | Measure a synthetic IQ tone in dBFS. | none |
 | `rf_wifi_scan` | Passively scan the dedicated test interface. | `ssid`, `channel`, `timeout` |
 | `rf_ble_scan` | Scan allowed BLE devices under a temporary lease. | `name`, `timeout` |
 | `rf_ble_discover` | Connect to the named DUT and list its GATT services. | `name` |

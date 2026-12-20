@@ -1,5 +1,12 @@
 # Changelog — `embeddedci`
 
+## 4.2.0
+
+- Connect to BenchPod RF over the LAN or through EmbeddedCI with RF("embeddedci:radio-lab", lease="test").
+- Discover radios and test Wi-Fi and Bluetooth LE under one renewable reservation.
+- Test NB-IoT attach, SIM authentication, rejection and UDP echo in software. Choose the IQ simulator for signal processing or the scripted simulator for quick checks.
+- Measure power and spectrum from simulated SC16 samples. Cellular hardware support is still in development.
+
 ## 4.1.6
 
 - Keep timeline pushes in order over TCP and pace USB batches when the pod has enough queued work.

@@ -1,5 +1,11 @@
 # Changelog — `embeddedci-mcp`
 
+## 4.2.0
+
+- Add BenchPod RF inventory, Wi-Fi and Bluetooth LE scans, GATT discovery and echo verification.
+- Run simulated NB-IoT attach tests and measure a synthetic IQ tone. Set RF_CONNECTION to the same local or EmbeddedCI connection used by the Python SDK.
+- Require EmbeddedCI SDK 4.2.0 for RF support.
+
 ## 4.1.2
 
 - Honor explicit heartbeats for short sequences and explain how to check the outcome after a timeout.

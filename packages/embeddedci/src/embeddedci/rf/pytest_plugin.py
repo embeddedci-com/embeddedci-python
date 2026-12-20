@@ -8,7 +8,7 @@ from .client import ENV_CONNECTION, ENV_TOKEN, RF
 
 def pytest_addoption(parser):
     group = parser.getgroup("rf", "EmbeddedCI RF options")
-    group.addoption("--rf", help=f"RF agent host, URL or discover ({ENV_CONNECTION})")
+    group.addoption("--rf", help=f"RF agent host, URL, embeddedci:<name> or discover ({ENV_CONNECTION})")
     group.addoption("--rf-token", help=f"RF API token (prefer {ENV_TOKEN})")
     group.addoption("--rf-lease", default="pytest", help="Lease name for this session, empty for inventory only")
     parser.addini("rf", "Default RF connection", default="")
