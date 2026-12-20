@@ -34,9 +34,12 @@ def server(tmp_path):
     origin = "http://" + address
     token = tmp_path / "token"
     token.write_text("secret")
-    proc = subprocess.Popen([binary, "-sim", "-listen", address, "-token-file", str(token)])
+    command = [binary, "-sim", "-listen", address, "-token-file", str(token)]
+    if os.environ.get("RF_IQ_PYTHON"):
+        command.extend(["-iq-python", os.environ["RF_IQ_PYTHON"]])
+    proc = subprocess.Popen(command)
     try:
-        for _ in range(60):
+        for _ in range(350 if os.environ.get("RF_IQ_PYTHON") else 60):
             try:
                 with RF(origin, token="secret") as client:
                     client.status()
@@ -215,3 +218,47 @@ def test_sc16_spectrum():
     freq, power = IQCapture(1000, 400, 4, 32768, True, data).spectrum()
     assert freq[power.index(max(power))] == 1100
     assert max(power) == pytest.approx(-6.0206)
+
+
+@pytest.mark.skipif(not os.environ.get("RF_IQ_PYTHON"), reason="requires IQ simulator")
+def test_iq_session(server):
+    from embeddedci.rf import AttachRejected, RFError
+
+    with RF(server, token="secret", lease="iq-sdk", lease_ttl_s=3) as rf:
+        assert rf.has("nbiot.iq")
+        nb = rf.nbiot()
+        with nb.cell(profile="lab-echo", backend="iq", timeout=60) as cell:
+            ue = cell.wait_attached(device="dut-a")
+            assert ue.authenticated and ue.ipv4 == "10.23.0.2"
+            assert cell.backend == "iq"
+            steps = [e["data"]["type"] for e in cell.events()]
+            assert steps == ["msg3", "attach_request", "challenge", "authenticated",
+                             "attach_accept", "attached"]
+            before = cell.status()["subframes"]
+            assert before > 0
+            for payload in (bytes.fromhex("0866"), bytes(range(256)) * 2, b""):
+                cell.simulate_udp(device=ue.device, payload=payload)
+                packet = cell.recv_udp(device=ue.device)
+                reply = cell.wait_echo(device=ue.device)
+                assert packet.payload == reply.payload == payload
+                assert packet.source_ip == ue.ipv4 == reply.destination_ip
+                assert packet.destination_port == reply.source_port == 7
+                assert packet.seq < reply.seq
+            cell.send_udp(device=ue.device, payload=b"ack")
+            assert cell.recv_udp(device=ue.device, direction="downlink").payload == b"ack"
+            assert cell.status()["subframes"] > before
+            cell.disconnect(device=ue.device)
+            assert not cell.wait_detached(device=ue.device).authenticated
+        for profile, reason, cause in (("lab-bad-sim", "authentication_failed", None),
+                                       ("lab-reject", "unknown_subscriber", 2)):
+            with nb.cell(profile=profile, backend="iq", timeout=60) as cell:
+                with pytest.raises(AttachRejected) as exc:
+                    cell.wait_attached(device="dut-a")
+                assert (exc.value.reason, exc.value.cause) == (reason, cause)
+                ue = cell.wait_rejected(device="dut-a")
+                assert not ue.authenticated and ue.ipv4 is None
+                steps = [e["data"]["type"] for e in cell.events()]
+                assert ("challenge" in steps) == (cause is None)
+                assert "authenticated" not in steps
+                with pytest.raises(RFError, match="no active bearer"):
+                    cell.simulate_udp(device=ue.device, payload=b"denied")

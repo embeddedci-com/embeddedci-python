@@ -18,7 +18,9 @@ class AttachRejected(RFError):
     def __init__(self, device: CellDevice):
         self.device = device
         self.cause = device.cause
-        super().__init__(f"attach rejected for {device.device}, cause {device.cause}",
+        self.reason = device.reason
+        detail = f"cause {device.cause}" if device.cause is not None else device.reason
+        super().__init__(f"attach rejected for {device.device}, {detail}",
                          "attach_rejected", device.raw)
 
 
@@ -32,6 +34,10 @@ class CellDevice:
     bearer: int | None
     cause: int | None
     raw: dict = field(repr=False)
+
+    @property
+    def reason(self) -> str | None:
+        return self.raw.get("reason")
 
 
 @dataclass(frozen=True)
@@ -83,13 +89,15 @@ class _Radio:
 
 
 class NBIoT(_Radio):
-    def cell(self, *, profile: str, backend: Literal["sim", "conducted"],
+    def cell(self, *, profile: str, backend: Literal["sim", "iq", "conducted"],
              timeout: float = 10) -> Cell:
-        """Start a leased, scoped cell. The preview agent only supports sim."""
+        """Start a leased, scoped cell. IQ waits for a protocol outcome."""
         _ms(timeout)
-        if backend not in ("sim", "conducted"):
-            raise ValueError("select sim or conducted explicitly")
+        if backend not in ("sim", "iq", "conducted"):
+            raise ValueError("select sim, iq or conducted explicitly")
         self._require("nbiot." + backend)
+        if backend == "iq" and profile not in ("lab-echo", "lab-reject", "lab-bad-sim"):
+            raise ValueError("expected lab-echo, lab-reject or lab-bad-sim")
         if backend == "sim" and profile not in ("lab-echo", "lab-reject"):
             raise ValueError("expected lab-echo or lab-reject")
         path = self.path + "/nbiot/cells"
@@ -216,11 +224,12 @@ class Cell:
         if not isinstance(payload, bytes) or len(payload) > 512 or type(port) is not int or port != 7:
             raise ValueError("expected up to 512 bytes and lab port 7")
         return self.rf._call(self.path + route, {"device": _id(device), "port": port,
-                             "payload": base64.b64encode(payload).decode("ascii")})["sent"]
+                             "payload": base64.b64encode(payload).decode("ascii")},
+                             timeout=90 if self.backend == "iq" else None)["sent"]
 
     def simulate_udp(self, *, device: str, payload: bytes, port: int = 7) -> int:
         """Inject an uplink from the synthetic UE."""
-        if self.backend != "sim":
+        if self.backend not in ("sim", "iq"):
             raise UnsupportedCapability("simulation only")
         return self._send("/sim/send", device, payload, port)
 
@@ -232,7 +241,7 @@ class Cell:
                  direction: Literal["uplink", "echo", "downlink"] = "uplink") -> Datagram:
         if type(port) is not int or port != 7 or direction not in ("uplink", "echo", "downlink"):
             raise ValueError("invalid lab port or direction")
-        if direction != "uplink" and self.backend != "sim":
+        if direction != "uplink" and self.backend not in ("sim", "iq"):
             raise UnsupportedCapability("only a simulated UE reports delivery")
         query = {"device": _id(device), "port": port, "direction": direction}
 

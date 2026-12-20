@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Run NB-IoT test-SIM authentication and UDP over the optional IQ simulation backend.
 - Preview NB-IoT attach, rejection and UDP tests on the RF agent simulator.
 - Inspect synthetic SC16 captures, power, spectrum and the active image.
 
