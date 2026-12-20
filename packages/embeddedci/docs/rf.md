@@ -188,3 +188,29 @@ an authentication failure after the challenge. AttachRejected.reason
 distinguishes them even when no numeric cause exists. The simulation
 assumes cell configuration and ideal timing. It does not establish real
 modem compatibility, RF performance or real-time scheduling.
+
+## Registered RF agents
+
+Set `RF_CONNECTION=embeddedci:radio-lab` to use the same target from Python,
+pytest and MCP. Run `benchpod login` or set `BENCHPOD_API_KEY` to an API key
+with the **Control RF** scope. GitHub Actions can use the same OIDC exchange
+as BenchPod with the agent allowed for that repository. No LAN token is sent.
+The RF server routes and a paired agent are required.
+
+```python
+from embeddedci.rf import RF
+
+with RF("embeddedci:radio-lab", lease="udp-smoke", lease_wait=10) as rf:
+    assert rf.has("nbiot.iq")
+    with rf.nbiot().cell(profile="lab-echo", backend="iq", timeout=60) as cell:
+        ue = cell.wait_attached(device="dut-a")
+        assert ue.authenticated
+        cell.simulate_udp(device=ue.device, payload=b"hello")
+        assert cell.wait_echo(device=ue.device).payload == b"hello"
+```
+
+Use `lab-bad-sim` to exercise authentication failure and `lab-reject` for
+an unknown subscriber. The simulated subscribers, IP bearer and IQ samples
+stay in software. The MCP tools `rf_nbiot_iq` and `rf_iq_power` return test
+results without exporting packet contents. The power tool measures a separate
+synthetic tone in dBFS.

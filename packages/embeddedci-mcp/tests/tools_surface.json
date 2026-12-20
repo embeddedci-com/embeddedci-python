@@ -4982,6 +4982,35 @@
       "type": "object"
     }
   },
+  "rf_iq_power": {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Measure simulated IQ power"
+    },
+    "input": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "rf_nbiot_iq": {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Test simulated NB-IoT attach"
+    },
+    "input": {
+      "properties": {
+        "profile": {
+          "default": "lab-echo",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
   "rf_status": {
     "annotations": {
       "openWorldHint": false,

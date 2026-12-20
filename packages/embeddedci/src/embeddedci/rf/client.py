@@ -1,4 +1,4 @@
-"""Synchronous EmbeddedCI RF v1 client. No requests are retried implicitly."""
+"""Synchronous EmbeddedCI RF v1 client. Only a refused cloud credential is refreshed once."""
 from __future__ import annotations
 
 import base64
@@ -130,17 +130,38 @@ class RF:
 
     def __init__(self, connection: str | None = None, *, token: str | None = None,
                  timeout: float = 30.0, lease: str | None = None, lease_ttl_s: int = 300,
-                 lease_wait: float = 0.0, ca_file=None, ttl: int | None = None):
-        self.url = resolve_connection(connection)
-        token = token if token is not None else os.getenv(ENV_TOKEN)
-        if not token:
-            raise AuthError("RF token required")
+                 lease_wait: float = 0.0, ca_file=None, ttl: int | None = None,
+                 api_base: str | None = None, api_key: str | None = None,
+                 cloud_token: str | None = None, cloud_user_token=None):
+        from embeddedci import _agent_cloud as cloud
+
+        conn = connection if connection is not None else os.getenv(ENV_CONNECTION)
+        self.cloud_name = cloud.cloud_name(conn)
+        if (conn or "").strip().lower().startswith(cloud.CLOUD_PREFIX) and (
+                self.cloud_name in (None, ".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", self.cloud_name or "")):
+            raise ValueError("invalid RF cloud device name")
+        self._cloud = None
+        if self.cloud_name:
+            base = cloud.resolve_api_base(api_base)
+            parsed = urllib.parse.urlsplit(base)
+            if (parsed.username is not None or not parsed.hostname or parsed.query or parsed.fragment
+                    or parsed.path or not (parsed.scheme == "https" or
+                    parsed.scheme == "http" and ipaddress.ip_address(parsed.hostname).is_loopback)):
+                raise ValueError("expected HTTPS API origin or HTTP loopback")
+            self._cloud = cloud.CloudSession(base, api_key=api_key, token=cloud_token, user_token=cloud_user_token)
+            self.url = base + "/api/cloud/rf/" + urllib.parse.quote(self.cloud_name, safe="")
+            token = None
+        else:
+            self.url = resolve_connection(connection)
+            token = token if token is not None else os.getenv(ENV_TOKEN)
+            if not token:
+                raise AuthError("RF token required")
         self.timeout = timeout
         self.origin = self.url
         self._held = None
         self._opener = urllib.request.build_opener(
             _NoRedirect(), urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca_file or os.getenv(ENV_CA_FILE))))
+            urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca_file or (None if self._cloud else os.getenv(ENV_CA_FILE)))))
         self._token = token
         self._lease = None
         self._lost = None
@@ -150,16 +171,24 @@ class RF:
         if lease:
             self.acquire_lease(lease, ttl_s=lease_ttl_s if ttl is None else ttl, wait=lease_wait)
 
-    def _call(self, path, body=None, method=None, *, timeout=None, cleanup=False):
+    def _call(self, path, body=None, method=None, *, timeout=None, cleanup=False, refreshed=False):
         if self._closed:
             raise LeaseError("RF client closed")
         if self._lost and not cleanup:
             raise LeaseError("RF lease renewal failed") from self._lost
-        headers = {"Authorization": "Bearer " + self._token, "Content-Type": "application/json"}
-        if self._lease:
-            headers["X-Lease-Id"] = self._lease
+        url = self.origin + "/api/v1" + path
+        lease_call = self._cloud and path.startswith("/lease")
+        if lease_call:
+            url = self._cloud.api_base + "/api/cloud/devices" + path + "?device=" + self.cloud_name
+        try:
+            credential = self._cloud.token() if self._cloud else self._token
+        except Exception as exc:
+            raise AuthError(f"EmbeddedCI sign-in failed: {exc}") from None
+        headers = {"Authorization": "Bearer " + credential, "Content-Type": "application/json"}
+        if self._lease and not lease_call:
+            headers["X-Benchpod-Lease" if self._cloud else "X-Lease-Id"] = self._lease
         data = None if body is None else json.dumps(body, allow_nan=False).encode()
-        request = urllib.request.Request(self.origin + "/api/v1" + path, data, headers, method=method)
+        request = urllib.request.Request(url, data, headers, method=method)
         try:
             with self._opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
                 return json.load(response)
@@ -169,6 +198,12 @@ class RF:
                     err = json.load(exc)["error"]
                 except (ValueError, KeyError, TypeError):
                     err = {}
+            if exc.code == 401 and self._cloud and not refreshed and self._cloud.invalidate():
+                return self._call(path, body, method, timeout=timeout, cleanup=cleanup, refreshed=True)
+            if not isinstance(err, dict):
+                err = {"message": str(err)}
+            if self._cloud and exc.code == 409 and lease_call:
+                raise BusyError(err.get("message", "RF busy"), "busy", status=409) from None
             code = err.get("code", "http_error")
             cls = {"wifi_auth_failed": WiFiAuthError, "bootloader_required": FirmwareError,
                    "digest_mismatch": FirmwareError, "dfu_failed": FirmwareError,
@@ -206,7 +241,16 @@ class RF:
             raise LeaseError("expected an unleased client and TTL of 3 to 86400 seconds")
         body = {"who": who, "ttl_s": ttl_s}
 
+        requested = secrets.token_hex(16)
+
         def take(timeout):
+            if self._cloud:
+                path = "/lease/renew" if self._lease else "/lease"
+                data = self._call(path, {"lease_id": requested, "ttl_seconds": ttl_s, "run_label": who},
+                                  timeout=timeout)
+                if data["lease_id"] != requested or data["ttl_seconds"] <= 0:
+                    raise LeaseError("cloud lease was not confirmed")
+                return Lease(requested, who, data["expires_at"], data["ttl_seconds"])
             data = self._call("/lease", body, timeout=timeout)
             return Lease(_id(data["lease_id"]), data["who"], data["expires"], data["ttl_s"])
 
@@ -224,9 +268,9 @@ class RF:
         self._stop.clear()
 
         def renew_loop():
-            while not self._stop.wait(ttl_s / 3):
+            while not self._stop.wait(current.ttl_s / 3):
                 try:
-                    new = take(min(ttl_s / 3, 10))
+                    new = take(min(current.ttl_s / 3, 10))
                     if new.id != current.id:
                         raise LeaseError("RF lease changed")
                     self._held = new
@@ -250,7 +294,9 @@ class RF:
             self._thread.join()
             self._thread = None
         try:
-            if self._lease:
+            if self._lease and self._cloud:
+                self._call("/lease/release", {"lease_id": self._lease}, cleanup=True)
+            elif self._lease:
                 self._call("/lease/" + self._lease, method="DELETE", cleanup=True)
         finally:
             self._lease = self._held = self._lost = None

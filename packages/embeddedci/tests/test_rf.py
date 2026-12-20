@@ -262,3 +262,38 @@ def test_iq_session(server):
                 assert "authenticated" not in steps
                 with pytest.raises(RFError, match="no active bearer"):
                     cell.simulate_udp(device=ue.device, payload=b"denied")
+
+
+def test_rf_cloud_credentials_and_lease(monkeypatch):
+    import io
+    import json
+
+    monkeypatch.setenv("RF_TOKEN", "lan-only")
+    monkeypatch.setenv("RF_CA_FILE", "/missing/lan-only")
+    calls = []
+
+    def serve(req, timeout):
+        assert req.get_header("Authorization") == "Bearer session"
+        assert not req.has_header("X-lease-id")
+        calls.append(req.full_url)
+        if req.data:
+            body = json.loads(req.data)
+            return io.BytesIO(json.dumps(dict(body, expires_at="later")).encode())
+        assert req.get_header("X-benchpod-lease") == client.lease().id
+        return io.BytesIO(b'{"backend":"simulator"}')
+
+    with RF("embeddedci:rf.test", api_base="https://example.org", cloud_token="session") as client:
+        monkeypatch.setattr(client._opener, "open", serve)
+        client.acquire_lease("test", renew=False)
+        assert client.status()["backend"] == "simulator"
+    assert calls == [
+        "https://example.org/api/cloud/devices/lease?device=rf.test",
+        "https://example.org/api/cloud/rf/rf.test/api/v1/status",
+        "https://example.org/api/cloud/devices/lease/release?device=rf.test",
+    ]
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "lab/other", "lab?x"])
+def test_rf_invalid_cloud_name(name):
+    with pytest.raises(ValueError):
+        RF("embeddedci:" + name, cloud_token="unused")
