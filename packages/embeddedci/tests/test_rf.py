@@ -273,6 +273,7 @@ def test_rf_cloud_credentials_and_lease(monkeypatch):
     calls = []
 
     def serve(req, timeout):
+        assert req.get_header("User-agent").startswith("embeddedci-python")
         assert req.get_header("Authorization") == "Bearer session"
         assert not req.has_header("X-lease-id")
         calls.append(req.full_url)

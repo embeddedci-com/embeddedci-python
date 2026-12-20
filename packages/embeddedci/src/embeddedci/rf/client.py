@@ -185,6 +185,9 @@ class RF:
         except Exception as exc:
             raise AuthError(f"EmbeddedCI sign-in failed: {exc}") from None
         headers = {"Authorization": "Bearer " + credential, "Content-Type": "application/json"}
+        if self._cloud:
+            from ..benchpod.cloud_auth import USER_AGENT
+            headers["User-Agent"] = USER_AGENT
         if self._lease and not lease_call:
             headers["X-Benchpod-Lease" if self._cloud else "X-Lease-Id"] = self._lease
         data = None if body is None else json.dumps(body, allow_nan=False).encode()
