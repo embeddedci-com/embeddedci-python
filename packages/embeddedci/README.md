@@ -17,6 +17,8 @@ can:
 * run **timed sequences** on the pod's own clock with `@on_pod` (see [Timed sequences](docs/sequences.md): tutorial, [how-to guides](docs/sequences-how-to.md), [reference](docs/sequences-reference.md), [how it works](docs/sequences-how-it-works.md))
 * check what the DUT's **screen** shows, and press its buttons, with the AI Vision board
   (`embeddedci.aivision`, see [AI Vision board](#ai-vision-board))
+* test Wi-Fi and BLE with [BenchPod RF](docs/rf.md), including a preview
+  of NB-IoT and SDR testing on a simulated radio
 
 The same test runs against a pod on your desk or a remote pod in CI.
 

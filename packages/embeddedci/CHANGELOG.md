@@ -1,5 +1,10 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- Preview NB-IoT attach, rejection and UDP tests on the RF agent simulator.
+- Inspect synthetic SC16 captures, power, spectrum and the active image.
+
 ## 4.1.6
 
 - Keep timeline pushes in order over TCP and pace USB batches when the pod has enough queued work.

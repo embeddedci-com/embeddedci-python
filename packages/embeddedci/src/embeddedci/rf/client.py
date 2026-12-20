@@ -15,6 +15,10 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .cellular import NBIoT, SDR
 
 
 ENV_CONNECTION = "RF_CONNECTION"
@@ -281,6 +285,23 @@ class RF:
             raise ValueError("expected SHA-256 hex digest")
         return self._call("/radios/" + _id(radio_id) + "/firmware/update",
                           {"sha256": sha256.lower(), "verify_only": verify_only}, timeout=95)
+
+    def _sdr_radio(self, radio_id, role):
+        radios = [r for r in self.radios(kind="sdr") if r["state"] == "available"
+                  and any(c.startswith(role + ".") for c in r["capabilities"])]
+        if radio_id is not None:
+            radios = [r for r in radios if r["id"] == _id(radio_id)]
+        return _one(radios)
+
+    def nbiot(self, radio_id: str | None = None) -> NBIoT:
+        """Select one NB-IoT endpoint on this RF agent."""
+        from .cellular import NBIoT
+        return NBIoT(self, self._sdr_radio(radio_id, "nbiot"))
+
+    def sdr(self, radio_id: str | None = None) -> SDR:
+        """Select one sample receiver on this RF agent."""
+        from .cellular import SDR
+        return SDR(self, self._sdr_radio(radio_id, "sdr"))
 
     def ble(self, radio_id="ble1"):
         return BLE(self, "/radios/" + _id(radio_id) + "/ble")

@@ -140,3 +140,78 @@ def test_firmware_contract(monkeypatch):
         monkeypatch.setattr(agent, "_call", lambda path, body, **kwargs: calls.append((path, body)))
         agent.update_firmware("A" * 64, verify_only=True)
         assert calls == [("/radios/ble1/firmware/update", {"sha256": "a" * 64, "verify_only": True})]
+
+
+def test_cellular_agent(server):
+    from embeddedci.rf import AttachRejected, UnsupportedCapability, WaitTimeout
+
+    with RF(server, token="secret", lease="cell-test") as rf:
+        assert rf.has("nbiot.sim")
+        nb = rf.nbiot()
+        sdr = rf.sdr("sdr1")
+        with pytest.raises(UnsupportedCapability):
+            nb.cell(profile="lab-echo", backend="conducted")
+        with nb.cell(profile="lab-echo", backend="sim") as cell:
+            with pytest.raises(BusyError):
+                sdr.capture(center_hz=900000000, sample_rate_hz=1920000, samples=16)
+            device = cell.wait_attached(device="dut-a")
+            assert cell.wait_for("attached")["data"]["device"] == device.device
+            assert device.authenticated and device.ipv4 == "10.23.0.2"
+            for data in (bytes(range(256)), b"", bytes(512)):
+                assert cell.simulate_udp(device=device.device, payload=data) == len(data)
+                assert cell.recv_udp(device="dut-a").payload == data
+                assert cell.wait_echo(device="dut-a").payload == data
+            cell.send_udp(device="dut-a", payload=b"ack")
+            assert cell.recv_udp(device="dut-a", direction="downlink").payload == b"ack"
+            with pytest.raises(WaitTimeout):
+                cell.recv_udp(device="dut-a", timeout=0.1)
+            assert all("payload" not in event["data"] for event in cell.events())
+            cell.disconnect(device="dut-a")
+            assert cell.wait_detached(device="dut-a").ipv4 is None
+        with pytest.raises(LeaseError):
+            cell.status()
+        with nb.cell(profile="lab-reject", backend="sim") as rejected:
+            assert rejected.wait_rejected(device="dut-a").cause == 2
+            with pytest.raises(AttachRejected) as exc:
+                rejected.wait_attached(device="dut-a")
+            assert exc.value.cause == 2
+            assert len(rejected.events()) == 2
+        assert sdr.image()["simulated"]
+        capture = sdr.capture(center_hz=900000000, sample_rate_hz=1920000, samples=64)
+        assert capture.simulated and capture.measure_power()["dbfs"] == pytest.approx(-6.0206)
+        stale = nb.cell(profile="lab-echo", backend="sim")
+        rf.release_lease()
+        rf.acquire_lease("second")
+        with pytest.raises(LeaseError):
+            stale.devices()
+        with nb.cell(profile="lab-echo", backend="sim"):
+            pass
+
+
+def test_cell_preview_offline(monkeypatch):
+    from embeddedci.rf import NotFoundError, UnsupportedCapability
+
+    with RF("test.local", token="secret") as rf:
+        def inventory(kind):
+            return [{"id": name, "kind": kind, "state": "available",
+                     "capabilities": ["sdr.capture", "nbiot.sim"]} for name in ("a", "b")]
+        monkeypatch.setattr(rf, "radios", inventory)
+        with pytest.raises(NotFoundError):
+            rf.nbiot()
+        with pytest.raises(UnsupportedCapability):
+            rf.nbiot("a").cell(profile="lab-echo", backend="conducted")
+        with pytest.raises(ValueError):
+            rf.sdr("b").capture(center_hz=1, sample_rate_hz=1, samples=65537)
+        with pytest.raises(UnsupportedCapability):
+            rf.sdr("a").images()
+
+
+def test_sc16_spectrum():
+    pytest.importorskip("numpy")
+    import struct
+    from embeddedci.rf import IQCapture
+
+    data = struct.pack("<8h", 16384, 0, 0, 16384, -16384, 0, 0, -16384)
+    freq, power = IQCapture(1000, 400, 4, 32768, True, data).spectrum()
+    assert freq[power.index(max(power))] == 1100
+    assert max(power) == pytest.approx(-6.0206)

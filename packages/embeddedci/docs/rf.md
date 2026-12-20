@@ -85,3 +85,63 @@ digest without flashing. For installation, put the configured peer into USB
 DFU using its side RESET and call `rf.update_firmware(expected_sha256)` under
 a new lease. Check the running version after re-enumeration. A lost response
 may mean a transfer completed, so inspect before retrying.
+
+## NB-IoT and SDR preview (board coming soon)
+
+These tests require a matching preview agent running with `-sim`. The agent
+provides a deterministic API fixture. No waveform processing, subscriber
+authentication, physical measurement or network access takes place. The
+current Wi-Fi and BLE hardware cannot host an NB-IoT cell.
+
+Use the same RF token and lease as above. For local simulation, point
+`RF_CONNECTION` at `http://127.0.0.1:8444` and use the simulator’s token in
+`RF_TOKEN`. Save the tests below in `test_cell.py` and run
+`python -m pytest -q test_cell.py`.
+
+```python
+def test_echo(rf):
+    assert rf.has("nbiot.sim")
+    with rf.nbiot().cell(profile="lab-echo", backend="sim") as cell:
+        ue = cell.wait_attached(device="dut-a", timeout=5)
+        assert ue.authenticated and ue.apn == "lab"
+        cell.simulate_udp(device=ue.device, payload=b"reading")
+        uplink = cell.recv_udp(device=ue.device)
+        assert uplink.source_ip == ue.ipv4
+        assert uplink.payload == b"reading"
+        assert cell.wait_echo(device=ue.device).payload == uplink.payload
+
+
+def test_rejection(rf):
+    with rf.nbiot().cell(profile="lab-reject", backend="sim") as cell:
+        assert cell.wait_rejected(device="dut-a").cause == 2
+
+
+def test_power(rf):
+    capture = rf.sdr().capture(center_hz=900_000_000, sample_rate_hz=1_920_000, samples=1024)
+    assert capture.simulated
+    assert -6.1 < capture.measure_power()["dbfs"] < -6.0
+```
+
+Select by ID with `rf.nbiot("sdr1")` or `rf.sdr("sdr1")` when more than one
+radio matches. The cell context starts immediately and closes on exit.
+Closing the session leaves the enclosing lease intact. A released lease
+invalidates all of its cell handles. Backend selection is mandatory and
+`conducted` is unavailable on the simulator.
+
+| Operation | Result |
+| --- | --- |
+| `cell.status()`, `cell.devices()` | Session snapshot or list of frozen CellDevice values |
+| `cell.wait_attached(device=...)` | Device, AttachRejected with cause, or WaitTimeout |
+| `cell.disconnect(device=...)`, `cell.wait_detached(device=...)` | Drop simulated bearer, then check detached state |
+| `cell.events()`, `cell.wait_for("attached")` | Session events since creation, including fast attaches. Lost history raises EventGap |
+| `cell.send_udp(device=..., payload=...)` | Queue a downlink, readable with recv_udp using direction="downlink" |
+| `sdr.images()`, `sdr.image()` | Read-only fixture inventory and active entry |
+| `capture.spectrum()` | Frequency (Hz) and bin magnitude (dBFS) lists. Requires the analysis extra |
+
+The simulated gateway uses UDP port 7 and accepts at most 512 payload bytes.
+Each direction holds 32 pending datagrams. Drain both uplink and echo queues
+before sending more. A receive consumes one datagram. A lost reply can leave
+the operation outcome unknown. Never assume it is safe to repeat a write.
+A capture is exclusive with a cell and returns 1 to 65536 single-channel
+little-endian SC16 pairs. The fixture generates a half-scale tone at one
+quarter of the sample rate above centre. There is no dBm calibration.
