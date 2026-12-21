@@ -19,12 +19,15 @@ a version) still means what it did: what it leaves out takes the default pins' v
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple, Union
 
 from .constants import PULL_TABLE, SUPPLIES, PullHw, coerce_supply, supply_efuse, warn_efuse
+
+_log = logging.getLogger(__name__)
 
 PULL_CHANNELS = tuple(PULL_TABLE)
 
@@ -393,6 +396,14 @@ class Wiring:
                 base.pop("supply", None)   # the file names its own supply
             data = {**base, **data, "version": WIRING_VERSION}
         data = dict(data)
+        raw_vref = data.get("vref")
+        if not strict and isinstance(raw_vref, str) and raw_vref.strip().lower() not in ("", "pod"):
+            # Firmware 4.0.12 to 4.0.x accepted vref "dut" in a stored profile. It is no longer a valid
+            # setting (J1 pin 21 is VREF OUT only), but a profile the pod already holds must still load:
+            # drop it, and say so (saving the profile again stores it without the key).
+            _log.warning("wiring profile from the pod has vref %r, which is no longer supported (J1 pin 21 "
+                         "is VREF OUT only): ignoring it", raw_vref)
+            del data["vref"]
         if "efuse" in data:   # the old key: 1 / 2 (or "internal" / "external"); null means not set
             raw = data.pop("efuse")
             if raw is not None:
