@@ -11,7 +11,7 @@ from typing import Any, List
 
 import pytest
 
-from embeddedci.benchpod import BenchPod, BenchPodError, Capture, Segment
+from embeddedci.benchpod import BenchPod, BenchPodError, Capture, FirmwareError, Segment
 from embeddedci.benchpod.waveforms import Waveform, WaveformLibrary
 
 _RANGE = {"min_ua": 4016, "max_ua": 20078}
@@ -35,6 +35,8 @@ class _Pod:
                 **({"analog": False} if self.digital else {})}
 
     def command(self, req: dict) -> Any:
+        if req["cmd"] == "wiring_list":   # a pod without stored profiles (not part of what is logged)
+            raise FirmwareError("unknown command", cmd="wiring_list")
         self.commands.append(req)
         if req["cmd"] == "current_out":
             return dict(_RANGE) if "ua" not in req else {"ua": max(4016, req["ua"]), "code": 0, **_RANGE}

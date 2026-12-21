@@ -1,5 +1,13 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- `set_wiring` builds the profile the pod takes: on a pod with switchable J1 pulls the pulls may use LA9-LA14 and a list means
+  pull-up, and a profile with pulls but no `la_mv` is rejected before it is sent. Needs the SDK changes listed under
+  Unreleased in the `embeddedci` changelog.
+- A profile stored on the pod with `vref: "dut"` no longer makes `wiring`, `power_on` and `save_wiring` fail; and LA tools raise a
+  clear error instead of using the wrong I/O voltage for the connection's profile.
+
 ## 4.2.0
 
 - Add BenchPod RF inventory, Wi-Fi and Bluetooth LE scans, GATT discovery and echo verification.
