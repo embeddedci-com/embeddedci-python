@@ -82,7 +82,6 @@ from .constants import (
     LA_VOLTAGES,
     LA_VOLTAGE_5V,
     PULL_DIRECTIONS,
-    PULL_TABLE,
     REPLAY_MAPPINGS,
     PullDirection,
     WAVESHAPES,
@@ -125,7 +124,7 @@ from .lowlevel import LowLevel
 from .power import PowerProfile, PowerProfileSession
 from .replay import DacHandle, Fault, ReplayHandle, normalize_fault
 from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, LoaderUpdate, MacAddresses, SigLock, Trigger
-from .wiring import Signal, Wiring
+from .wiring import Signal, Wiring, _J1Wiring
 from .state import (
     AdcRangeState,
     AdcRangeTest,
@@ -1065,7 +1064,8 @@ class BenchPod:
                 f"the pod has no wiring profile {target!r} (it has: {', '.join(names) or 'none'})",
                 cmd="wiring_get")
         data, rev = self._pod_wiring_get(str(target))
-        prof = Wiring.from_dict(data, source="pod", strict=False)
+        kind = _J1Wiring if listing.get("j1_profiles") else Wiring
+        prof = kind.from_dict(data, source="pod", strict=False)
         return replace(prof, source="pod", profile_name=str(target), profile_rev=rev)
 
     def wiring_profiles(self) -> Dict[str, Any]:
@@ -1116,6 +1116,8 @@ class BenchPod:
         no profiles: a cloud device's single profile on embeddedci.com is replaced (``name`` must
         not be given); a LAN or USB pod raises (update the firmware).
         """
+        listing = self._pod_wiring_list()
+        kind = _J1Wiring if listing and listing.get("j1_profiles") else Wiring
         if wiring is None:
             profile = self.wiring
             # What expansion() attached is what the profile stores. Nothing attached because the
@@ -1123,8 +1125,9 @@ class BenchPod:
             if self._monitors or not self.monitors_status.startswith("not attached"):
                 profile = replace(profile, monitors=self._monitor_specs())
         else:
-            profile = Wiring.coerce(wiring)
-        listing = self._pod_wiring_list()
+            profile = kind.coerce(wiring)
+        if kind is _J1Wiring and not isinstance(profile, _J1Wiring):
+            profile = _J1Wiring(**vars(profile))
         if listing is None:
             return self._save_server_wiring(profile, name)
         loaded = self._wiring.profile_name if self._wiring is not None else ""
@@ -1438,14 +1441,14 @@ class BenchPod:
         if w.pulls is None or type(self._transport).__name__ == "SerialTransport":
             return
         volts = w.la_voltage if w.la_voltage is not None else self.get_la_voltage().voltage
-        if not self._pulls_at(volts):
+        if not (isinstance(w, _J1Wiring) and volts == 5.0) and not self._pulls_at(volts):
             if volts is not None:
                 _log.warning("power_on: this firmware has no pull resistors at %g V; the profile's "
                              "pulls stay off (update the firmware)", volts)
             return
         wanted = w.pull_directions()
         auto = self._has_feature("la_pull_auto")
-        for la in PULL_TABLE:
+        for la in w._pull_table:
             if la not in wanted and auto:
                 with _classified_errors():
                     self.command({"cmd": "la_pull", "la": la, "pull": "auto"})

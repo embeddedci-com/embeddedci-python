@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple, Union
 
-from .constants import PULL_TABLE, SUPPLIES, coerce_supply, supply_efuse, warn_efuse
+from .constants import PULL_TABLE, SUPPLIES, PullHw, coerce_supply, supply_efuse, warn_efuse
 
 PULL_CHANNELS = tuple(PULL_TABLE)
 
@@ -313,6 +313,7 @@ class Wiring:
     #: Reserved for compatibility. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
     vref: Optional[str] = None
     # Powered on activation and reboot. Main target power stays explicit.
+    _pull_table = PULL_TABLE
     j1_3v3: bool = False
     j1_1v8: bool = False
     can_enabled: bool = False
@@ -494,7 +495,7 @@ class Wiring:
         if isinstance(self.pulls, Mapping):
             # the list whenever every pull is its channel's own direction: every reader takes it
             dirs = self.pull_directions()
-            if dirs and all(PULL_TABLE.get(la) and PULL_TABLE[la].default == d for la, d in dirs.items()):
+            if dirs and all(self._pull_table.get(la) and self._pull_table[la].default == d for la, d in dirs.items()):
                 out["pulls"] = sorted(dirs)
             else:
                 out["pulls"] = {str(la): d for la, d in self.pulls.items()}
@@ -570,10 +571,10 @@ class Wiring:
         out: List[str] = []
         for key in ("i2c_sda", "i2c_scl"):
             la = getattr(self, key)
-            if _is_int(la) and la >= 9:
+            if _is_int(la) and la not in self._pull_table:
                 out.append(f"{key} is on LA{la}, which has no pod pull-up; the bus needs external pull-ups")
             elif _is_int(la) and self._pull_may_be(la, "down"):
-                out.append(f"{key} is on LA{la}, which has a {PULL_TABLE[la].ohms} pull-down; keep it "
+                out.append(f"{key} is on LA{la}, which has a {self._pull_table[la].ohms} pull-down; keep it "
                            "disabled on an open-drain bus")
         if _is_int(self.uart_rx) and self._pull_may_be(self.uart_rx, "down"):
             out.append(f"uart_rx is on LA{self.uart_rx}, which has a pull-down; the UART idles high, "
@@ -587,7 +588,7 @@ class Wiring:
             return {int(la): str(d) for la, d in self.pulls.items()}
         out: Dict[int, str] = {}
         for la in self.pulls or ():
-            hw = PULL_TABLE.get(la) if _is_int(la) else None
+            hw = self._pull_table.get(la) if _is_int(la) else None
             if hw:
                 out[int(la)] = hw.default
         return out
@@ -595,7 +596,7 @@ class Wiring:
     def _pull_may_be(self, la: int, direction: str) -> bool:
         """Does LA ``la`` pull ``direction`` with this profile, or may it (``pulls`` None)?"""
         if self.pulls is None:
-            hw = PULL_TABLE.get(la)
+            hw = self._pull_table.get(la)
             return bool(hw and direction in hw.dirs)
         return self.pull_directions().get(la) == direction
 
@@ -607,7 +608,7 @@ class Wiring:
         io = f"{self.la_voltage:g} V" if self.la_voltage is not None else "not set"
         lines = [f"LA I/O {io}, target power supply {self.supply or 'not set'}"]
         for la in range(1, 15):
-            hw = PULL_TABLE.get(la)
+            hw = self._pull_table.get(la)
             bias = f"{hw.ohms} pull-{'/'.join(hw.dirs)}" if hw else "no pull"
             line = f"LA{la:<3} {pins.get(la, '-'):<12} {bias:<16} {dirs.get(la, '')}"
             lines.append(line.rstrip())
@@ -705,10 +706,10 @@ class Wiring:
                 errs.append(f"signals[{i}].description must be a string of at most 120 characters")
         if isinstance(self.pulls, Mapping):
             for la, d in self.pulls.items():
-                hw = PULL_TABLE.get(la) if _is_int(la) else None
+                hw = self._pull_table.get(la) if _is_int(la) else None
                 if not hw:
                     errs.append(f"pulls.{la}: must be an LA channel with a pull resistor "
-                                f"({_channels(PULL_CHANNELS)}), got {la!r}")
+                                f"({_channels(tuple(self._pull_table))}), got {la!r}")
                 elif d not in ("up", "down"):
                     errs.append(f"pulls.{la}: must be \"up\" or \"down\", got {d!r}")
                 elif d not in hw.dirs:
@@ -719,9 +720,9 @@ class Wiring:
                             "(e.g. {\"1\": \"up\"}) or a list of channels (e.g. [1, 2])")
             else:
                 for i, la in enumerate(self.pulls):
-                    if not (_is_int(la) and la in PULL_CHANNELS):
+                    if not (_is_int(la) and la in tuple(self._pull_table)):
                         errs.append(f"pulls[{i}] must be an LA channel with a pull resistor "
-                                    f"({_channels(PULL_CHANNELS)}), got {la!r}")
+                                    f"({_channels(tuple(self._pull_table))}), got {la!r}")
         if not isinstance(self.dut_dirs, Mapping):
             errs.append("dut_dirs must be an object of role or signal name -> direction")
         else:
@@ -777,3 +778,8 @@ def _parse_signals(value: Any, unknown: List[str]) -> List[Signal]:
                           active_low=entry.get("active_low", False),
                           description=entry.get("description", "")))
     return out
+
+
+class _J1Wiring(Wiring):
+    """The switchable pull network on a pod reporting j1_profiles."""
+    _pull_table = {la: PullHw(("up", "down"), "up", "10k") for la in range(1, 15)}

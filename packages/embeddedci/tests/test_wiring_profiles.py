@@ -289,3 +289,20 @@ def test_reconnect_never_drives_an_inactive_or_stale_voltage():
     bp.clear_default_wiring()
     bp._auto_la_voltage()
     assert not pod.la_mv
+
+
+def test_j1_profiles_use_all_channels_and_preserve_explicit_down():
+    class J1Pod(ProfilePod):
+        def command(self, req: dict) -> Any:
+            reply = super().command(req)
+            if req["cmd"] == "wiring_list":
+                reply["j1_profiles"] = True
+            return reply
+
+    pod = J1Pod({"active": {"version": 2, "la_mv": 3300, "pulls": [7, 14]}})
+    bp = BenchPod(transport=pod, lease=False)
+    assert bp.wiring.pull_directions() == {7: "up", 14: "up"}
+    bp._auto_la_voltage()
+    assert not pod.la_mv
+    bp.save_wiring({"version": 2, "la_mv": 3300, "pulls": {"7": "down", "14": "up"}}, name="draft")
+    assert json.loads(pod.profiles["draft"])["pulls"] == {"7": "down", "14": "up"}
