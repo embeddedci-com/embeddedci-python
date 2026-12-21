@@ -89,7 +89,7 @@ def test_status_and_typed_state(connected):
     assert [w for w in connected["warnings"] if "default USB power" not in w] == []
     assert "supplies" in call("power_status")
     channels = call("pull_status")["channels"]
-    if connected["firmware"].get("board_rev") == "v4":
+    if connected["firmware"].get("board_rev") in ("v4", "v4r1"):
         assert [c["supported"] for c in channels] == [["up", "down"]] * 14
         for c in channels:
             assert c["direction"] in (c["supported"] if c["enabled"] else [None])
@@ -280,7 +280,7 @@ def test_rev3_tools(connected):
     if not connected["firmware"].get("nrst_pin"):
         pytest.skip("not a rev3 pod")
     caps = connected["capabilities"]
-    assert caps["board_rev"] in ("v3", "v3r2", "v3r4", "v4") and caps["nrst_pin"] and caps["usb_cc"], caps
+    assert caps["board_rev"] in ("v3", "v3r2", "v3r4", "v4", "v4r1") and caps["nrst_pin"] and caps["usb_cc"], caps
     try:
         r = call("set_la_voltage", la_voltage=1.8)
         assert (r["voltage"], r["readback"]) == (1.8, 1.8), r
