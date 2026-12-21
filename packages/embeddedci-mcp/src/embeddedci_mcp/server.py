@@ -714,7 +714,11 @@ async def set_wiring(
         if data.get("vref") is not None:
             raise ValueError("vref must be omitted. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.")
         data.setdefault("version", 2)
-        pod.wiring = replace(Wiring.from_dict(data), profile_name=before.profile_name,
+        # The class the pod takes (a pod with switchable J1 pulls has them on LA1-LA14): an older SDK
+        # without the hook builds the plain profile and assigns it.
+        kind = getattr(pod, "_wiring_kind", None)
+        profile_cls = kind() if callable(kind) and data.get("pulls") else Wiring
+        pod.wiring = replace(profile_cls.from_dict(data), profile_name=before.profile_name,
                              profile_rev=before.profile_rev, source="dict")
         risky = any(before.to_dict().get(k) != pod.wiring.to_dict().get(k) for k in _NEVER_AUTOSAVE)
         do_save = save or (SESSION.wiring_autosave and not risky)

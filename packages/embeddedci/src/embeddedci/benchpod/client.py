@@ -415,7 +415,26 @@ class BenchPod:
             raise ValueError("pass a wiring file or profile (wiring= / BENCHPOD_WIRING) or the name of a "
                              "profile stored on the pod (wiring_profile= / BENCHPOD_WIRING_PROFILE), not both")
         self._wiring_profile = profile_name
-        self._wiring: Optional[Wiring] = Wiring.coerce(wiring) if wiring is not None else None
+        #: A profile only a J1 pod accepts (pulls on LA9-LA14), held until connect tells the pod's class.
+        self._wiring_j1_only = False
+        self._wiring: Optional[Wiring] = None
+        if wiring is not None:
+            try:
+                self._wiring = Wiring.coerce(wiring)
+            except ValueError:
+                try:
+                    self._wiring = _J1Wiring.coerce(wiring)   # valid on a pod with switchable J1 pulls
+                except ValueError:
+                    pass
+                else:
+                    self._wiring_j1_only = True
+                if self._wiring is None:
+                    raise
+        # What the caller passed when it was not a Wiring yet (a dict or a path): a pod with switchable
+        # J1 pulls parses it again with its own pull table once connected (_adopt_wiring_kind).
+        self._wiring_given: Any = wiring if wiring is not None and not isinstance(wiring, Wiring) else None
+        #: Whether the pod stores J1 profiles (``wiring_list`` says ``j1_profiles``): None = not read yet.
+        self._j1_pod: Optional[bool] = None
         self.timeout = timeout
         self._lease: Optional[DeviceLease] = None
         self._pod_lease: Optional["_pod_lease.PodLease"] = None
@@ -512,6 +531,7 @@ class BenchPod:
                         raise ValueError(f"{LA_VOLTAGE_ENV} must be 1.8 or 3.3, got {env!r}") from None
             if la_voltage is not None:
                 self.set_la_voltage(la_voltage)
+            self._adopt_wiring_kind()
             self._auto_pin_directions()
             if la_voltage is None:
                 self._auto_la_voltage()
@@ -902,14 +922,15 @@ class BenchPod:
 
     @wiring.setter
     def wiring(self, value: Union[Wiring, Mapping[str, Any], str, "os.PathLike[str]"]) -> None:
-        self._wiring = Wiring.coerce(value)
+        self._wiring = self._wiring_input(value)
+        self._wiring_given = None
         self._auto_pin_directions()
         self._sync_profile_monitors()
 
     def _resolve_wiring(self) -> Wiring:
         env = os.environ.get(WIRING_ENV, "").strip()
         if env:
-            return Wiring.load(env)
+            return self._wiring_input(env)
         pod = self._pod_wiring(self._wiring_profile or None)
         if pod is not None:
             return pod
@@ -1023,13 +1044,78 @@ class BenchPod:
             return None
         try:
             listing = _dict(cmd({"cmd": "wiring_list"}))
-            return listing if isinstance(listing.get("profiles"), list) else None
+            if not isinstance(listing.get("profiles"), list):
+                return None
+            self._j1_pod = bool(listing.get("j1_profiles"))
+            return listing
         except FirmwareError:
             return None   # a pod that refuses the listing: no stored profile to use
         except BenchPodError as exc:
             if type(self._transport).__name__ == "SerialTransport":
                 return None   # the USB console runs no JSON commands
             raise exc
+
+    def _wiring_kind(self) -> "type[Wiring]":
+        """The profile class this pod takes: :class:`_J1Wiring` (every LA channel has a switchable
+        pull resistor, up or down) on a pod that reports ``j1_profiles``, else :class:`Wiring`. Read
+        once from the pod's profile listing, then remembered."""
+        if self._j1_pod is None:
+            try:
+                self._pod_wiring_list()
+            except Exception as exc:  # noqa: BLE001 -- unknown: the plain class, asked again next time
+                _log.debug("wiring: could not tell whether the pod has J1 profiles: %s", exc)
+        return _J1Wiring if self._j1_pod else Wiring
+
+    def _as_pod_wiring(self, w: Wiring) -> Wiring:
+        """``w`` as the class the pod takes. A plain :class:`Wiring` on a J1 pod is parsed again from
+        its dict form (so every field is checked again), with a list of pulls turned into the
+        directions it meant in ``w``, which the J1 pull table would otherwise change (LA7/LA8 default
+        to pull-down on a plain profile and pull-up on a J1 one)."""
+        if not w.pulls or isinstance(w, _J1Wiring) or self._wiring_kind() is not _J1Wiring:
+            return w   # only the pull table differs: no pulls, nothing to adapt (and no read of the pod)
+        data = w.to_dict()
+        if isinstance(w.pulls, (list, tuple)):
+            data["pulls"] = {str(la): d for la, d in w.pull_directions().items()}
+        out = _J1Wiring.from_dict(data, source=w.source, strict=False)
+        return replace(out, profile_name=w.profile_name, profile_rev=w.profile_rev)
+
+    def _wiring_input(self, value: Any) -> Wiring:
+        """A profile the caller gave (a Wiring, a dict or a path) as the pod's class."""
+        if isinstance(value, Wiring):
+            return self._as_pod_wiring(value)
+        try:
+            w = Wiring.coerce(value)
+        except ValueError:
+            if self._wiring_kind() is _J1Wiring:
+                return _J1Wiring.coerce(value)   # e.g. a pull on LA9-LA14
+            raise
+        if w.pulls and self._wiring_kind() is _J1Wiring:
+            return _J1Wiring.coerce(value)
+        return w
+
+    def _adopt_wiring_kind(self) -> None:
+        """On connect: a profile the caller passed (``wiring=``) becomes the pod's class. Never fails
+        the connection over a profile the J1 rules reject: it is logged and the profile stays as given."""
+        w = self._wiring
+        if w is None or w.source == "pod":
+            return
+        if not w.pulls and not self._wiring_j1_only:
+            return   # only the pull table differs between the classes
+        if self._wiring_j1_only:
+            self._wiring_j1_only = False
+            if self._wiring_kind() is not _J1Wiring:
+                self._wiring = None
+                Wiring.coerce(self._wiring_given)   # this pod's plain rules: raises what they reject
+                return
+        try:
+            if self._wiring_kind() is not _J1Wiring or isinstance(w, _J1Wiring):
+                return
+            given = self._wiring_given
+            self._wiring = _J1Wiring.coerce(given) if given is not None else self._as_pod_wiring(w)
+        except ValueError as exc:
+            _log.warning("wiring: this pod's J1 profile rules reject the profile: %s", exc)
+        except Exception as exc:  # noqa: BLE001 -- a convenience, like the other connect steps
+            _log.debug("wiring: profile not adapted to the pod: %s", exc)
 
     def _pod_wiring_get(self, name: str) -> Tuple[Dict[str, Any], int]:
         """One profile's JSON from the pod, read in pieces; a save meanwhile starts over."""
@@ -1058,7 +1144,7 @@ class BenchPod:
         names = [str(p.get("name")) for p in listing.get("profiles") or []]
         target = name or listing.get("default")
         if not target:
-            return replace(Wiring.undefined(), source="pod")
+            return replace(self._wiring_kind().undefined(), source="pod")
         if target not in names:
             raise FirmwareError(
                 f"the pod has no wiring profile {target!r} (it has: {', '.join(names) or 'none'})",
@@ -1127,7 +1213,7 @@ class BenchPod:
         else:
             profile = kind.coerce(wiring)
         if kind is _J1Wiring and not isinstance(profile, _J1Wiring):
-            profile = _J1Wiring(**vars(profile))
+            profile = self._as_pod_wiring(profile)
         if listing is None:
             return self._save_server_wiring(profile, name)
         loaded = self._wiring.profile_name if self._wiring is not None else ""
@@ -1441,14 +1527,17 @@ class BenchPod:
         if w.pulls is None or type(self._transport).__name__ == "SerialTransport":
             return
         volts = w.la_voltage if w.la_voltage is not None else self.get_la_voltage().voltage
-        if not (isinstance(w, _J1Wiring) and volts == 5.0) and not self._pulls_at(volts):
+        # On a J1 pod every channel has a switchable pull (also at 5 V), whatever class w is.
+        j1 = isinstance(w, _J1Wiring) or self._wiring_kind() is _J1Wiring
+        if not (j1 and volts is not None and abs(volts - 5.0) < 0.05) and not self._pulls_at(volts):
             if volts is not None:
                 _log.warning("power_on: this firmware has no pull resistors at %g V; the profile's "
                              "pulls stay off (update the firmware)", volts)
             return
         wanted = w.pull_directions()
         auto = self._has_feature("la_pull_auto")
-        for la in w._pull_table:
+        table = _J1Wiring._pull_table if j1 else w._pull_table
+        for la in table:
             if la not in wanted and auto:
                 with _classified_errors():
                     self.command({"cmd": "la_pull", "la": la, "pull": "auto"})
