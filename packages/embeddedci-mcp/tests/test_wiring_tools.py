@@ -325,3 +325,14 @@ def test_power_on_with_a_profile_when_the_current_one_has_no_supply(connected, m
 
     monkeypatch.setattr(pod, "load_wiring", load_wiring)
     assert call("power_on", wiring_profile="bench")["efuse"] == 2
+
+
+def test_set_wiring_on_a_j1_pod_takes_pulls_on_every_channel(connected):
+    # A pod that reports j1_profiles: every LA channel has a switchable pull, list form means "up".
+    SESSION.require()._j1_pod = True
+    result = call("set_wiring", profile={"la_mv": 3300, "pulls": [7, 8, 11]})
+    assert result["profile"]["pulls"] == [7, 8, 11]
+    wiring = SESSION.require().wiring
+    assert wiring.pull_directions() == {7: "up", 8: "up", 11: "up"}
+    with pytest.raises(ToolError, match="la_mv"):
+        call("set_wiring", profile={"pulls": [1]})

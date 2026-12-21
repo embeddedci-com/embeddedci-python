@@ -1,5 +1,18 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- Never drive the LA pins at another I/O voltage than the wiring profile of the connection. With no voltage on the pod,
+  the SDK sets the profile's before the first LA operation (the firmware would take the pod's default profile's: a
+  `wiring_profile=` for a 1.8 V board drove 3.3 V). With another voltage on the pod, UART, capture, flash, pulls, GPIO, buses and
+  sensor emulation raise `BenchPodError` until you call `power_on()`, `set_la_voltage()` or `load_wiring()`.
+- On a pod with switchable J1 pulls (`j1_profiles`), profiles from `wiring=`, the `wiring` setter and `BENCHPOD_WIRING`
+  take pulls on LA9-LA14, a list of pulls means pull-up, and `save_wiring` keeps the directions the profile had.
+  `power_on` applies the pulls at 5 V and resets all 14 channels.
+- A profile for such a pod that lists pulls without `la_mv` raises `ValueError` ("pulls need la_mv") before it is sent.
+- A profile stored on the pod with `vref: "dut"` (accepted by firmware 4.0.12 to 4.0.x, rejected since #251) loads again:
+  the key is dropped with a warning instead of making `bp.wiring` raise.
+
 ## 4.2.0
 
 - Connect to BenchPod RF over the LAN or through EmbeddedCI with RF("embeddedci:radio-lab", lease="test").
