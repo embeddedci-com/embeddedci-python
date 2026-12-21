@@ -1098,8 +1098,8 @@ class BenchPod:
         connection loaded (:attr:`Wiring.profile_name`), else the pod's default, else ``"default"``.
         Saving to the profile this connection loaded checks that nobody saved it meanwhile and raises
         :class:`FirmwareError` ``BP0009`` when someone did, instead of overwriting their change.
-        Saving never changes which profile is the pod's default (:meth:`set_default_wiring`),
-        except that the pod's first profile becomes its default.
+        Use :meth:`set_default_wiring` to activate a saved profile. Older firmware
+        activates the first save automatically. Editing active settings can change outputs.
 
         Works over every connection (LAN, USB, cloud), signed in or not. Pods whose firmware stores
         no profiles: a cloud device's single profile on embeddedci.com is replaced (``name`` must
@@ -1144,6 +1144,7 @@ class BenchPod:
 
     def set_default_wiring(self, name: str) -> str:
         """Make the pod's profile ``name`` the default: what a connection loads when it names none.
+        On supporting firmware its J1 settings apply now and at boot.
         This connection keeps the profile it has (:meth:`load_wiring` switches)."""
         cmd = self._pod_cmd()
         if cmd is None or self._pod_wiring_list() is None:
@@ -1151,6 +1152,16 @@ class BenchPod:
                                           "(`benchpod flash-self`)", feature="wiring_store")
         with _classified_errors():
             return str(_dict(cmd({"cmd": "wiring_default", "name": name})).get("default", name))
+
+    def clear_default_wiring(self) -> None:
+        """Deactivate without deleting profiles. Main target power is unchanged."""
+        cmd = self._pod_cmd()
+        if cmd is not None and self._pod_wiring_list() is not None:
+            with _classified_errors():
+                reply = _dict(cmd({"cmd": "wiring_default", "clear": True}))
+            if "default" in reply and reply["default"] is None:
+                return
+        raise UnsupportedFeatureError("pod did not confirm deactivation", feature="wiring_store")
 
     def delete_wiring(self, name: str) -> None:
         """Delete the pod's profile ``name`` (not the default: make another one the default first)."""
@@ -1357,7 +1368,7 @@ class BenchPod:
         forms still work: the ints 1 and 2, an :class:`Efuse` and ``"internal"``. ``efuse=`` is
         the deprecated keyword for them (passing both it and ``supply`` is a :class:`ValueError`).
 
-        ``"3v3"`` and ``"1v8"`` are on from boot and independent of the eFuses and of resets;
+        ``"3v3"`` and ``"1v8"`` follow the active profile at boot on supporting firmware and are independent of the eFuses.
         :attr:`TargetStatus.supplies` reports them. Older boards have them always on: raises
         :class:`ValueError` there.
 

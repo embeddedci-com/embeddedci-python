@@ -312,6 +312,10 @@ class Wiring:
     pulls: Optional[Union[Tuple[int, ...], Mapping[int, str]]] = None
     #: Reserved for compatibility. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
     vref: Optional[str] = None
+    # Powered on activation and reboot. Main target power stays explicit.
+    j1_3v3: bool = False
+    j1_1v8: bool = False
+    can_enabled: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "signals", tuple(self.signals))
@@ -474,6 +478,8 @@ class Wiring:
         out: Dict[str, Any] = {"version": self.version}
         for f in fields(self):
             if f.name in ("signals", "monitors", "extra", "source", "version", "dut_dirs", "pulls", "profile_name", "profile_rev"):
+                continue
+            if f.name in ("j1_3v3", "j1_1v8", "can_enabled") and getattr(self, f.name) is False:
                 continue
             if f.name == "vref" and self.vref is None:
                 continue   # absent = the pod supplies pin 21: older servers and pods never see the key
@@ -665,6 +671,9 @@ class Wiring:
             errs.append(f"i2c_addr must be a 7-bit address 0x03..0x77, got {self.i2c_addr!r}")
         if self.debug_port is not None and self.debug_port not in DEBUG_PORTS:
             errs.append(f"debug_port must be 'swd' or 'jtag' (or None: automatic), got {self.debug_port!r}")
+        for key in ("j1_3v3", "j1_1v8", "can_enabled"):
+            if not isinstance(getattr(self, key), bool):
+                errs.append(f"{key} must be true or false")
         if not isinstance(self.swd_nreset, bool):
             errs.append(f"swd_nreset must be true or false, got {self.swd_nreset!r}")
         if not isinstance(self.swd_target, str) or len(self.swd_target) > 128:

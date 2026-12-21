@@ -72,6 +72,9 @@ class ProfilePod:
             self.default = self.default or name
             return {"name": name, "rev": self.revs[name], "default": self.default == name}
         if verb == "wiring_default":
+            if req.get("clear"):
+                self.default = ""
+                return {"default": None}
             if name not in self.profiles:
                 self._fail("BP0007", "no such profile", verb, name=name)
             self.default = name
@@ -258,3 +261,15 @@ def test_connect_leaves_the_voltage_without_one_in_the_profile_or_for_a_dict_pro
     bp2 = BenchPod(transport=ProfilePod(), lease=False, wiring={"version": 2, "la_mv": 3300})
     bp2._auto_la_voltage()
     assert bp2.transport.sent("la_voltage") == []   # type: ignore[attr-defined]
+
+
+def test_j1_activation_and_deactivation():
+    pod = ProfilePod()
+    bp = BenchPod(transport=pod, lease=False)
+    bp.save_wiring(name="board", wiring={"version": 2, "j1_3v3": True, "can_enabled": True})
+    bp.set_default_wiring("board")
+    active = BenchPod(transport=pod, lease=False).wiring
+    assert active.j1_3v3 and active.can_enabled and not active.j1_1v8
+    bp.clear_default_wiring()
+    assert not pod.default and "board" in pod.profiles
+    assert not BenchPod(transport=pod, lease=False).wiring.j1_3v3
