@@ -82,7 +82,6 @@ from .constants import (
     LA_VOLTAGES,
     LA_VOLTAGE_5V,
     PULL_DIRECTIONS,
-    PULL_TABLE,
     REPLAY_MAPPINGS,
     PullDirection,
     WAVESHAPES,
@@ -125,7 +124,7 @@ from .lowlevel import LowLevel
 from .power import PowerProfile, PowerProfileSession
 from .replay import DacHandle, Fault, ReplayHandle, normalize_fault
 from .results import Capture, CorrelatedCapture, LaCapture, LanClient, LanClients, LanTls, LoaderUpdate, MacAddresses, SigLock, Trigger
-from .wiring import Signal, Wiring
+from .wiring import Signal, Wiring, _J1Wiring
 from .state import (
     AdcRangeState,
     AdcRangeTest,
@@ -562,6 +561,17 @@ class BenchPod:
             if want is None:
                 return
             if self.get_la_voltage().voltage is not None:
+                return
+            # A saved draft, a deactivated selection, or a cached revision must
+            # never drive REF on reconnect. New firmware owns restoration itself.
+            listing = self._pod_wiring_list()
+            if not listing or listing.get("j1_profiles") or not listing.get("default"):
+                return
+            name = self._wiring.profile_name
+            if listing["default"] != name or not any(
+                p.get("name") == name and p.get("rev") == self._wiring.profile_rev
+                for p in listing["profiles"]
+            ):
                 return
             self.set_la_voltage(want)
             _log.info("connect: I/O voltage %g V from the wiring profile %s", want,
@@ -1054,7 +1064,8 @@ class BenchPod:
                 f"the pod has no wiring profile {target!r} (it has: {', '.join(names) or 'none'})",
                 cmd="wiring_get")
         data, rev = self._pod_wiring_get(str(target))
-        prof = Wiring.from_dict(data, source="pod", strict=False)
+        kind = _J1Wiring if listing.get("j1_profiles") else Wiring
+        prof = kind.from_dict(data, source="pod", strict=False)
         return replace(prof, source="pod", profile_name=str(target), profile_rev=rev)
 
     def wiring_profiles(self) -> Dict[str, Any]:
@@ -1098,13 +1109,15 @@ class BenchPod:
         connection loaded (:attr:`Wiring.profile_name`), else the pod's default, else ``"default"``.
         Saving to the profile this connection loaded checks that nobody saved it meanwhile and raises
         :class:`FirmwareError` ``BP0009`` when someone did, instead of overwriting their change.
-        Saving never changes which profile is the pod's default (:meth:`set_default_wiring`),
-        except that the pod's first profile becomes its default.
+        Use :meth:`set_default_wiring` to activate a saved profile. Older firmware
+        activates the first save automatically. Editing active settings can change outputs.
 
         Works over every connection (LAN, USB, cloud), signed in or not. Pods whose firmware stores
         no profiles: a cloud device's single profile on embeddedci.com is replaced (``name`` must
         not be given); a LAN or USB pod raises (update the firmware).
         """
+        listing = self._pod_wiring_list()
+        kind = _J1Wiring if listing and listing.get("j1_profiles") else Wiring
         if wiring is None:
             profile = self.wiring
             # What expansion() attached is what the profile stores. Nothing attached because the
@@ -1112,8 +1125,9 @@ class BenchPod:
             if self._monitors or not self.monitors_status.startswith("not attached"):
                 profile = replace(profile, monitors=self._monitor_specs())
         else:
-            profile = Wiring.coerce(wiring)
-        listing = self._pod_wiring_list()
+            profile = kind.coerce(wiring)
+        if kind is _J1Wiring and not isinstance(profile, _J1Wiring):
+            profile = _J1Wiring(**vars(profile))
         if listing is None:
             return self._save_server_wiring(profile, name)
         loaded = self._wiring.profile_name if self._wiring is not None else ""
@@ -1144,6 +1158,7 @@ class BenchPod:
 
     def set_default_wiring(self, name: str) -> str:
         """Make the pod's profile ``name`` the default: what a connection loads when it names none.
+        On supporting firmware its J1 settings apply now and at boot.
         This connection keeps the profile it has (:meth:`load_wiring` switches)."""
         cmd = self._pod_cmd()
         if cmd is None or self._pod_wiring_list() is None:
@@ -1151,6 +1166,16 @@ class BenchPod:
                                           "(`benchpod flash-self`)", feature="wiring_store")
         with _classified_errors():
             return str(_dict(cmd({"cmd": "wiring_default", "name": name})).get("default", name))
+
+    def clear_default_wiring(self) -> None:
+        """Deactivate without deleting profiles. Main target power is unchanged."""
+        cmd = self._pod_cmd()
+        if cmd is not None and self._pod_wiring_list() is not None:
+            with _classified_errors():
+                reply = _dict(cmd({"cmd": "wiring_default", "clear": True}))
+            if "default" in reply and reply["default"] is None:
+                return
+        raise UnsupportedFeatureError("pod did not confirm deactivation", feature="wiring_store")
 
     def delete_wiring(self, name: str) -> None:
         """Delete the pod's profile ``name`` (not the default: make another one the default first)."""
@@ -1357,7 +1382,7 @@ class BenchPod:
         forms still work: the ints 1 and 2, an :class:`Efuse` and ``"internal"``. ``efuse=`` is
         the deprecated keyword for them (passing both it and ``supply`` is a :class:`ValueError`).
 
-        ``"3v3"`` and ``"1v8"`` are on from boot and independent of the eFuses and of resets;
+        ``"3v3"`` and ``"1v8"`` follow the active profile at boot on supporting firmware and are independent of the eFuses.
         :attr:`TargetStatus.supplies` reports them. Older boards have them always on: raises
         :class:`ValueError` there.
 
@@ -1416,14 +1441,14 @@ class BenchPod:
         if w.pulls is None or type(self._transport).__name__ == "SerialTransport":
             return
         volts = w.la_voltage if w.la_voltage is not None else self.get_la_voltage().voltage
-        if not self._pulls_at(volts):
+        if not (isinstance(w, _J1Wiring) and volts == 5.0) and not self._pulls_at(volts):
             if volts is not None:
                 _log.warning("power_on: this firmware has no pull resistors at %g V; the profile's "
                              "pulls stay off (update the firmware)", volts)
             return
         wanted = w.pull_directions()
         auto = self._has_feature("la_pull_auto")
-        for la in PULL_TABLE:
+        for la in w._pull_table:
             if la not in wanted and auto:
                 with _classified_errors():
                     self.command({"cmd": "la_pull", "la": la, "pull": "auto"})

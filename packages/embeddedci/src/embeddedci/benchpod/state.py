@@ -143,7 +143,7 @@ class TargetStatus:
     """The target-power supplies (``BenchPod.target_status``)."""
 
     #: By name: ``"5v"`` and ``"external"`` always; ``"3v3"`` and ``"1v8"`` on BenchPod v4 (feature
-    #: ``supply_3v3_1v8``), which are on from boot.
+    #: ``supply_3v3_1v8``), which follow the active profile at boot on supporting firmware.
     supplies: Dict[str, SupplyState]
     #: False on boards that cannot read the eFuse state back.
     supported: bool = True

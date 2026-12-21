@@ -943,8 +943,24 @@ bp.delete_wiring("old")                      # not the default
 connection uses; both are empty when the profile came from elsewhere.
 
 Scripts and tests never save on their own: a test that changes the baud for one run must not change
-the bench for everyone. Saving never changes the default; the pod's first profile becomes its
-default. Saving the profile this connection loaded checks nobody saved it meanwhile: when someone
+the bench for everyone. On profile-aware firmware the first save leaves the profile inactive.
+Earlier firmware made the first save active. Editing an active profile applies electrical
+changes immediately. Check your connections before saving or activating.
+
+```python
+bp.save_wiring({"version": 2, "la_mv": 3300, "j1_3v3": True,
+                "j1_1v8": False, "can_enabled": False}, name="fixture")
+bp.set_default_wiring("fixture")  # apply now and on subsequent normal boots
+bp.clear_default_wiring()        # deactivate and keep the saved profile
+```
+
+On v4 and newer, `j1_3v3` and `j1_1v8` control auxiliary outputs 17 and 18. On v4.1
+`can_enabled` wakes the transceiver without starting traffic. Starting CAN also wakes it.
+These flags default to false. The I/O voltage drives REF on J1.21. Leave the voltage
+unset for REF off on v4.1. Never wire a DUT supply to REF. Main DUT power stays explicit.
+A connection can keep its local wiring after deactivation. Use `bp.load_wiring()` to reload.
+
+ Saving the profile this connection loaded checks nobody saved it meanwhile: when someone
 did, `save_wiring` raises `FirmwareError` with `code == "BP0009"` instead of overwriting their change
 (`load_wiring` to see it). Saving refuses with `BP0016` while the DAC runs or a capture holds the
 pod's bus; reading never touches it. Firmware that stores no profiles: `save_wiring()` replaces a
@@ -1020,7 +1036,7 @@ state back. An omitted supply is the wiring profile's.
 | `"1v8"` | switched 1.8 V, J1 pin 18; BenchPod v4 only | no |
 
 `"3v3"` and `"1v8"` need the hardware fact and feature `supply_3v3_1v8` (`ValueError` before anything
-is sent on a pod without it). They are on from boot, independent of the eFuses and of resets, and
+is sent on a pod without it). They follow the active profile on supporting firmware, operate independently of the eFuses and
 have no current monitor (`measure_power` and `power_profile` on one raise `ValueError`: use an
 external INA monitor). Any other string is a `ValueError` listing the four.
 

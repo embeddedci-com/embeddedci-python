@@ -72,6 +72,9 @@ class ProfilePod:
             self.default = self.default or name
             return {"name": name, "rev": self.revs[name], "default": self.default == name}
         if verb == "wiring_default":
+            if req.get("clear"):
+                self.default = ""
+                return {"default": None}
             if name not in self.profiles:
                 self._fail("BP0007", "no such profile", verb, name=name)
             self.default = name
@@ -258,3 +261,48 @@ def test_connect_leaves_the_voltage_without_one_in_the_profile_or_for_a_dict_pro
     bp2 = BenchPod(transport=ProfilePod(), lease=False, wiring={"version": 2, "la_mv": 3300})
     bp2._auto_la_voltage()
     assert bp2.transport.sent("la_voltage") == []   # type: ignore[attr-defined]
+
+
+def test_j1_activation_and_deactivation():
+    pod = ProfilePod()
+    bp = BenchPod(transport=pod, lease=False)
+    bp.save_wiring(name="board", wiring={"version": 2, "j1_3v3": True, "can_enabled": True})
+    bp.set_default_wiring("board")
+    active = BenchPod(transport=pod, lease=False).wiring
+    assert active.j1_3v3 and active.can_enabled and not active.j1_1v8
+    bp.clear_default_wiring()
+    assert not pod.default and "board" in pod.profiles
+    assert not BenchPod(transport=pod, lease=False).wiring.j1_3v3
+
+
+def test_reconnect_never_drives_an_inactive_or_stale_voltage():
+    pod = ProfilePod({"active": NRF, "draft": NRF}, default="active")
+    bp = BenchPod(transport=pod, lease=False, wiring_profile="draft")
+    assert bp.wiring.profile_name == "draft"
+    bp._auto_la_voltage()
+    assert not pod.la_mv
+    bp.load_wiring("active")
+    pod.revs["active"] += 1
+    bp._auto_la_voltage()
+    assert not pod.la_mv
+    bp.load_wiring()
+    bp.clear_default_wiring()
+    bp._auto_la_voltage()
+    assert not pod.la_mv
+
+
+def test_j1_profiles_use_all_channels_and_preserve_explicit_down():
+    class J1Pod(ProfilePod):
+        def command(self, req: dict) -> Any:
+            reply = super().command(req)
+            if req["cmd"] == "wiring_list":
+                reply["j1_profiles"] = True
+            return reply
+
+    pod = J1Pod({"active": {"version": 2, "la_mv": 3300, "pulls": [7, 14]}})
+    bp = BenchPod(transport=pod, lease=False)
+    assert bp.wiring.pull_directions() == {7: "up", 14: "up"}
+    bp._auto_la_voltage()
+    assert not pod.la_mv
+    bp.save_wiring({"version": 2, "la_mv": 3300, "pulls": {"7": "down", "14": "up"}}, name="draft")
+    assert json.loads(pod.profiles["draft"])["pulls"] == {"7": "down", "14": "up"}
