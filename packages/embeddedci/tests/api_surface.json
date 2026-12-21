@@ -537,7 +537,8 @@
       "a",
       "b",
       "offset",
-      "gain_ppm"
+      "gain_ppm",
+      "points"
     ],
     "from_reply": "(cls, d: 'Any') -> \"Optional['DacLine']\""
   },
