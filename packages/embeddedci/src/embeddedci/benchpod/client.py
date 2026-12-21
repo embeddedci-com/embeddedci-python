@@ -189,8 +189,6 @@ _CURRENT_IN_SENSE_OHMS = 249.0
 _CURRENT_OUT_ZERO_UA = 4000
 
 _log = logging.getLogger("embeddedci.benchpod")
-#: How long power_on waits for the DUT's rail to show on pin 21 (wiring ``vref: "dut"``) after the supply is on.
-_VREF_DUT_WAIT_S = 3.0
 
 #: Capability flags only the analog board announces: the digital-only board lacks them whatever its
 #: firmware (cloud_caps_hw.c).
@@ -568,12 +566,6 @@ class BenchPod:
             self.set_la_voltage(want)
             _log.info("connect: I/O voltage %g V from the wiring profile %s", want,
                       self._wiring.profile_name or "(this connection's)")
-            if self._wiring.vref == "dut":
-                # best effort: the DUT may not be powered yet; power_on applies it for sure
-                try:
-                    self.set_la_voltage(vref="dut")
-                except (FirmwareError, ValueError) as exc:
-                    _log.warning("connect: pin 21 stays with the pod: %s", exc)
         except Exception as exc:  # noqa: BLE001 -- a convenience; the LA call that needs it says why
             _log.debug("connect: I/O voltage from the wiring profile not set: %s", exc)
 
@@ -1308,12 +1300,7 @@ class BenchPod:
         Raises :class:`~embeddedci.benchpod.errors.FirmwareError` ``BP0028`` when 5 V did not come
         up. :attr:`LaVoltage.vref_out` reports it.
 
-        ``vref`` (digital board v4, feature ``vref_dut``) says who supplies pin 21: ``"dut"`` when the
-        DUT's own I/O rail is wired to it (both of the pod's sources go off; the pod accepts 1.65 to
-        5.5 V and raises ``BP0096`` otherwise, then supplies pin 21 itself again), ``"pod"`` for the
-        pod (the default). It goes with ``voltage`` (the pod's own I/O side, 1.8 or 3.3 V, never 5.0)
-        or alone, once an I/O voltage is set. Usually it comes from the wiring profile
-        (:attr:`Wiring.vref`).
+        J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
 
         Match it to the DUT's I/O voltage. It must be set before any LA-bank operation (flashing,
         the UART proxy, LA capture, pull resistors, sensor emulation), or the pod refuses them with
@@ -1321,18 +1308,13 @@ class BenchPod:
         sets it on connect, from ``la_voltage`` / ``BENCHPOD_LA_VOLTAGE`` when given, else from the
         profile, and firmware 3.10.10+ takes it from the profile on the first LA operation.
         """
-        if vref is not None and vref not in ("pod", "dut"):
-            raise ValueError(f"vref must be 'pod' or 'dut', got {vref!r}")
+        if vref not in (None, "pod"):
+            raise ValueError("vref must be pod. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.")
         if voltage is None and vref is None:
             raise ValueError("set_la_voltage needs a voltage, a vref, or both")
         req: Dict[str, Any] = {"cmd": "la_voltage"}
-        if vref == "dut":
-            if not self.supports("vref_dut"):
-                raise ValueError("pin 21 from the DUT needs a BenchPod with the digital board v4 or later and "
-                                 "firmware that has it (feature vref_dut)")
-            req["vref"] = "dut"
-        elif vref == "pod" and self.supports("vref_dut"):
-            req["vref"] = "pod"   # a pod without the feature always supplies pin 21: nothing to say
+        if vref == "pod":
+            req["vref"] = "pod"
         if voltage is None:
             with _classified_errors():
                 return LaVoltage.from_reply(self.command(req))
@@ -1342,9 +1324,6 @@ class BenchPod:
             if not self.supports("la_5v"):
                 raise ValueError("5 V I/O needs a BenchPod with the digital board v4 or later and "
                                  "firmware that has it (feature la_5v): use 1.8 or 3.3")
-            if vref == "dut":
-                raise ValueError("5 V I/O is the pod's own source for pin 21: it does not go with vref='dut' "
-                                 "(use 1.8 or 3.3 for the pod's I/O side)")
             req["mv"] = 5000
             with _classified_errors():
                 return LaVoltage.from_reply(self.command(req))
@@ -1417,7 +1396,6 @@ class BenchPod:
                 self.set_la_voltage(w.la_voltage)
                 _log.info("power_on: I/O set to %g V from the wiring profile %s", w.la_voltage,
                           w.profile_name or "(this connection's)")
-        self._profile_vref_pod(w)
         self._apply_profile_pulls(w)
         cmd = self._pod_cmd()
         if (w.profile_name and cmd is not None and type(self._transport).__name__ != "SerialTransport"
@@ -1426,46 +1404,8 @@ class BenchPod:
                                    "delay_ms": _seconds_to_ms(delay, "delay"), "profile": w.profile_name}
             with _classified_errors():
                 cmd(req)
-            self._profile_vref_dut(w, delay)
             return
         self._switch_supply(supply, True, _seconds_to_ms(delay, "delay"))
-        self._profile_vref_dut(w, delay)
-
-    def _vref_source(self) -> Optional[str]:
-        """Who supplies pin 21 now (``"bank"``, ``"5v"`` or ``"dut"``), None on a pod without it."""
-        try:
-            if not self.supports("vref_dut"):
-                return None
-            vo = self.get_la_voltage().vref_out
-        except BenchPodError:
-            return None
-        return vo.source if vo is not None else None
-
-    def _profile_vref_pod(self, w: Wiring) -> None:
-        """A profile without ``vref`` means the pod supplies pin 21: take it back from the DUT when an
-        earlier profile left it there."""
-        if w.vref == "dut" or self._vref_source() != "dut":
-            return
-        self.set_la_voltage(vref="pod")
-        _log.info("power_on: pin 21 back to the pod (the wiring profile %s has no vref)",
-                  w.profile_name or "(this connection's)")
-
-    def _profile_vref_dut(self, w: Wiring, delay: Optional[float] = None) -> None:
-        """``vref: "dut"`` in the profile: pin 21 comes from the DUT. Applied after the supply is on
-        (the DUT's rail usually comes from it) and retried for a few seconds while the pod says the
-        DUT does not supply it yet (``BP0096``); the last refusal is raised."""
-        if w.vref != "dut":
-            return
-        deadline = time.monotonic() + (delay or 0.0) + _VREF_DUT_WAIT_S
-        while True:
-            try:
-                self.set_la_voltage(w.la_voltage, vref="dut")
-                _log.info("power_on: pin 21 from the DUT (wiring profile %s)", w.profile_name or "(this connection's)")
-                return
-            except FirmwareError as exc:
-                if exc.code != "BP0096" or time.monotonic() >= deadline:
-                    raise
-            time.sleep(0.25)
 
     def _apply_profile_pulls(self, w: Wiring) -> None:
         """Switch the pull resistors the profile lists on and the others off (``pulls`` None: leave

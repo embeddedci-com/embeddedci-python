@@ -4,7 +4,7 @@
   "revision": 47,
   "api": 2,
   "min_client_api": 2,
-  "table_sha256": "a357ddc1bfa6ee5d247668554851c8b38b73fddb6a6d3ad19839055ea506fed2",
+  "table_sha256": "73368a74755b638750a6059819f75c141aa20efa00996617bf2e1a67a0879872",
   "floor": "3.9.2",
   "docs_base": "https://github.com/embeddedci-com/benchpod-firmware/blob/main/docs/",
   "facts": {
@@ -235,6 +235,11 @@
       "firmware": "4.2.1",
       "gateware": 76,
       "date": "2026-12-15"
+    },
+    {
+      "firmware": "4.2.2",
+      "gateware": 76,
+      "date": "2026-12-20"
     }
   ],
   "features": {
@@ -1014,7 +1019,8 @@
       "requires": [
         "vref_out"
       ],
-      "docs": "API.md#pin-21-from-the-dut-external-reference"
+      "docs": "API.md",
+      "status": "retired"
     },
     "la_pull_auto": {
       "rev": 29,

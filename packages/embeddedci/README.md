@@ -197,16 +197,7 @@ if st.vref_out and st.vref_out.state == "high":
 `VrefOut` (`Pin21` is the old name) has `source` (`"bank"`, `"5v"` or `"dut"`), `setting` and `measured` (volts), `state` (`"ok"`,
 `"high"`, `"low"`, `"short"`, `"dut_missing"` or `"unknown"`), `up` (high enough for the pulls), `ok` and `from_dut`.
 
-**Pin 21 from the DUT (BenchPod v4).** When the DUT has its own I/O rail and it is wired to J1 pin 21,
-the pod can use it as the reference instead of supplying pin 21 itself. You state it with
-`vref: "dut"` in the wiring profile (absent: the pod supplies pin 21 as before) or
-`bp.set_la_voltage(3.3, vref="dut")` (`vref="pod"` takes it back; `set_la_voltage(vref="dut")` alone works once
-an I/O voltage is set). The pod switches both of its sources off and accepts 1.65 to 5.5 V on pin 21: otherwise it
-supplies pin 21 itself again and `FirmwareError` `BP0096` is raised. `power_on()` applies the key after the supply is on
-(the DUT's rail usually comes from it) and retries for a few seconds while the DUT boots. If the DUT's rail goes away
-later, `get_la_voltage().vref_out.state` is `"dut_missing"` and the pull resistors are off until it is back.
-`vref="dut"` does not go with `la_mv` 5000 (5 V I/O is the pod's own source) and needs the `vref_dut` feature
-(`bp.supports("vref_dut")`); no board is built yet, so it is host-tested only so far.
+J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
 
 Other constructor arguments: `timeout` (seconds, default 30), `api_key`, `api_base`,
 `cloud_token`, `cloud_audience`, `cloud_user_token`, `lease`, `lease_wait`, `lease_ttl` (see [Cloud](#cloud-embeddedcidevice-name)),
@@ -886,7 +877,6 @@ print(wiring.describe())                        # a pin table: bias resistor and
 | Key | When not set | Meaning |
 |---|---|---|
 | `la_mv` | not set | LA I/O-bank voltage in mV (1800 or 3300; 5000 on v4); `wiring.la_voltage` in volts |
-| `vref` | not set | `"dut"`: the DUT's I/O rail is wired to J1 pin 21 and supplies it (BenchPod v4, feature `vref_dut`; see above); not set: the pod supplies it |
 | `supply` | not set (pass `supply=`) | the target-power supply: `"5v"`, `"external"` or, on BenchPod v4, `"3v3"` / `"1v8"`; every power call that names no supply uses it. Stored with the old key `efuse` (1 / 2) next to it for `"5v"` and `"external"`; a profile with only `efuse` is read as before |
 | `uart_rx`, `uart_tx`, `uart_baud` | not wired, not wired, `115200` | `rx` samples the DUT's TX; `tx` drives the DUT's RX |
 | `uart_parity`, `uart_stop_bits` | `"none"`, `1` | The UART frame after the 8 data bits (`"even"`, `"odd"`; 2 stop bits). `open_uart`, `capture_uart` and `power_cycle_and_capture` use it when `parity` / `stop_bits` are omitted; anything but 8N1 needs firmware 3.10.8+ |
