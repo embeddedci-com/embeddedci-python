@@ -7,7 +7,8 @@ dedicated target-reset pin and USB-C CC monitoring.
 Set BENCHPOD_E2E_BOARD_REV=v3 on a v3 bench: without it a board whose strap is misread as v2 skips
 this file and passes the v2 refusal checks in test_e2e_pod.py. Everything here skips on a v2 pod.
 
-The reset pin (J1 pin 22) is open-drain with a 10 k pull-up to the LA bank rail on the pod. To see
+The reset pin (J1 pin 22) is open-drain with a 10 k pull-up to the LA bank rail on the pod. Digital
+v4.1 (board_rev v4r1) has no pull-up on it, so there the tests engage the LA channel's own. To see
 it electrically, jumper it to an LA channel nothing else uses and set BENCHPOD_E2E_NRST_LA to that
 channel; without the jumper only the firmware's view of the pin is checked. The DUT-side reset
 tests are in test_e2e_dut.py (BENCHPOD_E2E_NRESET=1).
@@ -48,6 +49,14 @@ def nrst_la(v3, bench):
     ch = bench.nrst_la
     if v3.capabilities.la_pins:
         v3.release_gpio(ch)
+    if v3.status()["board_rev"] == "v4r1":
+        # Digital v4.1 leaves the pull-up to the DUT: the LA channel's stands in for it.
+        v3.set_la_voltage(3.3)
+        before = v3.pull_state(ch).state
+        v3.set_pull(ch, "up")
+        yield ch
+        v3.set_pull(ch, before)
+        return
     before = v3.pull_state(ch).state if ch <= 8 else "off"
     if before != "off":
         v3.set_pull(ch, "off")          # the pod's own 10 k pull-up must be what sets the level
@@ -72,13 +81,15 @@ def test_board_strap_reads_as_rev3_or_later(v3):
     bands = {"v3": (2900, 3250), "v3r2": (2550, 2849)}
     diag = v3.diag()
     strap = diag["board_rev_mv"]
-    if status["board_rev"] == "v4":
+    second_bands = {"v4": (400, 600), "v4r1": (200, 270)}
+    if status["board_rev"] in second_bands:
         # PA3 and PF12 are dividers. Use the firmware's per-mille bands.
         vdda = diag["vdda_mv"]
         assert vdda > 0
         assert 950 <= (strap * 1000 + vdda // 2) // vdda <= 995, (strap, vdda)
         second = diag["board_rev2_mv"]
-        assert 400 <= (second * 1000 + vdda // 2) // vdda <= 600, (second, vdda)
+        low, high = second_bands[status["board_rev"]]
+        assert low <= (second * 1000 + vdda // 2) // vdda <= high, (second, vdda, status["board_rev"])
     else:
         assert status["board_rev"] in bands, status
         low, high = bands[status["board_rev"]]
@@ -199,7 +210,7 @@ def test_reset_pulse_longer_than_the_firmware_allows_is_refused(v3):
 @pytest.mark.parametrize("bank", [3.3, 1.8])
 def test_reset_pin_is_open_drain_to_the_bank_rail(nrst_la, v3, bank):
     v3.set_la_voltage(bank)
-    assert _level(v3, nrst_la) == 1, "released, the pod's pull-up must hold the reset line high"
+    assert _level(v3, nrst_la) == 1, "released, the pull-up must hold the reset line high"
     v3.set_reset(True)
     try:
         assert _level(v3, nrst_la) == 0, "asserted, the reset line must be low"
