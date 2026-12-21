@@ -310,12 +310,7 @@ class Wiring:
     #: today's boards). ``None``: the profile leaves the pull resistors as they are.
     #: :meth:`pull_directions` gives either form as the map.
     pulls: Optional[Union[Tuple[int, ...], Mapping[int, str]]] = None
-    #: Who supplies J1 pin 21 (VREF OUT, the reference of the level shifters and pull resistors) on
-    #: BenchPod v4: ``None`` (the pod does, as always) or ``"dut"`` (the DUT's own I/O rail is wired
-    #: to pin 21: the pod switches both of its sources off, and refuses with ``BP0096`` unless pin 21
-    #: reads 1.65 to 5.5 V). Applied with the I/O voltage by :meth:`BenchPod.power_on`. Needs the
-    #: ``vref_dut`` feature; not valid with ``la_mv`` 5000 (5 V I/O is the pod's own source).
-    #: ``"pod"`` is accepted and means ``None``.
+    #: Reserved for compatibility. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
     vref: Optional[str] = None
 
     def __post_init__(self) -> None:
@@ -604,8 +599,7 @@ class Wiring:
         pins = self.pins()
         dirs = self.pin_dut_dirs()
         io = f"{self.la_voltage:g} V" if self.la_voltage is not None else "not set"
-        lines = [f"LA I/O {io}, target power supply {self.supply or 'not set'}"
-                 + (", pin 21 from the DUT" if self.vref == "dut" else "")]
+        lines = [f"LA I/O {io}, target power supply {self.supply or 'not set'}"]
         for la in range(1, 15):
             hw = PULL_TABLE.get(la)
             bias = f"{hw.ohms} pull-{'/'.join(hw.dirs)}" if hw else "no pull"
@@ -651,12 +645,8 @@ class Wiring:
         if self.la_mv is not None and (not _is_int(self.la_mv) or self.la_mv not in (1800, 3300, 5000)):
             errs.append(f"la_mv must be 1800, 3300 or 5000 (5 V: digital board v4; or None: not set), "
                         f"got {self.la_mv!r}")
-        if self.vref is not None and self.vref != "dut":
-            errs.append(f"vref must be 'dut' (the DUT's rail is on J1 pin 21) or None (the pod supplies it), "
-                        f"got {self.vref!r}")
-        elif self.vref == "dut" and self.la_mv == 5000:
-            errs.append("vref 'dut' does not go with la_mv 5000: 5 V I/O is the pod's own source for pin 21 "
-                        "(use 1800 or 3300 for the pod's I/O side)")
+        if self.vref is not None:
+            errs.append("vref must be omitted. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.")
         if self.supply is not None and self.supply not in SUPPLIES:
             errs.append("supply (the target-power supply) must be "
                         + ", ".join(repr(x) for x in SUPPLIES) + f" (or None: not set), got {self.supply!r}")

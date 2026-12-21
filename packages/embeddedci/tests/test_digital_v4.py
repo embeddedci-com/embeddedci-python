@@ -171,120 +171,20 @@ def test_other_voltages_name_5v_only_where_it_exists():
     assert "5.0" not in str(e.value)
 
 
-def test_vref_dut_command_and_reply():
+def test_output_only():
     bp, pod = _bp(True, features_rev=28)
-    assert bp.supports("vref_dut")
-    st = bp.set_la_voltage(3.3, vref="dut")
-    assert pod.sent[-1] == {"cmd": "la_voltage", "vref": "dut", "mv": 3300}
-    vo = st.vref_out
-    assert vo is not None and vo.source == "dut" and vo.from_dut and vo.ok and vo.up
-    assert vo.setting == 0.0 and vo.measured == pytest.approx(3.28)
-    # the source alone, then back to the pod
-    bp.set_la_voltage(vref="dut")
-    assert pod.sent[-1] == {"cmd": "la_voltage", "vref": "dut"}
-    st = bp.set_la_voltage(vref="pod")
-    assert pod.sent[-1] == {"cmd": "la_voltage", "vref": "pod"} and not st.vref_out.from_dut
-
-
-def test_vref_dut_missing_is_the_catalog_refusal():
-    bp, pod = _bp(True, features_rev=28)
-    pod.dut_rail_mv = 120
-    with pytest.raises(FirmwareError) as e:
-        bp.set_la_voltage(3.3, vref="dut")
-    assert e.value.code == "BP0096"
-    assert "J1 pin 21" in str(e.value) or "pin 21" in str(e.value)
-
-
-def test_vref_dut_state_while_the_rail_is_down():
-    bp, pod = _bp(True, features_rev=28)
-    bp.set_la_voltage(3.3, vref="dut")
-    pod.dut_rail_mv = 90
-    vo = bp.get_la_voltage().vref_out
-    assert vo.source == "dut" and vo.state == "dut_missing" and not vo.up and not vo.ok
-
-
-def test_vref_arguments_are_checked_before_sending():
-    bp, pod = _bp(True, features_rev=28)
-    with pytest.raises(ValueError, match="vref must be"):
-        bp.set_la_voltage(3.3, vref="x")
-    with pytest.raises(ValueError, match="needs a voltage, a vref"):
-        bp.set_la_voltage()
-    with pytest.raises(ValueError, match="5 V I/O is the pod's own source"):
-        bp.set_la_voltage(5.0, vref="dut")
-    assert not [r for r in pod.sent if r["cmd"] == "la_voltage"]
-    # a pod without the feature (older firmware, or a board without pin 21)
-    old, opod = _bp(True, features_rev=7)
-    with pytest.raises(ValueError, match="feature vref_dut"):
-        old.set_la_voltage(3.3, vref="dut")
-    assert not [r for r in opod.sent if r["cmd"] == "la_voltage"]
-    old.set_la_voltage(3.3, vref="pod")      # the pod always supplies pin 21: plain voltage, no key
-    assert opod.sent[-1] == {"cmd": "la_voltage", "mv": 3300}
-    v3, vpod = _bp(False, features_rev=28)
-    with pytest.raises(ValueError, match="feature vref_dut"):
-        v3.set_la_voltage(3.3, vref="dut")
-
-
-def test_wiring_vref_key():
-    w = Wiring(la_mv=3300, vref="dut")
-    assert w.to_dict()["vref"] == "dut" and Wiring.from_dict(w.to_dict()) == w
-    assert "pin 21 from the DUT" in w.describe()
-    # absent = the pod supplies pin 21: the key is not written, "pod" means absent
-    assert "vref" not in Wiring(la_mv=3300).to_dict()
-    assert Wiring(la_mv=3300, vref="pod").vref is None and Wiring.from_dict({"version": 2, "vref": None}).vref is None
-    with pytest.raises(ValueError, match="vref must be 'dut'"):
-        Wiring(la_mv=3300, vref="bank")
-    with pytest.raises(ValueError, match="does not go with la_mv 5000"):
-        Wiring(la_mv=5000, vref="dut")
-    assert Wiring(la_mv=1800, vref="DUT").vref == "dut"
-
-
-def test_power_on_applies_vref_dut_after_the_supply():
-    bp, pod = _bp(True, features_rev=28)
-    bp.wiring = Wiring(la_mv=3300, supply="5v", vref="dut")
-    pod.dut_rail_mv = 0                      # the DUT's rail comes from the pod's supply
-    orig = pod.command
-
-    def command(req: dict) -> Any:
-        out = orig(req)
-        if req.get("cmd") == "target_power" and req.get("enabled"):
-            pod.dut_rail_mv = 3280           # the DUT boots when the supply goes on
-        return out
-    pod.command = command  # type: ignore[method-assign]
-    bp.power_on()
-    cmds = [(r["cmd"], r.get("vref"), r.get("enabled")) for r in pod.sent if r["cmd"] in ("la_voltage", "target_power")]
-    first_dut = next(i for i, c in enumerate(cmds) if c[1] == "dut")
-    power = next(i for i, c in enumerate(cmds) if c[0] == "target_power" and c[2])
-    assert power < first_dut, cmds           # the voltage first, the supply, then pin 21 from the DUT
-    assert pod.dut and bp.get_la_voltage().vref_out.source == "dut"
-
-
-def test_power_on_retries_while_the_dut_boots_then_raises(monkeypatch):
-    import embeddedci.benchpod.client as client
-    monkeypatch.setattr(client, "_VREF_DUT_WAIT_S", 0.3)
-    monkeypatch.setattr(client.time, "sleep", lambda s: None)
-    bp, pod = _bp(True, features_rev=28)
-    bp.wiring = Wiring(la_mv=3300, supply="5v", vref="dut")
-    pod.dut_after = 2
-    bp.power_on()
-    assert pod.dut
-    bp2, pod2 = _bp(True, features_rev=28)
-    bp2.wiring = Wiring(la_mv=3300, supply="5v", vref="dut")
-    pod2.dut_rail_mv = 0
-    ticks = iter(x * 0.2 for x in range(1000))
-    monkeypatch.setattr(client.time, "monotonic", lambda: next(ticks))
-    with pytest.raises(FirmwareError) as e:
-        bp2.power_on()
-    assert e.value.code == "BP0096"
-
-
-def test_power_on_takes_pin_21_back_when_the_profile_has_no_vref():
-    bp, pod = _bp(True, features_rev=28)
-    bp.set_la_voltage(3.3, vref="dut")
-    assert pod.dut
-    bp.wiring = Wiring(la_mv=3300, supply="5v")
-    bp.power_on()
+    assert not bp.supports("vref_dut")
+    before = list(pod.sent)
+    for v in (None, 1.8, 3.3, 5.0):
+        with pytest.raises(ValueError, match="VREF OUT"):
+            bp.set_la_voltage(v, vref="dut")
+    assert pod.sent == before
+    for source in ("dut", "DUT", "bank"):
+        with pytest.raises(ValueError, match="VREF OUT"):
+            Wiring.from_dict({"version": 2, "la_mv": 3300, "vref": source})
+    assert "vref" not in Wiring(la_mv=3300, vref="pod").to_dict()
+    bp.set_la_voltage(3.3, vref="pod")
     assert not pod.dut
-    assert {"cmd": "la_voltage", "vref": "pod"} in pod.sent
 
 
 def test_pull_strength_reported():

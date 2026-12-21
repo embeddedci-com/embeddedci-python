@@ -157,10 +157,7 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
 Update the SDK and the MCP server together. Needs firmware 4.0.12 for the new features (BenchPod v4 only;
 no v4 board is built yet, so they are host-tested only).
 
-- Pin 21 from the DUT: `Wiring.vref` (`"dut"`: the DUT's own I/O rail is wired to J1 pin 21; absent: the
-  pod supplies it) and `set_la_voltage(volts=None, *, vref=None)`. `power_on()` applies the profile's `vref`
-  after the supply is on and retries for a few seconds while the DUT boots; `FirmwareError` `BP0096` when pin 21
-  is not 1.65 to 5.5 V. `VrefOut.source` can be `"dut"` and `state` `"dut_missing"`.
+- External reference selection has since been retired. J1 pin 21 is VREF OUT only.
 - 5 V mode: the pod pulls up the lines it drives (UART TX, SPI, GPIO outputs) by itself (firmware feature
   `la_pull_auto`, `pull="auto"`). You no longer switch the pull-up on for pod outputs. `power_on()` sends
   `"auto"` instead of `"off"` for the channels the profile does not list, and a `set_pull` always wins.

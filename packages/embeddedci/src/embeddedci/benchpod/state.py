@@ -39,22 +39,18 @@ def _raw() -> Any:
 
 @dataclass(frozen=True)
 class VrefOut:
-    """The I/O reference (VREF OUT, J1 pin 21) on BenchPod v4 (:attr:`LaVoltage.vref_out`): the supply every pull-up pulls to, and a
-    reference the DUT can use. It follows the I/O voltage, is 5 V in 5 V mode, or comes from the DUT
-    (``vref="dut"``)."""
+    """J1 pin 21 is VREF OUT only. Do not connect a DUT supply."""
 
-    #: ``"bank"`` (follows the I/O bank, 1.8 or 3.3 V), ``"5v"`` or ``"dut"`` (the DUT's own rail is
-    #: on pin 21 and both of the pod's sources are off; firmware feature ``vref_dut``).
+    #: Bank (1.8 or 3.3 V) or switched 5 V.
     source: str
-    #: What VREF OUT should be, in volts. ``0.0`` from the DUT: it has no setting.
+    #: Expected voltage.
     setting: float
     #: What the pod measures, in volts (``None`` without a reading).
     measured: Optional[float]
     #: ``"ok"``; ``"high"``: more than 0.2 V above its setting, a DUT signal above the I/O voltage
     #: lifts it through the pulls (select 5 V or remove the signal); ``"low"``: overloaded, or
     #: 5 V that did not come up; ``"short"``: shorted or held down (the pulls are off);
-    #: ``"dut_missing"``: from the DUT, below 1.65 V (its rail is off or not wired to pin 21; the
-    #: pulls are off until it is back); ``"unknown"``: no reading yet.
+    #: unknown when no reading is available.
     state: str
     #: VREF OUT is high enough for the pull resistors to work.
     up: bool

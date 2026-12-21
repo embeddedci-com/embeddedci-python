@@ -100,7 +100,7 @@ Pull resistors: set_pull(la=[...], pull="up"|"down"|"off"); the pod picks the va
   LA1, LA2   4.7k up             LA3, LA4   2.2k up             LA5, LA6   10k up
   LA7, LA8   10k down only       LA9-LA14   none
 
-LA I/O bank: 1.8 V or 3.3 V, matching the DUT's I/O voltage: the wiring profile's la_mv (set_la_voltage overrides it for a session). On BenchPod v4 the pod supplies J1 pin 21 (the reference of the level shifters and pulls) itself; when the user says the DUT's own I/O rail is wired to pin 21, the wiring profile's vref is \"dut\" (power_on applies it after the supply is on; BP0096 means pin 21 is not 1.65 to 5.5 V: power the DUT, check the wire). Never set it on a guess.
+LA I/O bank: Match the DUT's I/O voltage with la_mv or set_la_voltage. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
 
 Analog:
   DAC outputs  '3v3', '5v', '12v' (bipolar +/-12 V)   — dac_output, generate, replay
