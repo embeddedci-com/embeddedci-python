@@ -614,7 +614,7 @@ class AdcReading:
 
 @dataclass(frozen=True)
 class DacLine:
-    """This pod's own line for a DAC output, from two DMM readings (``BenchPod.calibrate_dac``)."""
+    """DAC line or endpoint summary for a five-point bipolar curve."""
 
     #: ``volts = a + b * code16``: volts at code 0 and volts per 16-bit code.
     a: float
@@ -623,13 +623,15 @@ class DacLine:
     #: others) and the gain difference in ppm.
     offset: float
     gain_ppm: int
+    points: int = 2
 
     @classmethod
     def from_reply(cls, d: Any) -> Optional["DacLine"]:
         if not isinstance(d, dict):
             return None
         return cls(a=(_opt_int(d, "a_uv") or 0) / 1e6, b=(_opt_int(d, "b_pv") or 0) / 1e12,
-                   offset=(_opt_int(d, "offset_uv") or 0) / 1e6, gain_ppm=_opt_int(d, "gain_ppm") or 0)
+                   offset=(_opt_int(d, "offset_uv") or 0) / 1e6, gain_ppm=_opt_int(d, "gain_ppm") or 0,
+                   points=_opt_int(d, "points") or 2)
 
 
 @dataclass(frozen=True)

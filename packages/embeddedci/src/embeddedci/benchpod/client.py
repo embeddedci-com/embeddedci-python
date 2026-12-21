@@ -3165,11 +3165,17 @@ class BenchPod:
     #: away from the output floor near 0 V. The pod's ADC gain step uses the same ones.
     DMM_SET_POINTS: Dict[str, Tuple[float, float]] = {"3v3": (0.5, 3.0), "5v": (1.0, 4.0), "12v": (-5.0, 5.0)}
 
+    #: Optional bipolar calibration. Check calibration().raw.get("bipolar5") before driving.
+    DMM_BIPOLAR_POINTS = (-11.5, -5.0, 0.0, 5.0, 11.5)
+
     def calibrate_dac(self, path: DacCalPath,
                       points: Sequence[Tuple[int, float]]) -> Calibration:
-        """Store this pod's own line for a DAC output from two DMM readings (firmware 3.9.4+).
+        """Store a DAC calibration from two DMM readings (firmware 3.9.4+) or five on ``12v``.
 
-        ``points`` is two ``(code16, volts)`` pairs: the 16-bit code the pod drove (the
+        For five readings use :attr:`DMM_BIPOLAR_POINTS` in order with a meter covering
+        ±11.5 V. A subsequent two-point write to this output removes the curve.
+
+        ``points`` contains ``(code16, volts)`` pairs: the 16-bit code the pod drove (the
         ``code16`` of :meth:`dac_output`) and what a DMM read on that output's SMA. Disconnect
         the DUT from the output first. A typical run::
 
@@ -3186,13 +3192,21 @@ class BenchPod:
         """
         check_choice(path, DAC_CAL_PATHS, "path")
         pts = list(points)
-        if len(pts) != 2:
-            raise ValueError("calibrate_dac needs exactly two (code16, volts) points")
-        (c1, v1), (c2, v2) = pts
+        five = path == "12v" and len(pts) == 5
+        if len(pts) != 2 and not five:
+            raise ValueError("calibrate_dac needs two points or five for 12v")
         self._require_capability("cal_dmm", "DMM calibration")
-        return Calibration.from_reply(self.command({
-            "cmd": "calibrate", "dac": path, "code1": int(c1), "uv1": int(round(float(v1) * 1e6)),
-            "code2": int(c2), "uv2": int(round(float(v2) * 1e6))}))
+        req: Dict[str, Any] = {"cmd": "calibrate", "dac": "12v5" if five else path}
+        for i, (code, volts) in enumerate(pts, 1):
+            req[f"code{i}"] = int(code)
+            req[f"uv{i}"] = round(float(volts) * 1e6)
+            if five and i > 1 and (req[f"code{i}"] <= req[f"code{i-1}"] or req[f"uv{i}"] <= req[f"uv{i-1}"]):
+                raise ValueError("bipolar codes and readings must increase")
+        result = Calibration.from_reply(self.command(req))
+        line = result.dac.get(path)
+        if five and (line is None or line.points != 5):
+            raise BenchPodError("pod did not confirm five-point bipolar calibration")
+        return result
 
     def calibrate_adc_gain(self, source: AdcGainSource, *, range: AdcRange = "normal") -> Calibration:
         """Measure and store an ADC source's gain through a loopback (firmware 3.9.4+).

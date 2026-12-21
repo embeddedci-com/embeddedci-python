@@ -2323,7 +2323,14 @@ Calibration.
 With a bench DMM the pod can also take out what the offset leaves (firmware 3.9.4+, capability
 `cal_dmm`, `Capabilities.cal_dmm`): its own DAC line per output, then the ADC gain per source.
 Every step is optional and stored on its own; an output or source without one keeps the built-in
-fit. Disconnect the DUT from the DAC outputs first: this drives up to ±5 V on them.
+fit. Disconnect the DUT from the DAC outputs first. The two-point procedure drives up to ±5 V.
+
+For five-point bipolar calibration check `bp.calibration().raw.get("bipolar5")` first.
+Use a DC meter covering ±11.5 V. Drive `"12v"` at each of `bp.DMM_BIPOLAR_POINTS`
+(−11.5, −5, 0, +5, +11.5 V). Collect each returned code and settled DMM voltage as below.
+Call `bp.calibrate_dac("12v", points)`. With `points == 5` on the returned DAC line,
+the coefficients summarize the outer endpoints. Firmware interpolates all five readings.
+A two-point write restores the linear mode.
 
 ```python
 points = []
