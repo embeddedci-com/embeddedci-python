@@ -124,3 +124,22 @@ def test_a_profile_that_is_the_pods_default_needs_no_check():
     n = len(pod.commands)
     bp.set_pull(1, "up")
     assert [c["cmd"] for c in pod.commands[n:]] == ["la_pull"]
+
+
+def test_a_timeline_checks_the_voltage_before_it_records(monkeypatch):
+    # Timed commands are queued, so BenchPod.command's check never sees them, and the pod's sequence
+    # code takes a missing voltage from its default profile: the block checks it on entry instead.
+    from embeddedci.benchpod.sequences import timeline as tl_mod
+    monkeypatch.setattr(tl_mod, "pod_has_timeline", lambda pod, feature=None: True)
+
+    pod = ProfilePod({"dflt": HIGH, "low": LOW}, default="dflt")
+    bp = BenchPod(transport=pod, lease=False, wiring_profile="low")
+    with bp.timeline():
+        assert pod.la_mv == 1800     # set before anything was recorded, not the default's 3300
+
+    pod = ProfilePod({"dflt": HIGH, "low": LOW}, default="dflt")
+    pod.la_mv = 3300
+    bp = BenchPod(transport=pod, lease=False, wiring_profile="low")
+    with pytest.raises(BenchPodError, match=r"3\.3 V.*1\.8 V"):
+        bp.timeline().__enter__()
+    assert getattr(bp, "_recorder", None) is None

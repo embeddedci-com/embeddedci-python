@@ -305,6 +305,12 @@ class TimelineSession(PinClaims):
             raise TimelineError("a benchpod.timeline() block is already open on this pod")
         if current() is not None:
             raise TimelineError("a timeline is already open on this thread")
+        # Timed commands are queued, not sent through BenchPod.command's I/O voltage check, and the
+        # pod's sequence code takes a missing voltage from its default profile. Check it before the
+        # block records anything, while commands still go straight to the pod.
+        ensure = getattr(self._pod, "_ensure_la_voltage", None)
+        if ensure is not None:
+            ensure()
         self._owner = threading.get_ident()
         self._pod._recorder = self
         self._active = True
