@@ -306,3 +306,21 @@ def test_j1_profiles_use_all_channels_and_preserve_explicit_down():
     assert not pod.la_mv
     bp.save_wiring({"version": 2, "la_mv": 3300, "pulls": {"7": "down", "14": "up"}}, name="draft")
     assert json.loads(pod.profiles["draft"])["pulls"] == {"7": "down", "14": "up"}
+
+
+class J1Pod(ProfilePod):
+    def command(self, req: dict) -> Any:
+        reply = super().command(req)
+        if req["cmd"] == "wiring_list":
+            reply["j1_profiles"] = True
+        return reply
+
+
+def test_j1_profile_with_pulls_needs_la_mv_before_anything_is_sent():
+    pod = J1Pod()
+    bp = BenchPod(transport=pod, lease=False)
+    with pytest.raises(ValueError, match="pulls need la_mv"):
+        bp.save_wiring({"version": 2, "pulls": [1, 2]}, name="bad")
+    assert not pod.sent("wiring_put")
+    bp.save_wiring({"version": 2, "la_mv": 3300, "pulls": [1, 2]}, name="good")
+    bp.save_wiring({"version": 2, "pulls": []}, name="nopulls")   # no pulls: nothing to switch

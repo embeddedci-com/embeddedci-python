@@ -794,3 +794,12 @@ def _parse_signals(value: Any, unknown: List[str]) -> List[Signal]:
 class _J1Wiring(Wiring):
     """The switchable pull network on a pod reporting j1_profiles."""
     _pull_table = {la: PullHw(("up", "down"), "up", "10k") for la in range(1, 15)}
+
+    def _errors(self) -> List[str]:
+        errs = super()._errors()
+        # The firmware refuses a J1 profile with pull resistors but no I/O voltage (the pulls are
+        # switched against la_mv). A profile read back from the pod is not judged: it is stored.
+        if self.source != "pod" and self.la_mv is None and self.pulls:
+            errs.append("pulls need la_mv: a profile for a pod with switchable J1 pulls must set the I/O "
+                        "voltage (la_mv 1800, 3300 or 5000) when it lists pulls")
+        return errs
