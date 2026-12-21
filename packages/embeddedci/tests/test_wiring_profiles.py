@@ -273,3 +273,19 @@ def test_j1_activation_and_deactivation():
     bp.clear_default_wiring()
     assert not pod.default and "board" in pod.profiles
     assert not BenchPod(transport=pod, lease=False).wiring.j1_3v3
+
+
+def test_reconnect_never_drives_an_inactive_or_stale_voltage():
+    pod = ProfilePod({"active": NRF, "draft": NRF}, default="active")
+    bp = BenchPod(transport=pod, lease=False, wiring_profile="draft")
+    assert bp.wiring.profile_name == "draft"
+    bp._auto_la_voltage()
+    assert not pod.la_mv
+    bp.load_wiring("active")
+    pod.revs["active"] += 1
+    bp._auto_la_voltage()
+    assert not pod.la_mv
+    bp.load_wiring()
+    bp.clear_default_wiring()
+    bp._auto_la_voltage()
+    assert not pod.la_mv

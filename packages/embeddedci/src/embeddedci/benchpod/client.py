@@ -563,6 +563,17 @@ class BenchPod:
                 return
             if self.get_la_voltage().voltage is not None:
                 return
+            # A saved draft, a deactivated selection, or a cached revision must
+            # never drive REF on reconnect. New firmware owns restoration itself.
+            listing = self._pod_wiring_list()
+            if not listing or listing.get("j1_profiles") or not listing.get("default"):
+                return
+            name = self._wiring.profile_name
+            if listing["default"] != name or not any(
+                p.get("name") == name and p.get("rev") == self._wiring.profile_rev
+                for p in listing["profiles"]
+            ):
+                return
             self.set_la_voltage(want)
             _log.info("connect: I/O voltage %g V from the wiring profile %s", want,
                       self._wiring.profile_name or "(this connection's)")
