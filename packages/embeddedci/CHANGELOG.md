@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Decode UART and align DUT supply readings with measured `@on_pod` runs. Saved runs retain both traces. Supply capture requires firmware 4.2.3 (feature `sequence_power_capture`).
+- Decode UART and align DUT supply readings with measured `@on_pod` runs. Saved runs retain both traces. Supply capture requires firmware 4.2.3 (feature `sequence_power_capture`). In firmware 4.2.3 it returns no readings once the pod has restarted, and the run reports a truncated supply profile; a later firmware fixes this.
 - Never drive the LA pins at another I/O voltage than the wiring profile of the connection. With no voltage on the pod,
   the SDK sets the profile's before the first LA operation (the firmware would take the pod's default profile's: a
   `wiring_profile=` for a 1.8 V board drove 3.3 V). With another voltage on the pod, UART, capture, flash, pulls, GPIO, buses and
