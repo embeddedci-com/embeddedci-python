@@ -1,12 +1,14 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.2.1
 
 - `set_wiring` builds the profile the pod takes: on a pod with switchable J1 pulls the pulls may use LA9-LA14 and a list means
-  pull-up, and a profile with pulls but no `la_mv` is rejected before it is sent. Needs the SDK changes listed under
-  Unreleased in the `embeddedci` changelog.
+  pull-up, and a profile with pulls but no `la_mv` is rejected before it is sent. Needs embeddedci
+  4.2.1 (`embeddedci>=4.2.1,<5`).
 - A profile stored on the pod with `vref: "dut"` no longer makes `wiring`, `power_on` and `save_wiring` fail; and LA tools raise a
   clear error instead of using the wrong I/O voltage for the connection's profile.
+- `set_wiring` and `set_la_voltage` no longer take `vref: "dut"`: J1 pin 21 is an output only, so do not connect a supply of
+  the DUT to it.
 
 ## 4.2.0
 
