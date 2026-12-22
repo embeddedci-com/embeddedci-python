@@ -720,6 +720,7 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0119": (FirmwareError, _NO_FIELDS),                   # seq_timeline_gap {n, expected}
     "BP0120": (FirmwareError, _NO_FIELDS),                   # seq_timeline_full {free}
     "BP0121": (FirmwareError, _NO_FIELDS),                   # seq_timeline_option {option, detail}
+    "BP0122": (FirmwareError, _NO_FIELDS),                   # power_supply_interlock {supply, other}
 }
 
 

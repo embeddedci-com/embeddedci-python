@@ -956,7 +956,8 @@ bp.clear_default_wiring()        # deactivate and keep the saved profile
 
 On v4 and newer, `j1_3v3` and `j1_1v8` control auxiliary outputs 17 and 18. On v4.1
 `can_enabled` wakes the transceiver without starting traffic. Starting CAN also wakes it.
-These flags default to false. The I/O voltage drives REF on J1.21. Leave the voltage
+These flags default to false. Setting both `j1_3v3` and `j1_1v8` is also what allows both outputs to be on at the
+same time (`BP0122` otherwise). The I/O voltage drives REF on J1.21. Leave the voltage
 unset for REF off on v4.1. Never wire a DUT supply to REF. Main DUT power stays explicit.
 A connection can keep its local wiring after deactivation. Use `bp.load_wiring()` to reload.
 
@@ -1036,9 +1037,15 @@ state back. An omitted supply is the wiring profile's.
 | `"1v8"` | switched 1.8 V, J1 pin 18; BenchPod v4 only | no |
 
 `"3v3"` and `"1v8"` need the hardware fact and feature `supply_3v3_1v8` (`ValueError` before anything
-is sent on a pod without it). They follow the active profile on supporting firmware, operate independently of the eFuses and
-have no current monitor (`measure_power` and `power_profile` on one raise `ValueError`: use an
+is sent on a pod without it). They start off unless the active profile enables them (firmware before 4.2.3 switched both on
+at boot), operate independently of the eFuses and have no current monitor (`measure_power` and `power_profile` on one raise `ValueError`: use an
 external INA monitor). Any other string is a `ValueError` listing the four.
+
+Only one of `"3v3"` and `"1v8"` may be on by default (firmware after 4.2.4): J1 pins 17 and 18 sit side by side, and a
+leftover or mistaken 3.3 V output must not join a 1.8 V board. Switching the second one on raises `FirmwareError`
+with `code == "BP0122"`, and the first stays on. If the board needs both, set `j1_3v3` and `j1_1v8` to `True` in the pod's
+active wiring profile. This is not short-circuit protection: with only 3.3 V on and the two pins bridged, 3.3 V still
+reaches the 1.8 V wire.
 
 `TargetStatus.supplies` is a dict by name (`"3v3"` and `"1v8"` only on v4, with just `enabled`);
 `supply(name)` reads one. `PowerStatus.supplies` has `"5v"` and `"external"`.

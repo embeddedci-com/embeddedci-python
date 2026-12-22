@@ -1,5 +1,11 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- The tools and the guide say how `3v3` and `1v8` behave: off unless the pod's default profile enables them (firmware before
+  4.2.3 switched both on at boot), and only one on at a time unless that profile enables both (`BP0122`, firmware after 4.2.4).
+- `set_wiring` describes the profile keys `j1_3v3` and `j1_1v8`.
+
 ## 4.2.1
 
 - `set_wiring` builds the profile the pod takes: on a pod with switchable J1 pulls the pulls may use LA9-LA14 and a list means
