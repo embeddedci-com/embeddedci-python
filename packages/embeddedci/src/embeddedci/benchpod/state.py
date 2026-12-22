@@ -39,22 +39,18 @@ def _raw() -> Any:
 
 @dataclass(frozen=True)
 class VrefOut:
-    """The I/O reference (VREF OUT, J1 pin 21) on BenchPod v4 (:attr:`LaVoltage.vref_out`): the supply every pull-up pulls to, and a
-    reference the DUT can use. It follows the I/O voltage, is 5 V in 5 V mode, or comes from the DUT
-    (``vref="dut"``)."""
+    """J1 pin 21 is VREF OUT only. Do not connect a DUT supply."""
 
-    #: ``"bank"`` (follows the I/O bank, 1.8 or 3.3 V), ``"5v"`` or ``"dut"`` (the DUT's own rail is
-    #: on pin 21 and both of the pod's sources are off; firmware feature ``vref_dut``).
+    #: Bank (1.8 or 3.3 V) or switched 5 V.
     source: str
-    #: What VREF OUT should be, in volts. ``0.0`` from the DUT: it has no setting.
+    #: Expected voltage.
     setting: float
     #: What the pod measures, in volts (``None`` without a reading).
     measured: Optional[float]
     #: ``"ok"``; ``"high"``: more than 0.2 V above its setting, a DUT signal above the I/O voltage
     #: lifts it through the pulls (select 5 V or remove the signal); ``"low"``: overloaded, or
     #: 5 V that did not come up; ``"short"``: shorted or held down (the pulls are off);
-    #: ``"dut_missing"``: from the DUT, below 1.65 V (its rail is off or not wired to pin 21; the
-    #: pulls are off until it is back); ``"unknown"``: no reading yet.
+    #: unknown when no reading is available.
     state: str
     #: VREF OUT is high enough for the pull resistors to work.
     up: bool
@@ -147,7 +143,7 @@ class TargetStatus:
     """The target-power supplies (``BenchPod.target_status``)."""
 
     #: By name: ``"5v"`` and ``"external"`` always; ``"3v3"`` and ``"1v8"`` on BenchPod v4 (feature
-    #: ``supply_3v3_1v8``), which are on from boot.
+    #: ``supply_3v3_1v8``), which follow the active profile at boot on supporting firmware.
     supplies: Dict[str, SupplyState]
     #: False on boards that cannot read the eFuse state back.
     supported: bool = True
@@ -618,7 +614,7 @@ class AdcReading:
 
 @dataclass(frozen=True)
 class DacLine:
-    """This pod's own line for a DAC output, from two DMM readings (``BenchPod.calibrate_dac``)."""
+    """DAC line or endpoint summary for a five-point bipolar curve."""
 
     #: ``volts = a + b * code16``: volts at code 0 and volts per 16-bit code.
     a: float
@@ -627,13 +623,15 @@ class DacLine:
     #: others) and the gain difference in ppm.
     offset: float
     gain_ppm: int
+    points: int = 2
 
     @classmethod
     def from_reply(cls, d: Any) -> Optional["DacLine"]:
         if not isinstance(d, dict):
             return None
         return cls(a=(_opt_int(d, "a_uv") or 0) / 1e6, b=(_opt_int(d, "b_pv") or 0) / 1e12,
-                   offset=(_opt_int(d, "offset_uv") or 0) / 1e6, gain_ppm=_opt_int(d, "gain_ppm") or 0)
+                   offset=(_opt_int(d, "offset_uv") or 0) / 1e6, gain_ppm=_opt_int(d, "gain_ppm") or 0,
+                   points=_opt_int(d, "points") or 2)
 
 
 @dataclass(frozen=True)

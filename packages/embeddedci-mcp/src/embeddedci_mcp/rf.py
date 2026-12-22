@@ -17,7 +17,7 @@ def _client(**kwargs):
 def register(mcp):
     @mcp.tool(annotations=ToolAnnotations(title="RF agent status", openWorldHint=False, readOnlyHint=True))
     def rf_status() -> dict[str, Any]:
-        """Get RF agent inventory and capabilities using RF_CONNECTION and RF_TOKEN."""
+        """Get RF agent inventory and capabilities using RF_CONNECTION and the configured credentials."""
         with _client() as client:
             return client.status()
 
@@ -58,3 +58,30 @@ def register(mcp):
                     echo.write(value)
                     return {"notification_matches": notifications.next().value == value,
                             "readback_matches": echo.read() == value}
+
+    @mcp.tool(annotations=ToolAnnotations(title="Test simulated NB-IoT attach", openWorldHint=False, readOnlyHint=False, destructiveHint=False))
+    def rf_nbiot_iq(profile: str = "lab-echo") -> dict[str, Any]:
+        """Simulate NB-IoT with IQ samples. Use lab-echo for a valid SIM and UDP echo, lab-bad-sim for failed authentication or lab-reject for an unknown subscriber. No RF transmission."""
+        if profile not in ("lab-echo", "lab-reject", "lab-bad-sim"):
+            raise ValueError("expected a lab profile")
+        with _client(lease="mcp/nbiot") as client:
+            with client.nbiot().cell(profile=profile, backend="iq", timeout=60) as cell:
+                result: dict[str, Any] = {"backend": cell.backend}
+                if profile == "lab-echo":
+                    ue = cell.wait_attached(device="dut-a")
+                    cell.simulate_udp(device=ue.device, payload=b"embeddedci")
+                    result["echo_matches"] = cell.wait_echo(device=ue.device).payload == b"embeddedci"
+                else:
+                    ue = cell.wait_rejected(device="dut-a")
+                result.update(authenticated=ue.authenticated, ipv4=ue.ipv4,
+                              steps=[e["data"]["type"] for e in cell.events()])
+                return result
+
+    @mcp.tool(annotations=ToolAnnotations(title="Measure simulated IQ power", openWorldHint=False, readOnlyHint=False, destructiveHint=False))
+    def rf_iq_power() -> dict[str, Any]:
+        """Measure a short simulated SC16 fixture in dBFS, without transmitting."""
+        with _client(lease="mcp/iq-power") as client:
+            if not client.has("nbiot.sim"):
+                raise ValueError("requires a simulated RF fixture")
+            capture = client.sdr("sdr1").capture(center_hz=900000000, sample_rate_hz=1920000, samples=256)
+            return capture.measure_power()

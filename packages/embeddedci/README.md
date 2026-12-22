@@ -17,6 +17,8 @@ can:
 * run **timed sequences** on the pod's own clock with `@on_pod` (see [Timed sequences](docs/sequences.md): tutorial, [how-to guides](docs/sequences-how-to.md), [reference](docs/sequences-reference.md), [how it works](docs/sequences-how-it-works.md))
 * check what the DUT's **screen** shows, and press its buttons, with the AI Vision board
   (`embeddedci.aivision`, see [AI Vision board](#ai-vision-board))
+* test Wi-Fi and BLE with [BenchPod RF](docs/rf.md), including a preview
+  of NB-IoT and SDR testing on a simulated radio
 
 The same test runs against a pod on your desk or a remote pod in CI.
 
@@ -195,16 +197,7 @@ if st.vref_out and st.vref_out.state == "high":
 `VrefOut` (`Pin21` is the old name) has `source` (`"bank"`, `"5v"` or `"dut"`), `setting` and `measured` (volts), `state` (`"ok"`,
 `"high"`, `"low"`, `"short"`, `"dut_missing"` or `"unknown"`), `up` (high enough for the pulls), `ok` and `from_dut`.
 
-**Pin 21 from the DUT (BenchPod v4).** When the DUT has its own I/O rail and it is wired to J1 pin 21,
-the pod can use it as the reference instead of supplying pin 21 itself. You state it with
-`vref: "dut"` in the wiring profile (absent: the pod supplies pin 21 as before) or
-`bp.set_la_voltage(3.3, vref="dut")` (`vref="pod"` takes it back; `set_la_voltage(vref="dut")` alone works once
-an I/O voltage is set). The pod switches both of its sources off and accepts 1.65 to 5.5 V on pin 21: otherwise it
-supplies pin 21 itself again and `FirmwareError` `BP0096` is raised. `power_on()` applies the key after the supply is on
-(the DUT's rail usually comes from it) and retries for a few seconds while the DUT boots. If the DUT's rail goes away
-later, `get_la_voltage().vref_out.state` is `"dut_missing"` and the pull resistors are off until it is back.
-`vref="dut"` does not go with `la_mv` 5000 (5 V I/O is the pod's own source) and needs the `vref_dut` feature
-(`bp.supports("vref_dut")`); no board is built yet, so it is host-tested only so far.
+J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
 
 Other constructor arguments: `timeout` (seconds, default 30), `api_key`, `api_base`,
 `cloud_token`, `cloud_audience`, `cloud_user_token`, `lease`, `lease_wait`, `lease_ttl` (see [Cloud](#cloud-embeddedcidevice-name)),
@@ -884,7 +877,6 @@ print(wiring.describe())                        # a pin table: bias resistor and
 | Key | When not set | Meaning |
 |---|---|---|
 | `la_mv` | not set | LA I/O-bank voltage in mV (1800 or 3300; 5000 on v4); `wiring.la_voltage` in volts |
-| `vref` | not set | `"dut"`: the DUT's I/O rail is wired to J1 pin 21 and supplies it (BenchPod v4, feature `vref_dut`; see above); not set: the pod supplies it |
 | `supply` | not set (pass `supply=`) | the target-power supply: `"5v"`, `"external"` or, on BenchPod v4, `"3v3"` / `"1v8"`; every power call that names no supply uses it. Stored with the old key `efuse` (1 / 2) next to it for `"5v"` and `"external"`; a profile with only `efuse` is read as before |
 | `uart_rx`, `uart_tx`, `uart_baud` | not wired, not wired, `115200` | `rx` samples the DUT's TX; `tx` drives the DUT's RX |
 | `uart_parity`, `uart_stop_bits` | `"none"`, `1` | The UART frame after the 8 data bits (`"even"`, `"odd"`; 2 stop bits). `open_uart`, `capture_uart` and `power_cycle_and_capture` use it when `parity` / `stop_bits` are omitted; anything but 8N1 needs firmware 3.10.8+ |
@@ -951,8 +943,24 @@ bp.delete_wiring("old")                      # not the default
 connection uses; both are empty when the profile came from elsewhere.
 
 Scripts and tests never save on their own: a test that changes the baud for one run must not change
-the bench for everyone. Saving never changes the default; the pod's first profile becomes its
-default. Saving the profile this connection loaded checks nobody saved it meanwhile: when someone
+the bench for everyone. On profile-aware firmware the first save leaves the profile inactive.
+Earlier firmware made the first save active. Editing an active profile applies electrical
+changes immediately. Check your connections before saving or activating.
+
+```python
+bp.save_wiring({"version": 2, "la_mv": 3300, "j1_3v3": True,
+                "j1_1v8": False, "can_enabled": False}, name="fixture")
+bp.set_default_wiring("fixture")  # apply now and on subsequent normal boots
+bp.clear_default_wiring()        # deactivate and keep the saved profile
+```
+
+On v4 and newer, `j1_3v3` and `j1_1v8` control auxiliary outputs 17 and 18. On v4.1
+`can_enabled` wakes the transceiver without starting traffic. Starting CAN also wakes it.
+These flags default to false. The I/O voltage drives REF on J1.21. Leave the voltage
+unset for REF off on v4.1. Never wire a DUT supply to REF. Main DUT power stays explicit.
+A connection can keep its local wiring after deactivation. Use `bp.load_wiring()` to reload.
+
+ Saving the profile this connection loaded checks nobody saved it meanwhile: when someone
 did, `save_wiring` raises `FirmwareError` with `code == "BP0009"` instead of overwriting their change
 (`load_wiring` to see it). Saving refuses with `BP0016` while the DAC runs or a capture holds the
 pod's bus; reading never touches it. Firmware that stores no profiles: `save_wiring()` replaces a
@@ -1028,7 +1036,7 @@ state back. An omitted supply is the wiring profile's.
 | `"1v8"` | switched 1.8 V, J1 pin 18; BenchPod v4 only | no |
 
 `"3v3"` and `"1v8"` need the hardware fact and feature `supply_3v3_1v8` (`ValueError` before anything
-is sent on a pod without it). They are on from boot, independent of the eFuses and of resets, and
+is sent on a pod without it). They follow the active profile on supporting firmware, operate independently of the eFuses and
 have no current monitor (`measure_power` and `power_profile` on one raise `ValueError`: use an
 external INA monitor). Any other string is a `ValueError` listing the four.
 
@@ -2315,7 +2323,14 @@ Calibration.
 With a bench DMM the pod can also take out what the offset leaves (firmware 3.9.4+, capability
 `cal_dmm`, `Capabilities.cal_dmm`): its own DAC line per output, then the ADC gain per source.
 Every step is optional and stored on its own; an output or source without one keeps the built-in
-fit. Disconnect the DUT from the DAC outputs first: this drives up to ±5 V on them.
+fit. Disconnect the DUT from the DAC outputs first. The two-point procedure drives up to ±5 V.
+
+For five-point bipolar calibration check `bp.calibration().raw.get("bipolar5")` first.
+Use a DC meter covering ±11.5 V. Drive `"12v"` at each of `bp.DMM_BIPOLAR_POINTS`
+(−11.5, −5, 0, +5, +11.5 V). Collect each returned code and settled DMM voltage as below.
+Call `bp.calibrate_dac("12v", points)`. With `points == 5` on the returned DAC line,
+the coefficients summarize the outer endpoints. Firmware interpolates all five readings.
+A two-point write restores the linear mode.
 
 ```python
 points = []

@@ -189,7 +189,7 @@ description, ranges and enums, so an agent sees more than this table.
 | `connect` | Open a connection (closing any previous one) and report status, capabilities and where the wiring profile came from. Without a `connection` or a configured default (`--connection`, `BENCHPOD_CONNECTION`, the CLI's saved connection), finds the one pod on the LAN over mDNS. `wiring_profile` names a profile stored on the pod (default: the pod's default profile). | `connection`, `la_voltage`, `lease_wait_s=30`, `wiring_profile` |
 | `disconnect` | Close UART/CAN sessions and the connection, releasing a cloud lease. | none |
 | `status` | Firmware, capabilities, LA voltage, open sessions and warnings (works when not connected); `eth_mac` and `wifi_mac`, the MACs a network admin registers before the pod gets an address (from the pod with firmware after 3.10.7, else from embeddedci.com's record; `wifi_mac` null until the pod scanned for Wi-Fi or joined). | none |
-| `set_la_voltage` | Select the LA I/O voltage to match the DUT (1.8 V needs a rev3 pod). Usually not needed: `connect` sets it from the wiring profile's `la_mv` (and `vref`). | `la_voltage` (omit to read), `vref` (`dut`: the DUT's rail supplies J1 pin 21, BenchPod v4; or `pod`) |
+| `set_la_voltage` | Select the LA I/O voltage to match the DUT. J1 pin 21 is VREF OUT only. Do not connect a DUT supply. | `la_voltage` (omit to read), `vref` (only `pod`) |
 
 ### Cloud (embeddedci.com)
 
@@ -424,7 +424,9 @@ server's device lease, the one the web app and other runs see.
 | `vision_cloud_boards` | The AI Vision boards on embeddedci.com, online or not, with the `connection` to pass to `vision_connect`. | none |
 | `vision_connect` | Open the AI Vision connection (a LAN address, `discover` or `embeddedci:<name>`; closing a previous one) and report its status. | `connection`, `token`, `lease_as` |
 | `vision_disconnect` | Close the connection and release its lease. | none |
-| `rf_status` | Inspect the RF agent configured via RF_CONNECTION, RF_TOKEN and RF_CA_FILE. | none |
+| `rf_status` | Inspect the agent selected by RF_CONNECTION. Use `embeddedci:<name>` with CLI login or BENCHPOD_API_KEY, or a LAN origin with RF_TOKEN and RF_CA_FILE. | none |
+| `rf_nbiot_iq` | Run a simulated NB-IoT attach and check the UDP echo or rejection timeline. | `profile=lab-echo` |
+| `rf_iq_power` | Measure a synthetic IQ tone in dBFS. | none |
 | `rf_wifi_scan` | Passively scan the dedicated test interface. | `ssid`, `channel`, `timeout` |
 | `rf_ble_scan` | Scan allowed BLE devices under a temporary lease. | `name`, `timeout` |
 | `rf_ble_discover` | Connect to the named DUT and list its GATT services. | `name` |

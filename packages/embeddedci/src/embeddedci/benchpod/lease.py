@@ -5,6 +5,12 @@ repo). Before driving a device over the cloud the client takes a short, renewabl
 run that finds the device busy waits for it to free rather than colliding. The lease is held for the
 whole :class:`~embeddedci.benchpod.client.BenchPod` session: acquired on connect, renewed by a
 background heartbeat, released on close (or it simply expires if the process dies).
+
+An acquire the server may have granted without the client seeing the reply (a timeout, a dropped
+connection, a 5xx) is asked again with the same lease id: the server's acquire is idempotent per
+id, so the retry returns that lease instead of finding the device busy with it. When acquiring
+gives up after such a failure, the id is released anyway, so a grant the client never saw does not
+lock the device until its TTL runs out.
 """
 
 from __future__ import annotations
@@ -32,6 +38,11 @@ _LEASE_HTTP_TIMEOUT = 15.0
 
 class _LeaseUnsupported(Exception):
     """The server has no lease endpoint (older deploy). The client degrades to running unlocked."""
+
+
+class _LeaseUnanswered(CloudAuthError):
+    """No usable answer to a lease request (a timeout, a connection error, an HTTP 5xx): the
+    server may have carried it out. Safe to repeat with the same lease id."""
 
 
 def _default_run_label() -> str:
@@ -83,6 +94,8 @@ class DeviceLease:
         self._lease_id = lease_id or "lease-" + uuid.uuid4().hex
         self._joined = joined
         self._held = False
+        #: An acquire went unanswered: the server may hold the lease for this id.
+        self._maybe_granted = False
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -101,22 +114,38 @@ class DeviceLease:
         """
         deadline = time.monotonic() + max(0.0, wait_timeout)
         warned = False
+        retried = False
         while True:
             try:
                 holder, _ = self._post("lease")
+            except _LeaseUnanswered:
+                self._maybe_granted = True
+                # Ask again with the same id (at least once, else until the wait runs out).
+                if retried and time.monotonic() + poll_interval > deadline:
+                    self._release_unseen()
+                    raise
+                retried = True
+                time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
+                continue
             except _LeaseUnsupported:
                 warnings.warn(
                     "embeddedci: server does not support device leases; running without a lock "
                     "(update the server to serialize concurrent runs).",
                     stacklevel=2,
                 )
+                self._release_unseen()
                 return
+            except BaseException:
+                self._release_unseen()
+                raise
             if holder is None:
                 self._held = True
+                self._maybe_granted = False
                 if not self._joined:
                     self._start_heartbeat()
                 return
             if time.monotonic() >= deadline:
+                self._release_unseen()
                 raise DeviceBusyError(
                     f"BenchPod {self._device!r} is in use by {holder}; waited {wait_timeout:.0f}s "
                     "for it to free. Wait longer (lease_wait, or --benchpod-lease-wait under "
@@ -136,12 +165,23 @@ class DeviceLease:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
-        if self._held and not self._joined:
+        if (self._held or self._maybe_granted) and not self._joined:
             try:
                 self._post("lease/release")
             except (CloudAuthError, ConnectionConfigError):
                 pass  # best-effort; the lease will expire on its own
         self._held = False
+        self._maybe_granted = False
+
+    def _release_unseen(self) -> None:
+        """Acquiring failed after an unanswered request: free the grant the client may not have
+        seen. Never raises."""
+        if not self._maybe_granted:
+            return
+        try:
+            self.release()
+        except Exception:  # noqa: BLE001 - best effort; it runs out on its own
+            self._maybe_granted = False
 
     # -- internals ---------------------------------------------------------------
 
@@ -210,6 +250,9 @@ class DeviceLease:
                 raise _LeaseUnsupported() from exc
             if exc.code in (405, 501):
                 raise _LeaseUnsupported() from exc
+            if exc.code >= 500:
+                raise _LeaseUnanswered(f"device lease {path} failed (HTTP {exc.code}): {detail}") from exc
             raise CloudAuthError(f"device lease {path} failed (HTTP {exc.code}): {detail}") from exc
         except Exception as exc:
-            raise CloudAuthError(f"device lease {path} failed: {exc}") from exc
+            # A timeout or a dropped connection: the request may have reached the server.
+            raise _LeaseUnanswered(f"device lease {path} failed: {exc}") from exc

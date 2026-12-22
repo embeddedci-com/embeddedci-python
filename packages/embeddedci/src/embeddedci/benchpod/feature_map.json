@@ -4,7 +4,7 @@
   "revision": 48,
   "api": 2,
   "min_client_api": 2,
-  "table_sha256": "6b39ff3a325e51f11dab589490218d294f51755bd613c0f8a10055374b1e7042",
+  "table_sha256": "56b58ea2933ec7a5d50164e373d69b7d9e7078e1d40685cd930fbc05ba86ade0",
   "floor": "3.9.2",
   "docs_base": "https://github.com/embeddedci-com/benchpod-firmware/blob/main/docs/",
   "facts": {
@@ -235,6 +235,16 @@
       "firmware": "4.2.1",
       "gateware": 76,
       "date": "2026-12-15"
+    },
+    {
+      "firmware": "4.2.2",
+      "gateware": 76,
+      "date": "2026-12-20"
+    },
+    {
+      "firmware": "4.2.3",
+      "gateware": 77,
+      "date": "2026-12-21"
     }
   ],
   "features": {
@@ -1014,7 +1024,8 @@
       "requires": [
         "vref_out"
       ],
-      "docs": "API.md#pin-21-from-the-dut-external-reference"
+      "docs": "API.md",
+      "status": "retired"
     },
     "la_pull_auto": {
       "rev": 29,
@@ -1135,7 +1146,7 @@
     },
     "sequence_power_capture": {
       "rev": 48,
-      "firmware": "next",
+      "firmware": "4.2.3",
       "board": "any",
       "docs": "API.md#capture-during-a-run"
     }

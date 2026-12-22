@@ -117,6 +117,7 @@
     "capture_la": "(self, samples: 'int' = 4096, *, sample_rate_hz: 'Optional[float]' = None, stop_dac_after: 'Optional[float]' = None, trigger: 'Optional[Trigger]' = None, trigger_timeout: 'float' = 10.0, send: 'Optional[_i2c_master.Send]' = None) -> 'LaCapture'",
     "capture_uart": "(self, *, rx: 'Union[Pin, int, str, None]' = None, tx: 'Union[Pin, int, str, None]' = None, baud: 'Optional[int]' = None, duration: 'float', until: 'Optional[_uart.Until]' = None, parity: 'Optional[str]' = None, stop_bits: 'Optional[int]' = None, half_duplex: 'bool' = False, entry: 'Optional[_uart.UartEntry]' = None, de: 'Union[Pin, int, str, None]' = None, de_active_low: 'bool' = False, port: 'Optional[str]' = None, dtr: 'Optional[bool]' = None, rts: 'Optional[bool]' = None) -> '_uart.UartCapture'",
     "clear_calibration": "(self, part: 'Optional[CalibrationPart]' = None) -> 'Calibration'",
+    "clear_default_wiring": "(self) -> 'None'",
     "close": "(self) -> 'None'",
     "command": "(self, req: 'Dict[str, Any]') -> 'Any'",
     "configure_gpio": "(self, las: 'Sequence[Union[Pin, int, str]]', mode: 'GpioMode' = 'output', *, level: 'Optional[int]' = None) -> 'List[Any]'",
@@ -536,7 +537,8 @@
       "a",
       "b",
       "offset",
-      "gain_ppm"
+      "gain_ppm",
+      "points"
     ],
     "from_reply": "(cls, d: 'Any') -> \"Optional['DacLine']\""
   },
@@ -2350,7 +2352,10 @@
       "version",
       "dut_dirs",
       "pulls",
-      "vref"
+      "vref",
+      "j1_3v3",
+      "j1_1v8",
+      "can_enabled"
     ],
     "assignments": "(self) -> 'Iterator[Tuple[str, int]]'",
     "coerce": "(cls, value: \"Union['Wiring', Mapping[str, Any], str, Path]\") -> \"'Wiring'\"",

@@ -393,6 +393,25 @@ _DMM = {**_CAL, "dmm": True, "zero_count_mc": 65585123,
         "adc_gain_ppm": {"cal1": 1850, "cal2": None, "ext": None}}
 
 
+def test_bipolar_curve_requires_five_confirmed_points():
+    reply = {**_DMM, "dac": {"12v": {"points": 5}}}
+    t = DmmCalPod({"calibrate": lambda req: reply})
+    bp = BenchPod(transport=t, lease=False)
+    pts = [(1592, -11.501), (19219, -5.002), (32780, .000123), (46337, 5.001), (63963, 11.498)]
+    line = bp.calibrate_dac("12v", pts).dac["12v"]
+    assert line and line.points == 5
+    assert t.commands[-1] == {"cmd": "calibrate", "dac": "12v5", "code1": 1592, "uv1": -11501000,
+                              "code2": 19219, "uv2": -5002000, "code3": 32780, "uv3": 123,
+                              "code4": 46337, "uv4": 5001000, "code5": 63963, "uv5": 11498000}
+    with pytest.raises(ValueError):
+        bp.calibrate_dac("5v", pts)
+    with pytest.raises(ValueError):
+        bp.calibrate_dac("12v", pts[::-1])
+    reply.update(_DMM)
+    with pytest.raises(BenchPodError, match="did not confirm"):
+        bp.calibrate_dac("12v", pts)
+
+
 def test_calibrate_dac_sends_both_points_in_microvolts():
     t = DmmCalPod({"calibrate": lambda req: _DMM})
     bp = BenchPod(transport=t, lease=False)

@@ -71,65 +71,11 @@ def test_set_wiring_rejects_an_invalid_profile(connected):
     assert SESSION.require().wiring.source == "preset"  # nothing changed
 
 
-# -- pin 21 from the DUT (vref) --------------------------------------------------------
-# New SDK code: the mcp-min-sdk job runs these against the oldest SDK the pin allows, which has no
-# Wiring.vref, so they skip there until the pin is raised in the release.
-needs_vref = pytest.mark.skipif("vref" not in Wiring.__dataclass_fields__,
-                                reason="needs an embeddedci with Wiring.vref")
-
-def _v4(connected):
-    connected.vref_pod = True
-    connected.features_rev = 28
-    SESSION.require().refresh_capabilities()
-
-
-@needs_vref
-def test_set_wiring_takes_vref_dut_and_reports_it(connected):
-    result = call("set_wiring", profile={"la_mv": 3300, "vref": "dut"})
-    assert result["vref"] == "dut" and result["profile"]["vref"] == "dut"
-    assert call("wiring")["vref"] == "dut"
-    result = call("set_wiring", profile={"la_mv": 3300})
-    assert result["vref"] is None and "vref" not in result["profile"]
-
-
-@needs_vref
-def test_set_wiring_rejects_a_bad_vref(connected):
-    with pytest.raises(ToolError, match="vref must be"):
-        call("set_wiring", profile={"la_mv": 3300, "vref": "bank"})
-    with pytest.raises(ToolError, match="does not go with la_mv 5000"):
-        call("set_wiring", profile={"la_mv": 5000, "vref": "dut"})
-
-
-@needs_vref
-def test_a_vref_change_is_never_autosaved(connected, monkeypatch):
-    saved = []
-    monkeypatch.setattr(SESSION, "wiring_autosave", True)
-    pod = SESSION.require()
-    monkeypatch.setattr(type(pod), "save_wiring", lambda self, *a, **k: saved.append(1))
-    result = call("set_wiring", profile={"la_mv": 3300, "vref": "dut"})
-    assert not saved and "not autosaved" in (result.get("hint") or "")
-
-
-@needs_vref
-def test_set_la_voltage_tool_takes_vref(connected):
-    _v4(connected)
-    r = call("set_la_voltage", la_voltage=3.3, vref="dut")
-    assert r["vref_out"]["source"] == "dut" and r["vref_out"]["setting"] == 0 and r["vref_out"]["up"] is True
-    assert connected.vref_dut
-    r = call("set_la_voltage", vref="pod")
-    assert r["vref_out"]["source"] == "bank" and not connected.vref_dut
-    with pytest.raises(ToolError):
-        call("set_la_voltage", vref="bank")
-
-
-@needs_vref
-def test_power_on_applies_the_profile_vref(connected):
-    _v4(connected)
-    call("set_wiring", profile={"la_mv": 3300, "vref": "dut", "supply": "5v"})
-    call("power_on")
-    assert connected.vref_dut
-    call("set_wiring", profile={"la_mv": 3300, "supply": "5v"})
-    call("power_on")
+def test_reject_external_reference(connected):
+    with pytest.raises(ToolError, match="VREF OUT"):
+        call("set_wiring", profile={"la_mv": 3300, "vref": "dut"})
+    with pytest.raises((ToolError, ValueError)):
+        call("set_la_voltage", la_voltage=3.3, vref="dut")
     assert not connected.vref_dut
 
 
@@ -266,6 +212,15 @@ needs_debug_port_sdk = pytest.mark.skipif(not hasattr(Wiring, "debug_port"),
                                           reason="the installed embeddedci SDK has no debug_port wiring field")
 
 
+def _sdk_builds_j1_profiles() -> bool:
+    from embeddedci.benchpod import BenchPod
+    return hasattr(BenchPod, "_wiring_kind")
+
+
+needs_j1_sdk = pytest.mark.skipif(not _sdk_builds_j1_profiles(),
+                                  reason="the installed embeddedci SDK builds no J1 profiles")
+
+
 @needs_jtag_sdk
 def test_set_wiring_takes_and_returns_the_jtag_fields(connected):
     result = call("set_wiring", profile={"version": 2, "la_mv": 3300, **JTAG_PROFILE})
@@ -379,3 +334,15 @@ def test_power_on_with_a_profile_when_the_current_one_has_no_supply(connected, m
 
     monkeypatch.setattr(pod, "load_wiring", load_wiring)
     assert call("power_on", wiring_profile="bench")["efuse"] == 2
+
+
+@needs_j1_sdk
+def test_set_wiring_on_a_j1_pod_takes_pulls_on_every_channel(connected):
+    # A pod that reports j1_profiles: every LA channel has a switchable pull, list form means "up".
+    SESSION.require()._j1_pod = True
+    result = call("set_wiring", profile={"la_mv": 3300, "pulls": [7, 8, 11]})
+    assert result["profile"]["pulls"] == [7, 8, 11]
+    wiring = SESSION.require().wiring
+    assert wiring.pull_directions() == {7: "up", 8: "up", 11: "up"}
+    with pytest.raises(ToolError, match="la_mv"):
+        call("set_wiring", profile={"pulls": [1]})

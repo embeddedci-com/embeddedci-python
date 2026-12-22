@@ -19,12 +19,15 @@ a version) still means what it did: what it leaves out takes the default pins' v
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple, Union
 
-from .constants import PULL_TABLE, SUPPLIES, coerce_supply, supply_efuse, warn_efuse
+from .constants import PULL_TABLE, SUPPLIES, PullHw, coerce_supply, supply_efuse, warn_efuse
+
+_log = logging.getLogger(__name__)
 
 PULL_CHANNELS = tuple(PULL_TABLE)
 
@@ -310,13 +313,13 @@ class Wiring:
     #: today's boards). ``None``: the profile leaves the pull resistors as they are.
     #: :meth:`pull_directions` gives either form as the map.
     pulls: Optional[Union[Tuple[int, ...], Mapping[int, str]]] = None
-    #: Who supplies J1 pin 21 (VREF OUT, the reference of the level shifters and pull resistors) on
-    #: BenchPod v4: ``None`` (the pod does, as always) or ``"dut"`` (the DUT's own I/O rail is wired
-    #: to pin 21: the pod switches both of its sources off, and refuses with ``BP0096`` unless pin 21
-    #: reads 1.65 to 5.5 V). Applied with the I/O voltage by :meth:`BenchPod.power_on`. Needs the
-    #: ``vref_dut`` feature; not valid with ``la_mv`` 5000 (5 V I/O is the pod's own source).
-    #: ``"pod"`` is accepted and means ``None``.
+    #: Reserved for compatibility. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
     vref: Optional[str] = None
+    # Powered on activation and reboot. Main target power stays explicit.
+    _pull_table = PULL_TABLE
+    j1_3v3: bool = False
+    j1_1v8: bool = False
+    can_enabled: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "signals", tuple(self.signals))
@@ -393,6 +396,14 @@ class Wiring:
                 base.pop("supply", None)   # the file names its own supply
             data = {**base, **data, "version": WIRING_VERSION}
         data = dict(data)
+        raw_vref = data.get("vref")
+        if not strict and isinstance(raw_vref, str) and raw_vref.strip().lower() not in ("", "pod"):
+            # Firmware 4.0.12 to 4.0.x accepted vref "dut" in a stored profile. It is no longer a valid
+            # setting (J1 pin 21 is VREF OUT only), but a profile the pod already holds must still load:
+            # drop it, and say so (saving the profile again stores it without the key).
+            _log.warning("wiring profile from the pod has vref %r, which is no longer supported (J1 pin 21 "
+                         "is VREF OUT only): ignoring it", raw_vref)
+            del data["vref"]
         if "efuse" in data:   # the old key: 1 / 2 (or "internal" / "external"); null means not set
             raw = data.pop("efuse")
             if raw is not None:
@@ -480,6 +491,8 @@ class Wiring:
         for f in fields(self):
             if f.name in ("signals", "monitors", "extra", "source", "version", "dut_dirs", "pulls", "profile_name", "profile_rev"):
                 continue
+            if f.name in ("j1_3v3", "j1_1v8", "can_enabled") and getattr(self, f.name) is False:
+                continue
             if f.name == "vref" and self.vref is None:
                 continue   # absent = the pod supplies pin 21: older servers and pods never see the key
             out[f.name] = getattr(self, f.name)
@@ -493,7 +506,7 @@ class Wiring:
         if isinstance(self.pulls, Mapping):
             # the list whenever every pull is its channel's own direction: every reader takes it
             dirs = self.pull_directions()
-            if dirs and all(PULL_TABLE.get(la) and PULL_TABLE[la].default == d for la, d in dirs.items()):
+            if dirs and all(self._pull_table.get(la) and self._pull_table[la].default == d for la, d in dirs.items()):
                 out["pulls"] = sorted(dirs)
             else:
                 out["pulls"] = {str(la): d for la, d in self.pulls.items()}
@@ -569,10 +582,10 @@ class Wiring:
         out: List[str] = []
         for key in ("i2c_sda", "i2c_scl"):
             la = getattr(self, key)
-            if _is_int(la) and la >= 9:
+            if _is_int(la) and la not in self._pull_table:
                 out.append(f"{key} is on LA{la}, which has no pod pull-up; the bus needs external pull-ups")
             elif _is_int(la) and self._pull_may_be(la, "down"):
-                out.append(f"{key} is on LA{la}, which has a {PULL_TABLE[la].ohms} pull-down; keep it "
+                out.append(f"{key} is on LA{la}, which has a {self._pull_table[la].ohms} pull-down; keep it "
                            "disabled on an open-drain bus")
         if _is_int(self.uart_rx) and self._pull_may_be(self.uart_rx, "down"):
             out.append(f"uart_rx is on LA{self.uart_rx}, which has a pull-down; the UART idles high, "
@@ -586,7 +599,7 @@ class Wiring:
             return {int(la): str(d) for la, d in self.pulls.items()}
         out: Dict[int, str] = {}
         for la in self.pulls or ():
-            hw = PULL_TABLE.get(la) if _is_int(la) else None
+            hw = self._pull_table.get(la) if _is_int(la) else None
             if hw:
                 out[int(la)] = hw.default
         return out
@@ -594,7 +607,7 @@ class Wiring:
     def _pull_may_be(self, la: int, direction: str) -> bool:
         """Does LA ``la`` pull ``direction`` with this profile, or may it (``pulls`` None)?"""
         if self.pulls is None:
-            hw = PULL_TABLE.get(la)
+            hw = self._pull_table.get(la)
             return bool(hw and direction in hw.dirs)
         return self.pull_directions().get(la) == direction
 
@@ -604,10 +617,9 @@ class Wiring:
         pins = self.pins()
         dirs = self.pin_dut_dirs()
         io = f"{self.la_voltage:g} V" if self.la_voltage is not None else "not set"
-        lines = [f"LA I/O {io}, target power supply {self.supply or 'not set'}"
-                 + (", pin 21 from the DUT" if self.vref == "dut" else "")]
+        lines = [f"LA I/O {io}, target power supply {self.supply or 'not set'}"]
         for la in range(1, 15):
-            hw = PULL_TABLE.get(la)
+            hw = self._pull_table.get(la)
             bias = f"{hw.ohms} pull-{'/'.join(hw.dirs)}" if hw else "no pull"
             line = f"LA{la:<3} {pins.get(la, '-'):<12} {bias:<16} {dirs.get(la, '')}"
             lines.append(line.rstrip())
@@ -651,12 +663,8 @@ class Wiring:
         if self.la_mv is not None and (not _is_int(self.la_mv) or self.la_mv not in (1800, 3300, 5000)):
             errs.append(f"la_mv must be 1800, 3300 or 5000 (5 V: digital board v4; or None: not set), "
                         f"got {self.la_mv!r}")
-        if self.vref is not None and self.vref != "dut":
-            errs.append(f"vref must be 'dut' (the DUT's rail is on J1 pin 21) or None (the pod supplies it), "
-                        f"got {self.vref!r}")
-        elif self.vref == "dut" and self.la_mv == 5000:
-            errs.append("vref 'dut' does not go with la_mv 5000: 5 V I/O is the pod's own source for pin 21 "
-                        "(use 1800 or 3300 for the pod's I/O side)")
+        if self.vref is not None:
+            errs.append("vref must be omitted. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.")
         if self.supply is not None and self.supply not in SUPPLIES:
             errs.append("supply (the target-power supply) must be "
                         + ", ".join(repr(x) for x in SUPPLIES) + f" (or None: not set), got {self.supply!r}")
@@ -675,6 +683,9 @@ class Wiring:
             errs.append(f"i2c_addr must be a 7-bit address 0x03..0x77, got {self.i2c_addr!r}")
         if self.debug_port is not None and self.debug_port not in DEBUG_PORTS:
             errs.append(f"debug_port must be 'swd' or 'jtag' (or None: automatic), got {self.debug_port!r}")
+        for key in ("j1_3v3", "j1_1v8", "can_enabled"):
+            if not isinstance(getattr(self, key), bool):
+                errs.append(f"{key} must be true or false")
         if not isinstance(self.swd_nreset, bool):
             errs.append(f"swd_nreset must be true or false, got {self.swd_nreset!r}")
         if not isinstance(self.swd_target, str) or len(self.swd_target) > 128:
@@ -706,10 +717,10 @@ class Wiring:
                 errs.append(f"signals[{i}].description must be a string of at most 120 characters")
         if isinstance(self.pulls, Mapping):
             for la, d in self.pulls.items():
-                hw = PULL_TABLE.get(la) if _is_int(la) else None
+                hw = self._pull_table.get(la) if _is_int(la) else None
                 if not hw:
                     errs.append(f"pulls.{la}: must be an LA channel with a pull resistor "
-                                f"({_channels(PULL_CHANNELS)}), got {la!r}")
+                                f"({_channels(tuple(self._pull_table))}), got {la!r}")
                 elif d not in ("up", "down"):
                     errs.append(f"pulls.{la}: must be \"up\" or \"down\", got {d!r}")
                 elif d not in hw.dirs:
@@ -720,9 +731,9 @@ class Wiring:
                             "(e.g. {\"1\": \"up\"}) or a list of channels (e.g. [1, 2])")
             else:
                 for i, la in enumerate(self.pulls):
-                    if not (_is_int(la) and la in PULL_CHANNELS):
+                    if not (_is_int(la) and la in tuple(self._pull_table)):
                         errs.append(f"pulls[{i}] must be an LA channel with a pull resistor "
-                                    f"({_channels(PULL_CHANNELS)}), got {la!r}")
+                                    f"({_channels(tuple(self._pull_table))}), got {la!r}")
         if not isinstance(self.dut_dirs, Mapping):
             errs.append("dut_dirs must be an object of role or signal name -> direction")
         else:
@@ -778,3 +789,17 @@ def _parse_signals(value: Any, unknown: List[str]) -> List[Signal]:
                           active_low=entry.get("active_low", False),
                           description=entry.get("description", "")))
     return out
+
+
+class _J1Wiring(Wiring):
+    """The switchable pull network on a pod reporting j1_profiles."""
+    _pull_table = {la: PullHw(("up", "down"), "up", "10k") for la in range(1, 15)}
+
+    def _errors(self) -> List[str]:
+        errs = super()._errors()
+        # The firmware refuses a J1 profile with pull resistors but no I/O voltage (the pulls are
+        # switched against la_mv). A profile read back from the pod is not judged: it is stored.
+        if self.source != "pod" and self.la_mv is None and self.pulls:
+            errs.append("pulls need la_mv: a profile for a pod with switchable J1 pulls must set the I/O "
+                        "voltage (la_mv 1800, 3300 or 5000) when it lists pulls")
+        return errs

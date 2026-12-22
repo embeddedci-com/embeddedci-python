@@ -108,6 +108,20 @@ def test_pull_by_direction(gpio_pod, bench):
     BP0024, a channel without a resistor with BP0023. Firmware with la_pull_dir answers itself;
     older firmware gets pullup on/off and the SDK refuses the same way."""
     up, down, bare = bench.free_pull_la, bench.free_pulldown_la, bench.free_la[0]
+    if gpio_pod.supports("la_pull_strength"):
+        for la in (up, down, bare):
+            try:
+                for direction, level in (("up", 1), ("down", 0)):
+                    st = gpio_pod.set_pull(la, direction)
+                    assert st.supported == ("up", "down") and st.state == direction
+                    assert st.strength == "10k" and not st.held
+                    assert gpio_pod.gpio(la, "input").read() == level
+                    gpio_pod.release_gpio(la)
+            finally:
+                gpio_pod.release_gpio(la)
+                gpio_pod.command({"cmd": "la_pull", "la": la, "pull": "auto"})
+            assert la not in gpio_pod.enabled_pulls()
+        return
     new_fw = gpio_pod.supports("la_pull_dir")
     try:
         st = gpio_pod.set_pull(up, "up")

@@ -2,7 +2,25 @@
 
 ## Unreleased
 
-- Decode UART and align DUT supply readings with measured `@on_pod` runs. Saved runs retain both traces. Supply capture requires firmware feature `sequence_power_capture`.
+- Decode UART and align DUT supply readings with measured `@on_pod` runs. Saved runs retain both traces. Supply capture requires firmware 4.2.3 (feature `sequence_power_capture`).
+- Never drive the LA pins at another I/O voltage than the wiring profile of the connection. With no voltage on the pod,
+  the SDK sets the profile's before the first LA operation (the firmware would take the pod's default profile's: a
+  `wiring_profile=` for a 1.8 V board drove 3.3 V). With another voltage on the pod, UART, capture, flash, pulls, GPIO, buses and
+  sensor emulation raise `BenchPodError` until you call `power_on()`, `set_la_voltage()` or `load_wiring()`. A
+  `with benchpod.timeline()` block does the same check when it opens.
+- On a pod with switchable J1 pulls (`j1_profiles`), profiles from `wiring=`, the `wiring` setter and `BENCHPOD_WIRING`
+  take pulls on LA9-LA14, a list of pulls means pull-up, and `save_wiring` keeps the directions the profile had.
+  `power_on` applies the pulls at 5 V and resets all 14 channels.
+- A profile for such a pod that lists pulls without `la_mv` raises `ValueError` ("pulls need la_mv") before it is sent.
+- A profile stored on the pod with `vref: "dut"` (accepted by firmware 4.0.12 to 4.0.x, rejected since #251) loads again:
+  the key is dropped with a warning instead of making `bp.wiring` raise.
+
+## 4.2.0
+
+- Connect to BenchPod RF over the LAN or through EmbeddedCI with RF("embeddedci:radio-lab", lease="test").
+- Discover radios and test Wi-Fi and Bluetooth LE under one renewable reservation.
+- Test NB-IoT attach, SIM authentication, rejection and UDP echo in software. Choose the IQ simulator for signal processing or the scripted simulator for quick checks.
+- Measure power and spectrum from simulated SC16 samples. Cellular hardware support is still in development.
 
 ## 4.1.6
 
@@ -154,10 +172,7 @@ is sent, with the version it needs. Start with `docs/sequences.md`.
 Update the SDK and the MCP server together. Needs firmware 4.0.12 for the new features (BenchPod v4 only;
 no v4 board is built yet, so they are host-tested only).
 
-- Pin 21 from the DUT: `Wiring.vref` (`"dut"`: the DUT's own I/O rail is wired to J1 pin 21; absent: the
-  pod supplies it) and `set_la_voltage(volts=None, *, vref=None)`. `power_on()` applies the profile's `vref`
-  after the supply is on and retries for a few seconds while the DUT boots; `FirmwareError` `BP0096` when pin 21
-  is not 1.65 to 5.5 V. `VrefOut.source` can be `"dut"` and `state` `"dut_missing"`.
+- External reference selection has since been retired. J1 pin 21 is VREF OUT only.
 - 5 V mode: the pod pulls up the lines it drives (UART TX, SPI, GPIO outputs) by itself (firmware feature
   `la_pull_auto`, `pull="auto"`). You no longer switch the pull-up on for pod outputs. `power_on()` sends
   `"auto"` instead of `"off"` for the channels the profile does not list, and a `set_pull` always wins.

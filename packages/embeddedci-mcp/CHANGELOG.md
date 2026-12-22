@@ -1,5 +1,19 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- `set_wiring` builds the profile the pod takes: on a pod with switchable J1 pulls the pulls may use LA9-LA14 and a list means
+  pull-up, and a profile with pulls but no `la_mv` is rejected before it is sent. Needs the SDK changes listed under
+  Unreleased in the `embeddedci` changelog.
+- A profile stored on the pod with `vref: "dut"` no longer makes `wiring`, `power_on` and `save_wiring` fail; and LA tools raise a
+  clear error instead of using the wrong I/O voltage for the connection's profile.
+
+## 4.2.0
+
+- Add BenchPod RF inventory, Wi-Fi and Bluetooth LE scans, GATT discovery and echo verification.
+- Run simulated NB-IoT attach tests and measure a synthetic IQ tone. Set RF_CONNECTION to the same local or EmbeddedCI connection used by the Python SDK.
+- Require EmbeddedCI SDK 4.2.0 for RF support.
+
 ## 4.1.2
 
 - Honor explicit heartbeats for short sequences and explain how to check the outcome after a timeout.
@@ -59,8 +73,7 @@ firmware 4.1.0 or later for them.
 
 Update the SDK and the MCP server together. Needs embeddedci 4.0.12 or later.
 
-- `set_la_voltage` takes `vref` (`dut` or `pod`); `set_wiring` accepts the profile key `vref` (`dut`), which
-  is never autosaved; `wiring` reports it. Pin 21 from the DUT is BenchPod v4 only.
+- External reference selection has since been retired. J1 pin 21 is VREF OUT only.
 - Tool text for 5 V mode: the pod pulls up the lines it drives by itself, so the tools no longer tell you to
   switch the pull-up on for pod outputs.
 
