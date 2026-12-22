@@ -1,5 +1,11 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- The error catalog has `BP0122` (`power_supply_interlock`). Firmware after 4.2.4 allows only one of `"3v3"` and `"1v8"` (J1 pins 17
+  and 18) to be on: scripts that switch both on are now refused with `FirmwareError`, unless the pod's active wiring
+  profile has both `j1_3v3` and `j1_1v8` true. The SDK needs no change to work with it.
+
 ## 4.2.1
 
 - Decode UART and align DUT supply readings with measured `@on_pod` runs. Saved runs retain both traces. Supply capture requires firmware 4.2.4. Firmware 4.2.3 has the feature (`sequence_power_capture`) but returns no readings once the pod has restarted.

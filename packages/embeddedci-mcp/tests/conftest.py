@@ -209,11 +209,15 @@ class FakeTransport(Transport):
                     "external": {"enabled": 0, "fault": 1, "valid": 1},
                     **({k: {"enabled": v} for k, v in self.switched.items()} if self.switched is not None else {})}}
 
-    #: Set to {"3v3": True, "1v8": True} to fake a BenchPod v4 with the switched 3.3 V and 1.8 V supplies.
+    #: Set to {"3v3": False, "1v8": False} to fake a BenchPod v4 with the switched 3.3 V and 1.8 V supplies. As in the
+    #: firmware, only one may be on (no profile here enables both).
     switched = None
 
     def _cmd_target_power(self, req):
         if "supply" in req and self.switched is not None:
+            other = {"3v3": "1v8", "1v8": "3v3"}.get(req["supply"])
+            if req["enabled"] and other and self.switched[other] and not self.switched[req["supply"]]:
+                raise firmware_error("", cmd="target_power", code="BP0122", values={"supply": req["supply"], "other": other})
             self.switched[req["supply"]] = req["enabled"]
         return {"supply": req.get("supply"), "enabled": req["enabled"]}
 

@@ -129,7 +129,9 @@ WiredEfuse = Annotated[Optional[Literal[1, 2]], Field(description=(
 PowerSupply = Annotated[Optional[Literal["5v", "external", "3v3", "1v8"]], Field(description=(
     "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on "
     "BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). "
-    "3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. "
+    "3v3 and 1v8 are independent of the eFuses and have no current monitor. They start off unless the pod's active "
+    "wiring profile enables them (firmware before 4.2.3 switched both on at boot). Only one of the two may be on "
+    "(BP0122) unless the active profile enables both. "
     "Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has "
     "3v3 and 1v8)."))]
 BaudRate = Annotated[int, Field(ge=300, le=4_000_000)]
@@ -694,7 +696,8 @@ async def set_wiring(
         "[{name, la, direction, active_low, description}], pulls (the pull resistors power_on switches "
         "on, the others off: {\"1\": \"up\", \"2\": \"up\", \"8\": \"down\"}, or a list of channels "
         "that pull their own way, e.g. [1, 2]; today LA1-LA6 pull up, LA7/LA8 down; left out: "
-        "power_on leaves the pulls as they are). What it leaves out is undefined (not "
+        "power_on leaves the pulls as they are), j1_3v3 and j1_1v8 (BenchPod v4: true switches that J1 output on "
+        "while the profile is the pod's default; both true is the only way to have both on, so ask the user first). What it leaves out is undefined (not "
         "wired); a pin set to null is not wired. {\"version\": 1} objects fill in the old default pins."))],
     save: Annotated[bool, Field(description=(
         "Also store it on the pod (as save_wiring does). Default false: this connection only, unless "

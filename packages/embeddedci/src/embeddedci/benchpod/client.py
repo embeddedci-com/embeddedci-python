@@ -1565,7 +1565,10 @@ class BenchPod:
         forms still work: the ints 1 and 2, an :class:`Efuse` and ``"internal"``. ``efuse=`` is
         the deprecated keyword for them (passing both it and ``supply`` is a :class:`ValueError`).
 
-        ``"3v3"`` and ``"1v8"`` follow the active profile at boot on supporting firmware and are independent of the eFuses.
+        ``"3v3"`` and ``"1v8"`` are independent of the eFuses. They start off unless the pod's active wiring
+        profile enables them (firmware before 4.2.3 switched both on at boot). Firmware after 4.2.4 allows
+        only one of them on: switching the second one on raises :class:`FirmwareError` with ``code``
+        ``"BP0122"``, unless the active profile has both ``j1_3v3`` and ``j1_1v8`` true.
         :attr:`TargetStatus.supplies` reports them. Older boards have them always on: raises
         :class:`ValueError` there.
 
