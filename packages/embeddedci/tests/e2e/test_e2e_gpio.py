@@ -328,3 +328,32 @@ def test_step_train_is_timed_from_the_trigger(trigger_pod, bench):
     widths = la.pulse_widths(ch, level=1)
     assert len(widths) >= 8 and all(abs(w - 0.002) < 0.0002 for w in widths), widths
     assert la.frequency(ch) == pytest.approx(250.0, rel=0.02)
+
+
+@FREE_LA
+@pytest.mark.parametrize("async_", [False, True])
+def test_on_pod_supply_capture_keeps_hard_uart_edges(gpio_pod, bench, async_):
+    """Generate 8N1 'U' on an unwired pin, with enough idle time to sample either side.
+    No DUT UART or power switching required. Check both scheduled timing and measured bits."""
+    from embeddedci.benchpod import on_pod_source, us
+
+    if not all(gpio_pod.supports(f) for f in ("sequence_hard", "sequence_power_capture")):
+        pytest.skip("requires hard steps and sequence power capture")
+    pin = bench.free_la[0]
+    high, low = f"    bp.gpio({pin}).high()\n", f"    bp.gpio({pin}).low()\n"
+    bit = "    sleep(50 * us)\n"
+    src = "def send(bp):\n" + high + "    sleep(20 * ms)\n" + (low + bit + high + bit) * 5
+    src += "    sleep(20 * ms)\n" + low
+    send = on_pod_source(src, require="hard", async_=async_, capture={
+        "rate": 1_000_000, "power": "5v", "uart": {"rx": pin, "baud": 20000, "parity": "none", "stop_bits": 1}})
+    run = send(gpio_pod)
+    writes = [s for s in run.steps if s.cmd.startswith("gpio")]
+    assert len(writes) == 12
+    assert all(s.hard and not s.ran_bounded and not s.guarantee_broken for s in writes)
+    cap = run.capture
+    assert cap.has_la and not cap.truncated and cap.power and not cap.power.truncated
+    frames = cap.uart_frames()
+    assert frames[0].ok and frames[0].value == 0x55
+    assert frames[0].start_us == pytest.approx(20000, abs=2)
+    times, _, _ = cap.power_trace()
+    assert min(times) < 20000 * us and max(times) > 20500 * us

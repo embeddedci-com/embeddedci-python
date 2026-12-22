@@ -1489,7 +1489,9 @@
       "adc",
       "read_error",
       "ppm",
-      "raw"
+      "raw",
+      "uart",
+      "power"
     ],
     "adc_span": "(self) -> 'Optional[Tuple[float, float]]'",
     "adc_time": "(self, index: 'float') -> 'float'",
@@ -1506,9 +1508,12 @@
     "la_span": "(self) -> 'Optional[Tuple[float, float]]'",
     "la_time": "(self, index: 'float') -> 'float'",
     "la_trace": "(self, ch: 'int') -> 'Tuple[List[float], List[int]]'",
+    "power_trace": "(self) -> 'Tuple[List[float], List[float], List[float]]'",
     "set_traces": "(self, la: 'Optional[LaCapture]', adc: 'Optional[Capture]') -> 'None'",
     "to_saved": "(self) -> 'Dict[str, Any]'",
-    "tolerance": "property"
+    "tolerance": "property",
+    "uart_frames": "(self) -> 'List[UartFrame]'",
+    "uart_log": "(self) -> 'List[Tuple[float, bytes]]'"
   },
   "SequenceCheck": {
     "__fields__": [
