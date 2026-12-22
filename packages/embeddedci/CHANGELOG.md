@@ -1,6 +1,6 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.2.1
 
 - Decode UART and align DUT supply readings with measured `@on_pod` runs. Saved runs retain both traces. Supply capture requires firmware 4.2.4. Firmware 4.2.3 has the feature (`sequence_power_capture`) but returns no readings once the pod has restarted.
 - Never drive the LA pins at another I/O voltage than the wiring profile of the connection. With no voltage on the pod,
@@ -14,6 +14,15 @@
 - A profile for such a pod that lists pulls without `la_mv` raises `ValueError` ("pulls need la_mv") before it is sent.
 - A profile stored on the pod with `vref: "dut"` (accepted by firmware 4.0.12 to 4.0.x, rejected since #251) loads again:
   the key is dropped with a warning instead of making `bp.wiring` raise.
+- `vref="dut"` is no longer accepted in a wiring profile or in `set_la_voltage`: J1 pin 21 is an output only, so do not
+  connect a supply of the DUT to it.
+- Wiring profiles take `j1_3v3`, `j1_1v8` (the auxiliary outputs on J1 pins 17 and 18, BenchPod v4 and later) and
+  `can_enabled` (v4.1). `bp.clear_default_wiring()` deactivates the active profile and keeps the saved ones.
+- `calibrate_dac("12v", points)` takes five measured points for the bipolar output, with firmware 4.2.3 or later.
+- A device lease request that embeddedci.com answers too late is retried with the same ID and released on give-up. Before,
+  the device could stay leased for two minutes and refuse the next connection.
+- Importing `embeddedci` no longer reads the system proxy settings, which crashed processes that fork on macOS.
+- Update the sequence engine and the feature map for firmware 4.2.4 and gateware 77.
 
 ## 4.2.0
 
