@@ -266,7 +266,7 @@ class Transport(ABC):
         wire, ``rx == tx``) and ``entry`` (a :class:`~embeddedci.benchpod.uart.UartEntry`) are
         sent only when set (gateware v57), like ``de`` (an RS-485 transceiver's DE on that LA
         channel, driven by the pod) and ``de_active_low`` (gateware v58), and ``tx_gap_us`` (idle
-        time after each sent byte, gateware v78). The returned
+        time after each sent byte). The returned
         link carries raw bytes; ``close()`` leaves the proxy.
 
         ``port="usb"`` (firmware 4.0.3+, feature ``uart_usb``) carries the serial port of the board

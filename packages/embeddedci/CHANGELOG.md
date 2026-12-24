@@ -3,7 +3,8 @@
 ## Unreleased
 
 - `open_uart` and `capture_uart` take `tx_gap_us`: the pod keeps the line idle at least that long after each byte it sends, for a
-  device that needs time between bytes. Needs gateware v78 (`uart_tx_gap`); a gap over 63 bit times is refused (`BP0123`).
+  device that needs time between bytes, such as a console that polls its UART or a boot ROM at a low clock. 0 to 1 s
+  (`BP0123` outside it). Needs firmware after 4.2.4 (`uart_tx_gap`).
 - The error catalog has `BP0122` (`power_supply_interlock`). Firmware after 4.2.4 allows only one of `"3v3"` and `"1v8"` (J1 pins 17
   and 18) to be on: scripts that switch both on are now refused with `FirmwareError`, unless the pod's active wiring
   profile has both `j1_3v3` and `j1_1v8` true. The SDK needs no change to work with it.

@@ -3682,8 +3682,8 @@ class BenchPod:
         if stop_bits is not None and (isinstance(stop_bits, bool) or stop_bits not in (1, 2)):
             raise ValueError(f"stop_bits must be 1 or 2, got {stop_bits!r}")
         if tx_gap_us is not None and (isinstance(tx_gap_us, bool) or not isinstance(tx_gap_us, int)
-                                      or tx_gap_us < 0):
-            raise ValueError(f"tx_gap_us must be a whole number of microseconds >= 0, got {tx_gap_us!r}")
+                                      or not 0 <= tx_gap_us <= 1_000_000):
+            raise ValueError(f"tx_gap_us must be a whole number of microseconds, 0 to 1000000, got {tx_gap_us!r}")
         if port is not None:
             if tx_gap_us:
                 raise ValueError("tx_gap_us is for UARTs on LA pins: it does not apply with port=\"usb\"")
@@ -3721,7 +3721,7 @@ class BenchPod:
         if tx_gap_us and not self.supports("uart_tx_gap"):
             fw = self.capabilities.firmware_version or "unknown"
             raise UnsupportedFeatureError(
-                f"UART tx_gap_us needs gateware v78 (feature uart_tx_gap; this pod runs firmware "
+                f"UART tx_gap_us needs newer pod firmware (feature uart_tx_gap; this pod runs firmware "
                 f"{fw}): update the pod's firmware",
                 feature="uart_tx_gap", firmware_version=self.capabilities.firmware_version)
         if entry is not None and not self.supports("nrst_pin"):
@@ -3889,9 +3889,11 @@ class BenchPod:
                 uart.write(request)          # no DE handling on the host
 
         ``tx_gap_us`` keeps the line idle at least that many microseconds after each byte the pod
-        sends, the ``entry`` bytes included, for a device that needs time between bytes (some boot
-        ROMs at a low clock). The pod times it, so one ``write()`` can hold a whole frame. It is rounded up
-        to whole bit times, at most 63 of them (546 us at 115200). Needs gateware v78 (feature
+        sends, the ``entry`` bytes included, for a device that cannot take bytes back to back: a
+        console that polls its UART, or a boot ROM at a low clock. 0 to 1000000 (1 s). The pod times
+        it, so one ``write()`` can hold a whole line or frame; it queues up to 4096 bytes and
+        drops the rest (``diag()["uart_tx_dropped"]``). The gap is a minimum: over 63 bit times
+        (546 us at 115200) it can come out longer. Needs firmware after 4.2.4 (feature
         ``uart_tx_gap``).
 
         ``half_duplex`` and ``entry`` need gateware v57 (capability ``uart_hd``); ``entry`` also needs the pod's reset pin

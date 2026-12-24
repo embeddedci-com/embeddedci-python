@@ -1696,12 +1696,22 @@ Both need gateware v57 (`bp.supports("uart_hd")`), and `entry` also the pod's re
 The USB console has neither.
 
 **Time between bytes.** `tx_gap_us=` keeps the line idle at least that many microseconds after each byte the pod
-sends, the `entry` bytes included, for a device that cannot take bytes back to back (some boot ROMs at a low
-clock). The pod times it, so write a whole frame in one `write()`. It is rounded up to whole bit times, at most 63
-of them (546 us at 115200). It needs gateware v78 (`bp.supports("uart_tx_gap")`). From the same gateware a
-half-duplex session with `stop_bits=2` also hears a device that answers during the second stop bit; before,
-use `stop_bits=1` with such a device. `bp.diag()["uart_rx_frame_error"]` turns true when a received byte was
-dropped because its stop bit was low.
+sends, the `entry` bytes included, for a device that cannot take bytes back to back: a console that polls its
+UART and loses pasted text, or a boot ROM at a low clock.
+
+```python
+with bp.open_uart(tx_gap_us=2000) as uart:        # 2 ms per character for a slow console
+    uart.write("setenv bootargs console=ttyS0,115200\n")
+```
+
+The range is 0 to 1000000 (1 s). The pod times the gap, so write a whole line or frame at once. The gap is a minimum:
+up to 63 bit times (546 us at 115200) the FPGA times it to the bit, and a longer one can come out longer while the
+pod is busy. The pod queues up to 4096 bytes and drops what does not fit (`bp.diag()["uart_tx_dropped"]` counts it),
+so send long data in parts. It needs firmware after 4.2.4 (`bp.supports("uart_tx_gap")`).
+
+**Two stop bits on one wire.** With `half_duplex=True` and `stop_bits=2`, gateware before v78 loses the first bytes
+of a reply that starts during the second stop bit; use `stop_bits=1` with such a device there.
+`bp.diag()["uart_rx_frame_error"]` turns true when a received byte was dropped because its stop bit was low.
 
 **Binary protocols.** A session decodes what it receives as UTF-8, which suits a console. For bytes
 that are not text (a binary protocol's frames), open it with `encoding="latin-1"`: every byte is one

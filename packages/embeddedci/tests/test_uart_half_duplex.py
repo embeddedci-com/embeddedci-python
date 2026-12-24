@@ -92,20 +92,20 @@ def test_tcp_sends_half_duplex_and_entry_only_when_set():
 
 
 def test_tx_gap():
-    bp, pod = _table_bp(features_rev=49, gateware=78)
+    bp, pod = _table_bp(features_rev=49, gateware=77)       # any gateware
     bp._uart_link(3, None, 115200, half_duplex=True, tx_gap_us=174)
     bp._uart_link(3, 4, 115200, tx_gap_us=0)                      # 0 is the default: not sent
     assert pod.starts == [{"rx": 3, "tx": 3, "baud": 115200, "half_duplex": True, "tx_gap_us": 174},
                           {"rx": 3, "tx": 4, "baud": 115200}]
-    for bad in (-1, 1.5, True, "9"):
+    for bad in (-1, 1.5, True, "9", 1_000_001):
         with pytest.raises(ValueError, match="tx_gap_us"):
             bp.open_uart(rx=3, tx=4, tx_gap_us=bad)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="usb"):
         bp.open_uart(port="usb", tx_gap_us=9)
-    old, pod2 = _table_bp(features_rev=49, gateware=77)
+    old, pod2 = _table_bp(features_rev=48, gateware=78)
     with pytest.raises(UnsupportedFeatureError) as info:
         old.capture_uart(rx=3, tx=4, duration=0.1, tx_gap_us=9)
-    assert info.value.feature == "uart_tx_gap" and "gateware v78" in str(info.value)
+    assert info.value.feature == "uart_tx_gap" and "newer pod firmware" in str(info.value)
     assert len(pod.starts) == 2 and pod2.starts == []
 
 

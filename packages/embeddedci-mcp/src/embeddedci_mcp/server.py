@@ -1555,10 +1555,11 @@ UartDe = Annotated[Optional[LaRef], Field(description=(
 UartDeActiveLow = Annotated[bool, Field(description="Drive DE low while sending (an active-low enable).")]
 
 
-UartTxGap = Annotated[Optional[int], Field(ge=0, description=(
-    "Microseconds the pod keeps the line idle after each byte it sends (the entry bytes included), for a "
-    "device that needs time between bytes, such as a boot ROM at a low clock. At most 63 bit times (546 at "
-    "115200 baud). Needs gateware v78. Omit for none."))]
+UartTxGap = Annotated[Optional[int], Field(ge=0, le=1_000_000, description=(
+    "Microseconds the pod keeps the line idle, at least, after each byte it sends (the entry bytes included). "
+    "Use it when a device loses characters that are sent back to back: a console that polls its UART (try "
+    "1000 to 5000) or a boot ROM at a low clock. The pod queues at most 4096 bytes. Needs pod firmware after "
+    "4.2.4. Omit for none."))]
 
 
 def _uart_gap(pod: Any, method: str, tx_gap_us: Optional[int]) -> Dict[str, Any]:

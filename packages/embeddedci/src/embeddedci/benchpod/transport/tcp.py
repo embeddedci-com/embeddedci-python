@@ -1287,7 +1287,7 @@ class TcpTransport(RequestIds, Transport):
             req["de"] = de
             if de_active_low:
                 req["de_active_low"] = True
-        # Idle time after each sent byte (gateware v78), only when asked for.
+        # Idle time after each sent byte, only when asked for.
         if tx_gap_us:
             req["tx_gap_us"] = tx_gap_us
         return self._raw_handshake(req, "uart_proxy_start", "uart")

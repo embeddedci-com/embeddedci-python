@@ -124,7 +124,7 @@ class FakeTransport(Transport):
         gateware follows them) and the facts (``nrst_pin``)."""
         caps = set(self.caps)
         gw = 55
-        for name, need in (("uart_frame", 56), ("uart_hd", 57), ("uart_de", 58), ("uart_tx_gap", 78)):
+        for name, need in (("uart_frame", 56), ("uart_hd", 57), ("uart_de", 58)):
             if name in caps:
                 gw = need
         if "gpio_read" not in caps:
