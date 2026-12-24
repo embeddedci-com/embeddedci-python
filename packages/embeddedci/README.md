@@ -1705,8 +1705,8 @@ with bp.open_uart(tx_gap_us=2000) as uart:        # 2 ms per character for a slo
 ```
 
 The range is 0 to 1000000 (1 s). The pod times the gap, so write a whole line or frame at once. The gap is a minimum:
-up to 63 bit times (546 us at 115200) the FPGA times it to the bit, and a longer one can come out longer while the
-pod is busy. The pod queues up to 4096 bytes and drops what does not fit (`bp.diag()["uart_tx_dropped"]` counts it),
+up to 63 bit times (546 us at 115200) the FPGA times it to the bit, and a longer one comes out 0.3 to 2 ms
+longer than asked, or more while the pod is busy. The pod queues up to 4096 bytes and drops what does not fit (`bp.diag()["uart_tx_dropped"]` counts it),
 so send long data in parts. It needs firmware after 4.2.4 (`bp.supports("uart_tx_gap")`).
 
 **Two stop bits on one wire.** With `half_duplex=True` and `stop_bits=2`, gateware before v78 loses the first bytes
