@@ -255,7 +255,8 @@ class Transport(ABC):
                          entry: Any = None, de: Optional[int] = None,
                          de_active_low: bool = False, port: Optional[str] = None,
                          dtr: bool = True, rts: bool = True,
-                         data_bits: Optional[int] = None) -> RawLink:
+                         data_bits: Optional[int] = None,
+                         tx_gap_us: Optional[int] = None) -> RawLink:
         """Enter transparent UART-proxy mode and return the raw byte link.
 
         ``rx``/``tx`` are LA channels: ``rx`` is sampled (wire the DUT's TX
@@ -264,7 +265,8 @@ class Transport(ABC):
         8N1 is sent as before (older firmware knows nothing else). ``half_duplex`` (one
         wire, ``rx == tx``) and ``entry`` (a :class:`~embeddedci.benchpod.uart.UartEntry`) are
         sent only when set (gateware v57), like ``de`` (an RS-485 transceiver's DE on that LA
-        channel, driven by the pod) and ``de_active_low`` (gateware v58). The returned
+        channel, driven by the pod) and ``de_active_low`` (gateware v58), and ``tx_gap_us`` (idle
+        time after each sent byte, gateware v78). The returned
         link carries raw bytes; ``close()`` leaves the proxy.
 
         ``port="usb"`` (firmware 4.0.3+, feature ``uart_usb``) carries the serial port of the board

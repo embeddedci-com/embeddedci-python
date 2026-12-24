@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `uart_open` and `capture_uart` take `tx_gap_us` (idle time after each byte the pod sends; gateware v78 and an SDK that has it).
 - The tools and the guide say how `3v3` and `1v8` behave: off unless the pod's default profile enables them (firmware before
   4.2.3 switched both on at boot), and only one on at a time unless that profile enables both (`BP0122`, firmware after 4.2.4).
 - `set_wiring` describes the profile keys `j1_3v3` and `j1_1v8`.

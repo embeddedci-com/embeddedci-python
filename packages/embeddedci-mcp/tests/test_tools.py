@@ -906,6 +906,26 @@ def test_uart_frame_format(connected):
     call("uart_close")
 
 
+def test_uart_tx_gap(connected):
+    if "tx_gap_us" not in inspect.signature(BenchPod.open_uart).parameters:
+        with pytest.raises(ToolError, match="newer embeddedci SDK"):
+            call("uart_open", rx=5, tx=4, tx_gap_us=9)
+        return
+    with pytest.raises(ToolError, match="gateware v78"):
+        call("uart_open", rx=5, tx=4, tx_gap_us=9)
+    connected.features_rev = 49
+    connected.caps.append("uart_tx_gap")
+    SESSION.require().refresh_capabilities()
+    call("uart_open", rx=5, tx=4, tx_gap_us=9)
+    call("capture_uart", rx=5, tx=4, duration_s=0.2)
+    assert connected.uart_gaps[-2:] == [9, None]
+    with pytest.raises(ToolError):
+        call("uart_open", rx=5, tx=4, tx_gap_us=-1)
+    with pytest.raises(ToolError, match="usb"):
+        call("uart_open", port="usb", tx_gap_us=9)
+    call("uart_close")
+
+
 def test_uart_half_duplex_and_entry(connected):
     if "half_duplex" not in inspect.signature(BenchPod.open_uart).parameters:
         # The minimum SDK (mcp-min-sdk) predates the arguments: the tool says to upgrade it.

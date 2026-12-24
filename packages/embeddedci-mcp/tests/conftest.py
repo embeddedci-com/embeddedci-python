@@ -103,6 +103,7 @@ class FakeTransport(Transport):
         self.power_efuse = 1
         self.uart_frames: List[Tuple[str, int]] = []   # (parity, stop_bits) per uart_proxy_start
         self.uart_usb: List[Dict[str, Any]] = []       # uart_proxy_start on the USB serial port
+        self.uart_gaps: List[Any] = []
         self.uart_lines: List[Tuple[int, int, bool, Any]] = []   # (rx, tx, half_duplex, entry)
         self.uart_des: List[Tuple[Any, bool]] = []               # (de, de_active_low)
         #: The bin-averaged trace a power_profile reply carries (µA / mV, µs since the start).
@@ -123,7 +124,7 @@ class FakeTransport(Transport):
         gateware follows them) and the facts (``nrst_pin``)."""
         caps = set(self.caps)
         gw = 55
-        for name, need in (("uart_frame", 56), ("uart_hd", 57), ("uart_de", 58)):
+        for name, need in (("uart_frame", 56), ("uart_hd", 57), ("uart_de", 58), ("uart_tx_gap", 78)):
             if name in caps:
                 gw = need
         if "gpio_read" not in caps:
@@ -148,7 +149,7 @@ class FakeTransport(Transport):
     def uart_proxy_start(self, rx: int, tx: int, baud: int, parity: str = "none", stop_bits: int = 1,
                          half_duplex: bool = False, entry: Any = None, de: Any = None,
                          de_active_low: bool = False, port: Any = None, dtr: bool = True,
-                         rts: bool = True, data_bits: Any = None):
+                         rts: bool = True, data_bits: Any = None, tx_gap_us: Any = None):
         if port is not None:     # the board's USB serial port: no LA channel is involved
             self.uart_usb.append({"rx": rx, "tx": tx, "baud": baud, "port": port, "parity": parity,
                                   "stop_bits": stop_bits, "dtr": dtr, "rts": rts})
@@ -158,6 +159,7 @@ class FakeTransport(Transport):
         self.uart_frames.append((parity, stop_bits))
         self.uart_des.append((de, de_active_low))
         self.uart_lines.append((rx, tx, half_duplex, entry))
+        self.uart_gaps.append(tx_gap_us)
         for la, fn in list(self.function.items()):  # a new proxy replaces the previous one
             if fn in ("uart_rx", "uart_tx", "uart_hd"):
                 self.function[la] = "none"

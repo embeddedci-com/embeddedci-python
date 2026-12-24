@@ -535,7 +535,8 @@ class SerialTransport(Transport):
                          entry: Any = None, de: Optional[int] = None,
                          de_active_low: bool = False, port: Optional[str] = None,
                          dtr: bool = True, rts: bool = True,
-                         data_bits: Optional[int] = None) -> RawLink:
+                         data_bits: Optional[int] = None,
+                         tx_gap_us: Optional[int] = None) -> RawLink:
         raise self._needs_network("the UART proxy")
 
     def close(self) -> None:

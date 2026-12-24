@@ -1695,6 +1695,14 @@ Both need gateware v57 (`bp.supports("uart_hd")`), and `entry` also the pod's re
 (`bp.supports("nrst_pin")`); older pods raise `UnsupportedFeatureError` before anything is sent.
 The USB console has neither.
 
+**Time between bytes.** `tx_gap_us=` keeps the line idle at least that many microseconds after each byte the pod
+sends, the `entry` bytes included, for a device that cannot take bytes back to back (some boot ROMs at a low
+clock). The pod times it, so write a whole frame in one `write()`. It is rounded up to whole bit times, at most 63
+of them (546 us at 115200). It needs gateware v78 (`bp.supports("uart_tx_gap")`). From the same gateware a
+half-duplex session with `stop_bits=2` also hears a device that answers during the second stop bit; before,
+use `stop_bits=1` with such a device. `bp.diag()["uart_rx_frame_error"]` turns true when a received byte was
+dropped because its stop bit was low.
+
 **Binary protocols.** A session decodes what it receives as UTF-8, which suits a console. For bytes
 that are not text (a binary protocol's frames), open it with `encoding="latin-1"`: every byte is one
 character, so `uart.read().encode("latin-1")` gives the bytes back unchanged, and a `bytes` write is

@@ -1555,6 +1555,21 @@ UartDe = Annotated[Optional[LaRef], Field(description=(
 UartDeActiveLow = Annotated[bool, Field(description="Drive DE low while sending (an active-low enable).")]
 
 
+UartTxGap = Annotated[Optional[int], Field(ge=0, description=(
+    "Microseconds the pod keeps the line idle after each byte it sends (the entry bytes included), for a "
+    "device that needs time between bytes, such as a boot ROM at a low clock. At most 63 bit times (546 at "
+    "115200 baud). Needs gateware v78. Omit for none."))]
+
+
+def _uart_gap(pod: Any, method: str, tx_gap_us: Optional[int]) -> Dict[str, Any]:
+    """The TX gap keyword argument for an SDK UART call: none when unused."""
+    if not tx_gap_us:
+        return {}
+    if "tx_gap_us" not in inspect.signature(getattr(type(pod), method)).parameters:
+        raise ValueError("UART tx_gap_us needs a newer embeddedci SDK; upgrade embeddedci")
+    return {"tx_gap_us": tx_gap_us}
+
+
 def _uart_de(pod: Any, method: str, de: Any, de_active_low: bool) -> Dict[str, Any]:
     """The RS-485 DE keyword arguments for an SDK UART call: none when unused."""
     if de is None:
@@ -1623,6 +1638,7 @@ async def capture_uart(
     port: UartPort = None,
     dtr: UartDtr = None,
     rts: UartRts = None,
+    tx_gap_us: UartTxGap = None,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> m.UartCaptureResult:
     """Record the DUT's UART output for a fixed window (or until until_regex matches).
@@ -1632,6 +1648,7 @@ async def capture_uart(
     half_duplex runs it on one wire, and entry runs a pod-timed boot-mode entry first (reset
     with TX low, release, first bytes).
     de: the pod switches an RS-485 transceiver's DE on that LA channel while it sends.
+    tx_gap_us: idle time after each byte the pod sends.
     port usb captures the hosted board's USB serial port instead (baud default 115200, dtr, rts).
     """
     pattern = _compile(until_regex)
@@ -1642,6 +1659,7 @@ async def capture_uart(
                                              **_uart_frame(pod, "capture_uart", parity, stop_bits),
                                              **_uart_line(pod, "capture_uart", half_duplex, entry),
                                              **_uart_de(pod, "capture_uart", de, de_active_low),
+                                             **_uart_gap(pod, "capture_uart", tx_gap_us),
                                              **_uart_usb(pod, "capture_uart", port, dtr, rts)))
 
     return await _call_reporting(ctx, "capturing UART", op)
@@ -1692,6 +1710,7 @@ async def uart_open(
     port: UartPort = None,
     dtr: UartDtr = None,
     rts: UartRts = None,
+    tx_gap_us: UartTxGap = None,
 ) -> m.UartSessionResult:
     """Start buffering the DUT's UART in the background (replacing any open session).
 
@@ -1703,16 +1722,18 @@ async def uart_open(
     first (gpio_release). half_duplex runs the session on one wire (rx; tx defaults to it), and
     entry runs a pod-timed boot-mode entry before it starts (reset with TX held low, release, the
     first bytes), for boot-ROM programming such as RL78 TOOL0. de puts an RS-485 transceiver's
-    DE on an LA channel the pod switches itself while it sends.
+    DE on an LA channel the pod switches itself while it sends. tx_gap_us adds idle time after each
+    byte the pod sends.
     port usb opens the serial port of the board the pod hosts over USB instead of LA pins (usb_host
     first; baud default 115200, parity, stop_bits, dtr and rts apply; the result has no rx or tx).
     """
     def op() -> m.UartSessionResult:
         pod = SESSION.require()
         if port is not None:
-            if rx is not None or tx is not None or half_duplex or entry is not None or de is not None:
-                raise ValueError("port usb is the board's USB serial port: rx, tx, half_duplex, entry "
-                                 "and de are for UARTs on LA pins")
+            if (rx is not None or tx is not None or half_duplex or entry is not None or de is not None
+                    or tx_gap_us):
+                raise ValueError("port usb is the board's USB serial port: rx, tx, half_duplex, entry, "
+                                 "de and tx_gap_us are for UARTs on LA pins")
             rate_usb = 115200 if baud is None else int(baud)
             kw = _uart_usb(pod, "open_uart", port, dtr, rts)
             SESSION.close_uart()
@@ -1729,6 +1750,7 @@ async def uart_open(
         frame = _uart_frame(pod, "open_uart", parity, stop_bits)
         line = _uart_line(pod, "open_uart", half_duplex, entry)
         line.update(_uart_de(pod, "open_uart", de, de_active_low))
+        line.update(_uart_gap(pod, "open_uart", tx_gap_us))
         SESSION.close_uart()
         SESSION.uart = pod.open_uart(rx=rx_i, tx=tx_i, baud=rate, **frame, **line)
         SESSION.uart_port = (rx_i, tx_i, rate)

@@ -3651,6 +3651,7 @@ class BenchPod:
         port: Optional[str] = None,
         dtr: Optional[bool] = None,
         rts: Optional[bool] = None,
+        tx_gap_us: Optional[int] = None,
     ) -> _uart.UartCapture:
         """Capture the DUT's UART output for ``duration`` seconds.
 
@@ -3658,7 +3659,7 @@ class BenchPod:
         DUT's RX). ``until`` (substring / compiled regex / predicate) stops early on a match.
         Omitted ``rx``, ``tx``, ``baud``, ``parity`` and ``stop_bits`` come from the wiring profile.
         ``parity`` (``"none"``, ``"even"``, ``"odd"``) and ``stop_bits`` (1 or 2) set the frame
-        format, as in :meth:`open_uart`, and so do ``half_duplex`` and ``entry``.
+        format, as in :meth:`open_uart`, and so do ``half_duplex``, ``entry`` and ``tx_gap_us``.
 
         ``port="usb"`` captures the serial port of the board the pod hosts over USB instead of LA
         pins, as in :meth:`open_uart` (``baud``, ``parity``, ``stop_bits``, ``dtr`` and ``rts``
@@ -3667,19 +3668,25 @@ class BenchPod:
         if duration <= 0:
             raise ValueError(f"duration must be > 0 seconds, got {duration!r}")
         link = self._uart_link(rx, tx, baud, parity, stop_bits, half_duplex, entry, de, de_active_low,
-                               port=port, dtr=dtr, rts=rts)
+                               port=port, dtr=dtr, rts=rts, tx_gap_us=tx_gap_us)
         return _uart.capture(link, duration=duration, until=until)
 
     def _uart_link(self, rx: Any, tx: Any, baud: Optional[int], parity: Optional[str] = None,
                    stop_bits: Optional[int] = None, half_duplex: bool = False,
                    entry: Optional[_uart.UartEntry] = None,
                    de: Any = None, de_active_low: bool = False, port: Optional[str] = None,
-                   dtr: Optional[bool] = None, rts: Optional[bool] = None) -> Any:
+                   dtr: Optional[bool] = None, rts: Optional[bool] = None,
+                   tx_gap_us: Optional[int] = None) -> Any:
         if parity is not None and parity not in ("none", "even", "odd"):
             raise ValueError(f"parity must be 'none', 'even' or 'odd', got {parity!r}")
         if stop_bits is not None and (isinstance(stop_bits, bool) or stop_bits not in (1, 2)):
             raise ValueError(f"stop_bits must be 1 or 2, got {stop_bits!r}")
+        if tx_gap_us is not None and (isinstance(tx_gap_us, bool) or not isinstance(tx_gap_us, int)
+                                      or tx_gap_us < 0):
+            raise ValueError(f"tx_gap_us must be a whole number of microseconds >= 0, got {tx_gap_us!r}")
         if port is not None:
+            if tx_gap_us:
+                raise ValueError("tx_gap_us is for UARTs on LA pins: it does not apply with port=\"usb\"")
             return self._usb_uart_link(rx, tx, baud, parity, stop_bits, half_duplex, entry, de,
                                        port, dtr, rts)
         if dtr is not None or rts is not None:
@@ -3711,6 +3718,12 @@ class BenchPod:
                 f"UART de (RS-485 direction) needs gateware v58 (feature uart_de; this pod runs "
                 f"firmware {fw}): update the pod's firmware",
                 feature="uart_de", firmware_version=self.capabilities.firmware_version)
+        if tx_gap_us and not self.supports("uart_tx_gap"):
+            fw = self.capabilities.firmware_version or "unknown"
+            raise UnsupportedFeatureError(
+                f"UART tx_gap_us needs gateware v78 (feature uart_tx_gap; this pod runs firmware "
+                f"{fw}): update the pod's firmware",
+                feature="uart_tx_gap", firmware_version=self.capabilities.firmware_version)
         if entry is not None and not self.supports("nrst_pin"):
             raise UnsupportedFeatureError(
                 "UART entry needs the pod's reset pin, which this board does not have (v3 boards "
@@ -3740,6 +3753,8 @@ class BenchPod:
             kw["de"] = de_i
             if de_active_low:
                 kw["de_active_low"] = True
+        if tx_gap_us:
+            kw["tx_gap_us"] = tx_gap_us
         with _classified_errors():
             self._ensure_la_voltage()
             return self._transport.uart_proxy_start(rx_i, tx_i, b, **kw)
@@ -3816,6 +3831,7 @@ class BenchPod:
         port: Optional[str] = None,
         dtr: Optional[bool] = None,
         rts: Optional[bool] = None,
+        tx_gap_us: Optional[int] = None,
     ) -> _uart.UartSession:
         """Open an event-based UART session (a background reader buffers the DUT's output).
 
@@ -3872,6 +3888,12 @@ class BenchPod:
                               encoding="latin-1") as uart:
                 uart.write(request)          # no DE handling on the host
 
+        ``tx_gap_us`` keeps the line idle at least that many microseconds after each byte the pod
+        sends, the ``entry`` bytes included, for a device that needs time between bytes (some boot
+        ROMs at a low clock). The pod times it, so one ``write()`` can hold a whole frame. It is rounded up
+        to whole bit times, at most 63 of them (546 us at 115200). Needs gateware v78 (feature
+        ``uart_tx_gap``).
+
         ``half_duplex`` and ``entry`` need gateware v57 (capability ``uart_hd``); ``entry`` also needs the pod's reset pin
         (capability ``nrst_pin``). Older pods are refused with
         :class:`~embeddedci.benchpod.errors.UnsupportedFeatureError` before anything is sent.
@@ -3879,8 +3901,8 @@ class BenchPod:
         ``port="usb"`` opens the serial port of the board the pod hosts over USB
         (:meth:`usb_host`) instead of LA pins: a CDC ACM port, or the FTDI, CP210x or CH34x chip of
         a dev kit, so a test reads the boot log over the cable the board was flashed through. No LA
-        channel, pull-up or I/O voltage is used, and ``rx``, ``tx``, ``half_duplex``, ``entry`` and
-        ``de`` do not apply. ``baud`` (default 115200), ``parity``, ``stop_bits`` and the control
+        channel, pull-up or I/O voltage is used, and ``rx``, ``tx``, ``half_duplex``, ``entry``,
+        ``de`` and ``tx_gap_us`` do not apply. ``baud`` (default 115200), ``parity``, ``stop_bits`` and the control
         lines ``dtr`` and ``rts`` (both ``True`` by default: many boards reset or enter their loader
         on them) are applied by the pod, and again when the board re-enumerates. Needs firmware
         4.0.3+ (feature ``uart_usb``, else :class:`~embeddedci.benchpod.errors.UnsupportedFeatureError`).
@@ -3896,7 +3918,7 @@ class BenchPod:
         """
         codecs.lookup(encoding)  # an unknown encoding fails here, before the proxy starts
         link = self._uart_link(rx, tx, baud, parity, stop_bits, half_duplex, entry, de, de_active_low,
-                               port=port, dtr=dtr, rts=rts)
+                               port=port, dtr=dtr, rts=rts, tx_gap_us=tx_gap_us)
         return _uart.UartSession(link, max_buffer=max_buffer, encoding=encoding)
 
     # -- SPI master / SPI flash ------------------------------------------------
