@@ -7,7 +7,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -248,6 +252,68 @@ def test_exit_hook_survives_a_dead_transport(pod):
     pod_lease.release_all_at_exit()       # must not raise or hang
     assert time.monotonic() - t0 < 3.0 and not pod_lease._registry
     bp.close()
+
+
+# A child process that holds pod A's lease and then does BODY; it prints "ready" just before.
+_SIGTERM_CHILD = """
+import sys, threading, time
+from embeddedci.benchpod import BenchPod, pod_lease
+a = BenchPod(sys.argv[1])
+assert a.leased
+print("ready", flush=True)
+"""
+
+
+def _sigterm_child(body: str, *addrs: str, when=lambda: True) -> "tuple[int, float]":
+    """Run the child, send SIGTERM once ``when()`` holds, return (exit status, seconds it took)."""
+    env = {k: v for k, v in os.environ.items() if k != "BENCHPOD_LEASE"}
+    child = subprocess.Popen([sys.executable, "-c", _SIGTERM_CHILD + body, *addrs],
+                             stdout=subprocess.PIPE, text=True, env=env)
+    try:
+        assert child.stdout is not None and child.stdout.readline().strip() == "ready"
+        deadline = time.monotonic() + 10
+        while not when():
+            assert time.monotonic() < deadline, "the child never got to the point to interrupt"
+            time.sleep(0.02)
+        time.sleep(0.2)
+        t0 = time.monotonic()
+        child.send_signal(signal.SIGTERM)
+        return child.wait(timeout=15), time.monotonic() - t0
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGTERM handlers on Windows")
+def test_sigterm_while_waiting_for_a_busy_pod_ends_the_process(pod):
+    # Opening a session holds the registry lock until it has the lease. The SIGTERM handler runs in
+    # that same thread and used to wait for that lock forever.
+    busy = LeasePod()
+    busy.hold("L-other", "someone", "x")
+    try:
+        status, took = _sigterm_child("BenchPod(sys.argv[2], lease_wait=60)", pod.addr, busy.addr,
+                                      when=lambda: "lease_acquire" in busy.cmds())
+    finally:
+        busy.close()
+    assert status == -signal.SIGTERM and took < 5
+    assert pod.lease is None and pod.cmds()[-1] == "lease_release"     # the lease it did hold
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGTERM handlers on Windows")
+def test_sigterm_ends_the_process_when_the_release_hangs(pod):
+    body = """
+pod_lease.PodLease.release = lambda self, timeout=None: threading.Event().wait()
+time.sleep(60)
+"""
+    status, took = _sigterm_child(body, pod.addr)
+    assert status == -signal.SIGTERM and took < 10
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGTERM handlers on Windows")
+def test_sigterm_releases_the_lease(pod):
+    status, took = _sigterm_child("time.sleep(60)", pod.addr)
+    assert status == -signal.SIGTERM and took < 3
+    assert pod.lease is None and pod.cmds()[-1] == "lease_release"
 
 
 def test_busy_waits_then_raises_with_the_holder(pod):
