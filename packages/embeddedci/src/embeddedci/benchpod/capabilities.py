@@ -199,6 +199,9 @@ class Capabilities:
     #: ``uart_de``: the UART proxy drives an RS-485 transceiver's DE (gateware v58+):
     #: :meth:`BenchPod.open_uart` / :meth:`BenchPod.capture_uart` ``de``, ``de_active_low``.
     uart_de: bool = False
+    #: ``uart_tx_gap``: the pod keeps the line idle for a while after each UART byte it sends:
+    #: :meth:`BenchPod.open_uart` / :meth:`BenchPod.capture_uart` ``tx_gap_us``.
+    uart_tx_gap: bool = False
     #: The running gateware version (``status`` ``gateware``); 0 when not reported.
     gateware: int = 0
     #: The features-table revision the pod's firmware is built from (``status`` with

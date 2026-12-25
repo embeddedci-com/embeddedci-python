@@ -1041,7 +1041,7 @@ is sent on a pod without it). They start off unless the active profile enables t
 at boot), operate independently of the eFuses and have no current monitor (`measure_power` and `power_profile` on one raise `ValueError`: use an
 external INA monitor). Any other string is a `ValueError` listing the four.
 
-Only one of `"3v3"` and `"1v8"` may be on by default (firmware after 4.2.4): J1 pins 17 and 18 sit side by side, and a
+Only one of `"3v3"` and `"1v8"` may be on by default (firmware 4.2.5 or later): J1 pins 17 and 18 sit side by side, and a
 leftover or mistaken 3.3 V output must not join a 1.8 V board. Switching the second one on raises `FirmwareError`
 with `code == "BP0122"`, and the first stays on. If the board needs both, set `j1_3v3` and `j1_1v8` to `True` in the pod's
 active wiring profile. This is not short-circuit protection: with only 3.3 V on and the two pins bridged, 3.3 V still
@@ -1677,6 +1677,11 @@ channel): the pod only pulls the line low and lets the pull-up hold it high, so 
 on the same wire, and the pod does not read back its own bytes. Use LA1 to LA6, whose pull-up the
 pod turns on for the session, or a pull-up on the board.
 
+Read the whole reply before you send again. The pod does not listen while it sends on that wire, so anything sent while a
+reply is still arriving cuts bytes out of the middle of the reply, and nothing reports it. Loop until the frame is
+complete, with a timeout of about 1 s before a retry: a long logic capture on the same pod can hold a reply back for as
+long as the capture takes.
+
 **Boot-mode entry.** A boot ROM that picks its mode from the UART pin at reset needs the pin held
 low while the chip leaves reset, then a byte soon after. `entry=UartEntry(...)` has the pod run that
 sequence before the session starts, timed on the pod so no network delay sits in between: TX
@@ -1694,6 +1699,24 @@ with bp.open_uart(rx=PIN3, half_duplex=True, entry=entry, encoding="latin-1") as
 Both need gateware v57 (`bp.supports("uart_hd")`), and `entry` also the pod's reset pin
 (`bp.supports("nrst_pin")`); older pods raise `UnsupportedFeatureError` before anything is sent.
 The USB console has neither.
+
+**Time between bytes.** `tx_gap_us=` keeps the line idle at least that many microseconds after each byte the pod
+sends, the `entry` bytes included, for a device that cannot take bytes back to back: a console that polls its
+UART and loses pasted text, or a boot ROM at a low clock.
+
+```python
+with bp.open_uart(tx_gap_us=2000) as uart:        # 2 ms per character for a slow console
+    uart.write("setenv bootargs console=ttyS0,115200\n")
+```
+
+The range is 0 to 1000000 (1 s). The pod times the gap, so write a whole line or frame at once. The gap is a minimum:
+up to 63 bit times (546 us at 115200) the FPGA times it to the bit, and a longer one comes out 0.3 to 2 ms
+longer than asked, or more while the pod is busy. The pod queues up to 4096 bytes and drops what does not fit (`bp.diag()["uart_tx_dropped"]` counts it),
+so send long data in parts. It needs firmware 4.2.5 or later (`bp.supports("uart_tx_gap")`).
+
+**Two stop bits on one wire.** With `half_duplex=True` and `stop_bits=2`, gateware before v78 loses the first bytes
+of a reply that starts during the second stop bit; use `stop_bits=1` with such a device there.
+`bp.diag()["uart_rx_frame_error"]` turns true when a received byte was dropped because its stop bit was low.
 
 **Binary protocols.** A session decodes what it receives as UTF-8, which suits a console. For bytes
 that are not text (a binary protocol's frames), open it with `encoding="latin-1"`: every byte is one

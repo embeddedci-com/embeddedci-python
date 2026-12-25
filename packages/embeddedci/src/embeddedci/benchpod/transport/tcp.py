@@ -1262,7 +1262,8 @@ class TcpTransport(RequestIds, Transport):
                          entry: Any = None, de: Optional[int] = None,
                          de_active_low: bool = False, port: Optional[str] = None,
                          dtr: bool = True, rts: bool = True,
-                         data_bits: Optional[int] = None) -> RawLink:
+                         data_bits: Optional[int] = None,
+                         tx_gap_us: Optional[int] = None) -> RawLink:
         if port is not None:
             # The board's USB serial port (firmware 4.0.3+): no LA channels, no half-duplex or entry.
             req = {"cmd": "uart_proxy_start", "port": port, "baud": baud, "dtr": bool(dtr),
@@ -1286,6 +1287,9 @@ class TcpTransport(RequestIds, Transport):
             req["de"] = de
             if de_active_low:
                 req["de_active_low"] = True
+        # Idle time after each sent byte, only when asked for.
+        if tx_gap_us:
+            req["tx_gap_us"] = tx_gap_us
         return self._raw_handshake(req, "uart_proxy_start", "uart")
 
     def close(self) -> None:

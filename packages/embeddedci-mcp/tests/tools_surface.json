@@ -1244,7 +1244,7 @@
         },
         "half_duplex": {
           "default": false,
-          "description": "One-wire UART: rx alone carries both directions (tx defaults to rx). The pod only pulls the line low and its pull-up (LA1-LA6) or the board's holds it high; the pod does not read back its own bytes. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57.",
+          "description": "One-wire UART: rx alone carries both directions (tx defaults to rx). The pod only pulls the line low and its pull-up (LA1-LA6) or the board's holds it high; the pod does not read back its own bytes. Read the whole reply before writing again: a write during a reply cuts bytes out of it. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57.",
           "type": "boolean"
         },
         "parity": {
@@ -1348,6 +1348,20 @@
           ],
           "default": null,
           "description": "LA channel (or wiring name) wired to the DUT's RX; omit for the profile's uart_tx."
+        },
+        "tx_gap_us": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Microseconds the pod keeps the line idle, at least, after each byte it sends (the entry bytes included). Use it when a device loses characters that are sent back to back: a console that polls its UART (try 1000 to 5000) or a boot ROM at a low clock. The pod queues at most 4096 bytes. Needs pod firmware after 4.2.4. Omit for none."
         },
         "until_regex": {
           "anyOf": [
@@ -7212,7 +7226,7 @@
         },
         "half_duplex": {
           "default": false,
-          "description": "One-wire UART: rx alone carries both directions (tx defaults to rx). The pod only pulls the line low and its pull-up (LA1-LA6) or the board's holds it high; the pod does not read back its own bytes. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57.",
+          "description": "One-wire UART: rx alone carries both directions (tx defaults to rx). The pod only pulls the line low and its pull-up (LA1-LA6) or the board's holds it high; the pod does not read back its own bytes. Read the whole reply before writing again: a write during a reply cuts bytes out of it. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57.",
           "type": "boolean"
         },
         "parity": {
@@ -7316,6 +7330,20 @@
           ],
           "default": null,
           "description": "LA channel (or wiring name) wired to the DUT's RX; omit for the profile's uart_tx."
+        },
+        "tx_gap_us": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Microseconds the pod keeps the line idle, at least, after each byte it sends (the entry bytes included). Use it when a device loses characters that are sent back to back: a console that polls its UART (try 1000 to 5000) or a boot ROM at a low clock. The pod queues at most 4096 bytes. Needs pod firmware after 4.2.4. Omit for none."
         }
       },
       "type": "object"
