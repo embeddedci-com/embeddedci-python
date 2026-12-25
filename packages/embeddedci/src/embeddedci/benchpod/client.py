@@ -1566,7 +1566,7 @@ class BenchPod:
         the deprecated keyword for them (passing both it and ``supply`` is a :class:`ValueError`).
 
         ``"3v3"`` and ``"1v8"`` are independent of the eFuses. They start off unless the pod's active wiring
-        profile enables them (firmware before 4.2.3 switched both on at boot). Firmware after 4.2.4 allows
+        profile enables them (firmware before 4.2.3 switched both on at boot). Firmware 4.2.5 or later allows
         only one of them on: switching the second one on raises :class:`FirmwareError` with ``code``
         ``"BP0122"``, unless the active profile has both ``j1_3v3`` and ``j1_1v8`` true.
         :attr:`TargetStatus.supplies` reports them. Older boards have them always on: raises
@@ -3869,7 +3869,9 @@ class BenchPod:
         ``half_duplex=True`` runs a one-wire UART on ``rx`` alone (``tx`` defaults to it): the pod
         only pulls the line low and lets the pull-up hold it high, so the device answers on the
         same wire, and the pod does not read back its own bytes. Use LA1 to LA6 (the pod turns
-        their pull-up on for the session) or a pull-up on the board.
+        their pull-up on for the session) or a pull-up on the board. Read the whole reply before
+        sending again: the pod does not listen while it sends, so a write during a reply cuts
+        bytes out of the reply without an error.
 
         ``entry`` runs a boot-mode entry on the pod before the session starts: reset with TX held
         low, release, then the first bytes, timed on the pod (see :class:`UartEntry`)::
@@ -3893,7 +3895,7 @@ class BenchPod:
         console that polls its UART, or a boot ROM at a low clock. 0 to 1000000 (1 s). The pod times
         it, so one ``write()`` can hold a whole line or frame; it queues up to 4096 bytes and
         drops the rest (``diag()["uart_tx_dropped"]``). The gap is a minimum: over 63 bit times
-        (546 us at 115200) it can come out longer. Needs firmware after 4.2.4 (feature
+        (546 us at 115200) it can come out longer. Needs firmware 4.2.5 or later (feature
         ``uart_tx_gap``).
 
         ``half_duplex`` and ``entry`` need gateware v57 (capability ``uart_hd``); ``entry`` also needs the pod's reset pin

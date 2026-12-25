@@ -4,7 +4,7 @@
   "revision": 49,
   "api": 2,
   "min_client_api": 2,
-  "table_sha256": "d70c4a16bd76b6e8edd5c9ca6e5846c2e43e6a4bf070a9e5cb13329719f38223",
+  "table_sha256": "0bddba9c92cc8e2d60d4f16709fa5e717b6a679d8463a8bcfab2afd36ab26100",
   "floor": "3.9.2",
   "docs_base": "https://github.com/embeddedci-com/benchpod-firmware/blob/main/docs/",
   "facts": {
@@ -250,6 +250,11 @@
       "firmware": "4.2.4",
       "gateware": 77,
       "date": "2026-12-21"
+    },
+    {
+      "firmware": "4.2.5",
+      "gateware": 78,
+      "date": "2026-12-24"
     }
   ],
   "features": {
@@ -1157,7 +1162,7 @@
     },
     "uart_tx_gap": {
       "rev": 49,
-      "firmware": "next",
+      "firmware": "4.2.5",
       "board": "any",
       "docs": "API.md#uart_proxy_start--transparent-uart-bridge"
     }

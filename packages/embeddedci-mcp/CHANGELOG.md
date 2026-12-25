@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- `uart_open` and `capture_uart` take `tx_gap_us` (idle time after each byte the pod sends, 0 to 1 s, for devices that lose characters sent back to back; needs pod firmware after 4.2.4 and an SDK that has it).
+- `uart_open` and `capture_uart` take `tx_gap_us` (idle time after each byte the pod sends, 0 to 1 s, for devices that lose characters sent back to back; needs pod firmware 4.2.5 or later and an SDK that has it).
 - The tools and the guide say how `3v3` and `1v8` behave: off unless the pod's default profile enables them (firmware before
-  4.2.3 switched both on at boot), and only one on at a time unless that profile enables both (`BP0122`, firmware after 4.2.4).
+  4.2.3 switched both on at boot), and only one on at a time unless that profile enables both (`BP0122`, firmware 4.2.5 or later).
 - `set_wiring` describes the profile keys `j1_3v3` and `j1_1v8`.
 
 ## 4.2.1

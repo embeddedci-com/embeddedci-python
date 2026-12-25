@@ -1516,7 +1516,8 @@ UartStopBits = Annotated[Optional[Literal[1, 2]], Field(description=(
 UartHalfDuplex = Annotated[bool, Field(description=(
     "One-wire UART: rx alone carries both directions (tx defaults to rx). The pod only pulls the "
     "line low and its pull-up (LA1-LA6) or the board's holds it high; the pod does not read back "
-    "its own bytes. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57."))]
+    "its own bytes. Read the whole reply before writing again: a write during a reply cuts bytes "
+    "out of it. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57."))]
 
 
 class UartEntryArg(BaseModel):
