@@ -23,6 +23,7 @@ lease (a test opening its own pod next to the session's), so they never wait for
 
 from __future__ import annotations
 
+import _thread
 import atexit
 import getpass
 import logging
@@ -50,6 +51,8 @@ HOLDER_MAX = 40
 PURPOSE_MAX = 64
 #: Longest an exit-time release may take per lease (connect + reply), and for the heartbeat join.
 EXIT_RELEASE_TIMEOUT_S = 1.0
+#: Longest a SIGTERM waits for the leases to be released before the process ends anyway.
+SIGTERM_RELEASE_TIMEOUT_S = 5.0
 
 _registry: Dict[str, "PodLease"] = {}
 _registry_lock = threading.Lock()
@@ -284,12 +287,17 @@ class PodLease:
 def release_all_at_exit() -> None:
     """Release every lease this process still holds (not joined ones). Quick and never raises:
     a dead transport or an unplugged pod costs at most ``EXIT_RELEASE_TIMEOUT_S`` per lease."""
+    # The lock may stay taken: open_pod_lease holds it while it waits for a busy pod, and a SIGTERM
+    # may have interrupted exactly that. The process is ending, so go on without it.
+    locked = _registry_lock.acquire(timeout=0.2)
     try:
-        with _registry_lock:
-            leases = list(_registry.values())
-            _registry.clear()
+        leases = list(_registry.values())
+        _registry.clear()
     except Exception:  # noqa: BLE001
         return
+    finally:
+        if locked:
+            _registry_lock.release()
     for lease in leases:
         try:
             if lease.active and not lease.joined:
@@ -302,7 +310,23 @@ _exit_hooks_installed = False
 
 
 def _on_sigterm(signum: int, frame: Any) -> None:
-    release_all_at_exit()
+    # This runs in the main thread, on top of whatever it was doing, so a lock that code holds
+    # can never be freed while we wait for it here. Release from another thread and wait a limited
+    # time. (_thread, not threading: Thread.start() takes locks of its own.)
+    done = _thread.allocate_lock()
+    done.acquire()
+
+    def release() -> None:
+        try:
+            release_all_at_exit()
+        finally:
+            done.release()
+
+    try:
+        _thread.start_new_thread(release, ())
+        done.acquire(timeout=SIGTERM_RELEASE_TIMEOUT_S)
+    except RuntimeError:                # no thread to be had: the lease runs out on its own
+        pass
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)       # die of SIGTERM as before, so the exit status is unchanged
 

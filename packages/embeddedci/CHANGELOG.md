@@ -1,5 +1,10 @@
 # Changelog — `embeddedci`
 
+## 4.2.3
+
+- A SIGTERM (a CI timeout, `timeout`, `kill`) now always ends the process. It hung forever when it arrived while a session waited
+  for a busy pod, in a process that had opened a pod before. The leases the process holds are still released first, for at most 5 s.
+
 ## 4.2.2
 
 - `open_uart` and `capture_uart` take `tx_gap_us`: the pod keeps the line idle at least that long after each byte it sends, for a
