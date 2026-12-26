@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `power_status().heat_limit` (`HeatLimit`): on the first v3 boards, firmware 4.2.7 switches `"external"` off when it and `"5v"`
-  both run near their limits for about 10 s, and refuses it for 100 s (`BP0124`). `None` on other pods.
+  both run near their limits for about 1 s, and refuses it for 10 s (`BP0124`). `None` on other pods.
 
 ## 4.2.3
 

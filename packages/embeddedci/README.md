@@ -1064,9 +1064,9 @@ if ia and (ia.events or ia.before_boot):
 ```
 
 **Heat limit (first v3 boards).** The first v3 boards get too hot when `"5v"` and `"external"` both run near their limits, for
-example 2 A and 3 A. From firmware 4.2.7 the pod switches external off after about 10 s of that, and refuses `power_on("external")`
-with `code == "BP0124"` for 100 s. Either supply alone keeps its full rating. `PowerStatus.heat_limit` is a `HeatLimit` on those
-boards, `None` elsewhere: `state` is `"ok"`, `"warning"` or `"off"` (the pod switched external off), `trips` counts the
+example 2 A and 3 A. From firmware 4.2.7 the pod switches external off after about 1 s of that, and refuses `power_on("external")`
+with `code == "BP0124"` for 10 s. Either supply alone keeps its full rating. `PowerStatus.heat_limit` is a `HeatLimit` on those
+boards, `None` elsewhere: `state` is `"ok"` or `"off"` (the pod switched external off), `trips` counts the
 switch-offs since boot, and `retry_seconds` is the time until external may be switched on again.
 
 **Old names, still accepted:** `"internal"` for `"5v"`, the ints 1 and 2 and the `Efuse` enum

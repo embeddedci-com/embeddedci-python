@@ -253,11 +253,10 @@ class HeatLimit:
     (``PowerStatus.heat_limit``).
 
     Those boards run either supply at its full rating, but both near their limits only for short
-    peaks: after about 10 s the pod switches ``"external"`` off and keeps it off for 100 s.
+    peaks: after about 1 s the pod switches ``"external"`` off and keeps it off for 10 s.
     """
 
-    #: ``"ok"``, ``"warning"`` (over the limit: external goes off if it goes on) or ``"off"`` (the pod
-    #: switched external off; stays until it is switched on again).
+    #: ``"ok"`` or ``"off"`` (the pod switched external off; stays until it is switched on again).
     state: str
     #: How often the pod switched external off since it booted.
     trips: int = 0

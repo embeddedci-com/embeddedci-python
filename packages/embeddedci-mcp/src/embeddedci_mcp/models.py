@@ -425,7 +425,7 @@ class MonitorPowerResult(BaseModel):
 
 
 class HeatLimitResult(BaseModel):
-    state: str = Field(description="ok, warning (external goes off if the load stays) or off (the pod switched external off).")
+    state: str = Field(description="ok or off (the pod switched external off).")
     trips: int = Field(description="How often the pod switched external off since it booted.")
     retry_seconds: int = Field(description="Seconds until external may be switched on again; 0 = now.")
 
@@ -439,8 +439,8 @@ class PowerStatusResult(BaseModel):
     pod: Optional[PodPowerResult] = Field(None, description="The pod's own draw; null on boards that don't measure it.")
     monitors: Optional[Dict[str, MonitorPowerResult]] = Field(None, description="External INA current monitors attached with expansion, by name (null when none).")
     heat_limit: Optional[HeatLimitResult] = Field(None, description=(
-        "First v3 boards only: 5v and external may not both run near their limits for more than about 10 s; "
-        "then the pod switches external off for 100 s. Null on other pods."))
+        "First v3 boards only: 5v and external may not both run near their limits for more than about 1 s; "
+        "then the pod switches external off for 10 s. Null on other pods."))
 
 
 class ResetResult(BaseModel):
