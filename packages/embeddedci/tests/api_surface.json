@@ -797,6 +797,14 @@
     ],
     "to_request": "(self) -> 'Dict[str, Any]'"
   },
+  "HeatLimit": {
+    "__fields__": [
+      "state",
+      "trips",
+      "retry_seconds"
+    ],
+    "from_reply": "(cls, reply: 'Any') -> \"'HeatLimit'\""
+  },
   "I2CByte": {
     "__fields__": [
       "value",
@@ -1323,6 +1331,7 @@
       "total_current",
       "monitors",
       "input_alert",
+      "heat_limit",
       "raw"
     ],
     "external": "property",
@@ -2465,6 +2474,7 @@
     "GpioMode",
     "GpioPin",
     "GpioSend",
+    "HeatLimit",
     "I2CByte",
     "I2CMaster",
     "I2CMessage",

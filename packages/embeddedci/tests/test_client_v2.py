@@ -194,6 +194,16 @@ def test_power_status_input_alert():
     assert none_yet.min_voltage is None and none_yet.last_seconds_ago is None and none_yet.events == 0
 
 
+def test_power_status_heat_limit():
+    rails = {"internal": {"ok": True, "bus_mv": 5012, "current_ua": 2000000},
+             "external": {"ok": True, "bus_mv": 12000, "current_ua": 0}}
+    bp, _ = _bp({"power_status": {**rails, "heat_limit": {"state": "off", "trips": 1, "retry_s": 87}}})
+    hl = bp.power_status().heat_limit
+    assert hl is not None and (hl.state, hl.trips, hl.retry_seconds) == ("off", 1, 87)
+    bp, _ = _bp({"power_status": rails})
+    assert bp.power_status().heat_limit is None      # every other board, and older firmware
+
+
 def test_pod_current_capability():
     assert Capabilities.from_status({"features_rev": 10, "hw": ["pod_current"]}).pod_current
     assert not Capabilities.from_status({"features_rev": 10, "hw": []}).pod_current

@@ -248,6 +248,30 @@ class InputAlert:
 
 
 @dataclass(frozen=True)
+class HeatLimit:
+    """The heat limit of the first v3 boards on ``"5v"`` and ``"external"`` together
+    (``PowerStatus.heat_limit``).
+
+    Those boards run either supply at its full rating, but both near their limits only for short
+    peaks: after about 10 s the pod switches ``"external"`` off and keeps it off for 100 s.
+    """
+
+    #: ``"ok"``, ``"warning"`` (over the limit: external goes off if it goes on) or ``"off"`` (the pod
+    #: switched external off; stays until it is switched on again).
+    state: str
+    #: How often the pod switched external off since it booted.
+    trips: int = 0
+    #: Seconds until external may be switched on again; 0 = now.
+    retry_seconds: int = 0
+
+    @classmethod
+    def from_reply(cls, reply: Any) -> "HeatLimit":
+        d = _d(reply)
+        return cls(state=str(d.get("state", "ok")), trips=_opt_int(d, "trips") or 0,
+                   retry_seconds=_opt_int(d, "retry_s") or 0)
+
+
+@dataclass(frozen=True)
 class PowerStatus:
     """The INA power monitors on the target-power supplies (``BenchPod.power_status``)."""
 
@@ -264,6 +288,9 @@ class PowerStatus:
     monitors: Dict[str, SupplyPower] = field(default_factory=dict)
     #: The input undervoltage alert (digital v4, firmware after 4.0.9); ``None`` on other pods.
     input_alert: Optional[InputAlert] = None
+    #: The heat limit on ``"5v"`` and ``"external"`` together (first v3 boards, firmware 4.2.7 and
+    #: later); ``None`` on pods without it.
+    heat_limit: Optional[HeatLimit] = None
     raw: Dict[str, Any] = _raw()
 
     @property
@@ -311,9 +338,11 @@ class PowerStatus:
         pod = one(d.get("pod")) if isinstance(d.get("pod"), Mapping) else None
         total_ua = _opt_int(_d(d.get("pod")), "total_ua")
         ia = _d(d.get("pod")).get("input_alert")
+        hl = d.get("heat_limit")
         return cls(supplies=out, pod=pod,
                    total_current=None if total_ua is None else total_ua / 1e6,
-                   input_alert=InputAlert.from_reply(ia) if isinstance(ia, Mapping) else None, raw=d)
+                   input_alert=InputAlert.from_reply(ia) if isinstance(ia, Mapping) else None,
+                   heat_limit=HeatLimit.from_reply(hl) if isinstance(hl, Mapping) else None, raw=d)
 
 
 @dataclass(frozen=True)
