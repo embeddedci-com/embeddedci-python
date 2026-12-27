@@ -325,6 +325,7 @@ class TcpTransport(RequestIds, Transport):
         #: _cmd_gen changes whenever the connection is dropped, failing every request waiting on it.
         self._cmd_sock: Optional[socket.socket] = None
         self._cmd_buf = bytearray()
+        self._send_signal = threading.local()
         self._cmd_send_lock = threading.Lock()
         #: Held for every call into the kept connection's socket (see the module docstring).
         self._cmd_io_lock = threading.Lock()
@@ -357,6 +358,7 @@ class TcpTransport(RequestIds, Transport):
         the kept socket belongs to the parent's TLS session. Make new locks and forget the socket
         without closing or shutting it down (that would end the parent's connection); the next
         command dials its own."""
+        self._send_signal = threading.local()
         self._cmd_send_lock = threading.Lock()
         self._cmd_io_lock = threading.Lock()
         self._cmd_turn = threading.Condition()
@@ -696,6 +698,19 @@ class TcpTransport(RequestIds, Transport):
         finally:
             _close_quietly(sock)
 
+    @contextmanager
+    def _ordered_send(self, previous: Optional[threading.Event], sent: threading.Event) -> Iterator[None]:
+        """Order a producer's writes without holding up the next write for the reply."""
+        if previous is not None:
+            previous.wait()
+        old = getattr(self._send_signal, "event", None)
+        self._send_signal.event = sent
+        try:
+            yield
+        finally:
+            self._send_signal.event = old
+            sent.set()  # also release the next writer on encoding, dial or write failure
+
     def _command_kept_pipelined(self, req: dict, timeout: float, line: bytes,
                                 may_overlap: bool = True) -> Any:
         for attempt in (0, 1):
@@ -724,6 +739,9 @@ class TcpTransport(RequestIds, Transport):
                         self._cmd_inflight += 1
                 self._cmd_last = req.get("cmd")
                 self._staged_pending = False
+                sent = getattr(self._send_signal, "event", None)
+                if sent is not None:
+                    sent.set()
             try:
                 with self._cmd_turn:
                     while self._cmd_gen == gen and self._cmd_next_read != ticket:
@@ -1244,7 +1262,8 @@ class TcpTransport(RequestIds, Transport):
                          entry: Any = None, de: Optional[int] = None,
                          de_active_low: bool = False, port: Optional[str] = None,
                          dtr: bool = True, rts: bool = True,
-                         data_bits: Optional[int] = None) -> RawLink:
+                         data_bits: Optional[int] = None,
+                         tx_gap_us: Optional[int] = None) -> RawLink:
         if port is not None:
             # The board's USB serial port (firmware 4.0.3+): no LA channels, no half-duplex or entry.
             req = {"cmd": "uart_proxy_start", "port": port, "baud": baud, "dtr": bool(dtr),
@@ -1268,6 +1287,9 @@ class TcpTransport(RequestIds, Transport):
             req["de"] = de
             if de_active_low:
                 req["de_active_low"] = True
+        # Idle time after each sent byte, only when asked for.
+        if tx_gap_us:
+            req["tx_gap_us"] = tx_gap_us
         return self._raw_handshake(req, "uart_proxy_start", "uart")
 
     def close(self) -> None:

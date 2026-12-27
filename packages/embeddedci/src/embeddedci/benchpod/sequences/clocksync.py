@@ -34,9 +34,10 @@ from typing import Dict, Mapping, Optional, Tuple
 
 __all__ = ["ClockSync", "ClockSample"]
 
-#: Weight of a new sample once the fit holds this many samples' worth of history (1/60: about 30 s
-#: of history at the timeline's 0.5 s heartbeat). Earlier samples are averaged evenly.
+#: Maximum steady-state weight per accepted sample. Also limit aging by
+#: elapsed time so high-rate pushes cannot discard minutes of clock history.
 DECAY = 1.0 / 60.0
+FIT_SECONDS = 90.0
 #: How much the smallest round trip may grow per second of its age, at least, in seconds, and as a
 #: fraction of itself: a route that got slower is accepted again after a while.
 RTT_AGE_MIN_S = 50e-6
@@ -130,6 +131,7 @@ class ClockSync:
 
     def _reset(self) -> None:
         self._n = 0
+        self._fit_at = 0.0
         self._time_avg = 0.0
         self._pod_avg = 0.0            # seconds
         self._time_var = 0.0
@@ -191,11 +193,16 @@ class ClockSync:
 
     def _fit(self, s: ClockSample) -> None:
         self._n += 1
-        d = max(self.decay, 1.0 / self._n)
+        # Track link jitter promptly, but estimate frequency over a long
+        # enough span to separate crystal drift from USB frame jitter.
+        link_weight = max(self.decay, 1.0 / self._n)
+        elapsed = max(0.0, s.mid - self._fit_at)
+        self._fit_at = s.mid
+        d = max(1.0 / self._n, min(self.decay, elapsed / FIT_SECONDS))
         p = s.pod_us / 1e6
         if self._n > 1:
             res = p - self._predict_s(s.mid)
-            self._pred_var = (1 - d) * (self._pred_var + d * res * res)
+            self._pred_var = (1 - link_weight) * (self._pred_var + link_weight * res * res)
         dt = s.mid - self._time_avg if self._n > 1 else 0.0
         dp = p - self._pod_avg if self._n > 1 else 0.0
         if self._n == 1:
@@ -206,7 +213,7 @@ class ClockSync:
             self._time_var = (1 - d) * (self._time_var + d * dt * dt)
             self._cov = (1 - d) * (self._cov + d * dt * dp)
         # The round trip the fit accepts now, decayed like the rest: half of it is the bound's base.
-        self._accept_rtt = s.rtt if self._n == 1 else max(s.rtt, (1 - d) * self._accept_rtt + d * s.rtt)
+        self._accept_rtt = s.rtt if self._n == 1 else max(s.rtt, (1 - link_weight) * self._accept_rtt + link_weight * s.rtt)
 
     # -- the model --------------------------------------------------------------------------
 

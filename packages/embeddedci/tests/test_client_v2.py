@@ -194,6 +194,16 @@ def test_power_status_input_alert():
     assert none_yet.min_voltage is None and none_yet.last_seconds_ago is None and none_yet.events == 0
 
 
+def test_power_status_heat_limit():
+    rails = {"internal": {"ok": True, "bus_mv": 5012, "current_ua": 2000000},
+             "external": {"ok": True, "bus_mv": 12000, "current_ua": 0}}
+    bp, _ = _bp({"power_status": {**rails, "heat_limit": {"state": "off", "trips": 1, "retry_s": 87}}})
+    hl = bp.power_status().heat_limit
+    assert hl is not None and (hl.state, hl.trips, hl.retry_seconds) == ("off", 1, 87)
+    bp, _ = _bp({"power_status": rails})
+    assert bp.power_status().heat_limit is None      # every other board, and older firmware
+
+
 def test_pod_current_capability():
     assert Capabilities.from_status({"features_rev": 10, "hw": ["pod_current"]}).pod_current
     assert not Capabilities.from_status({"features_rev": 10, "hw": []}).pod_current
@@ -391,6 +401,25 @@ _DMM = {**_CAL, "dmm": True, "zero_count_mc": 65585123,
         "dac": {"3v3": None, "5v": {"a_uv": -609, "b_pv": 76249841, "offset_uv": -3127, "gain_ppm": -996},
                 "12v": None},
         "adc_gain_ppm": {"cal1": 1850, "cal2": None, "ext": None}}
+
+
+def test_bipolar_curve_requires_five_confirmed_points():
+    reply = {**_DMM, "dac": {"12v": {"points": 5}}}
+    t = DmmCalPod({"calibrate": lambda req: reply})
+    bp = BenchPod(transport=t, lease=False)
+    pts = [(1592, -11.501), (19219, -5.002), (32780, .000123), (46337, 5.001), (63963, 11.498)]
+    line = bp.calibrate_dac("12v", pts).dac["12v"]
+    assert line and line.points == 5
+    assert t.commands[-1] == {"cmd": "calibrate", "dac": "12v5", "code1": 1592, "uv1": -11501000,
+                              "code2": 19219, "uv2": -5002000, "code3": 32780, "uv3": 123,
+                              "code4": 46337, "uv4": 5001000, "code5": 63963, "uv5": 11498000}
+    with pytest.raises(ValueError):
+        bp.calibrate_dac("5v", pts)
+    with pytest.raises(ValueError):
+        bp.calibrate_dac("12v", pts[::-1])
+    reply.update(_DMM)
+    with pytest.raises(BenchPodError, match="did not confirm"):
+        bp.calibrate_dac("12v", pts)
 
 
 def test_calibrate_dac_sends_both_points_in_microvolts():

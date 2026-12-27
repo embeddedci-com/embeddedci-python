@@ -175,15 +175,13 @@ class VrefOutResult(BaseModel):
     """The I/O reference (VREF OUT, J1 pin 21) on BenchPod v4: the supply the pull-ups pull to."""
 
     source: str = Field(description=(
-        "bank (follows the I/O bank, 1.8 or 3.3 V), 5v, or dut (the DUT's own rail is wired to pin 21 and "
-        "both of the pod's sources are off)."))
-    setting: float = Field(description="What VREF OUT should be, volts (0 from the DUT: it has no setting).")
+        "bank (1.8 or 3.3 V) or switched 5v."))
+    setting: float = Field(description="Expected voltage.")
     measured: Optional[float] = Field(None, description="What the pod measures, volts.")
     state: str = Field(description=(
         "ok; high: more than 0.2 V above its setting, a DUT signal above the I/O voltage lifts it "
         "through the pulls (tell the user to select 5 V or remove the signal); low: overloaded, or 5 V "
-        "did not come up; short: shorted or held down, the pulls are off; dut_missing: source dut and pin 21 "
-        "is below 1.65 V, the DUT's rail is off or not wired to pin 21 (the pulls are off until it is back); "
+        "did not come up; short: shorted or held down, the pulls are off; "
         "unknown: no reading yet."))
     up: bool = Field(description="High enough for the pull resistors to work.")
 
@@ -239,8 +237,7 @@ class WiringResult(BaseModel):
     la_voltage: Optional[float] = Field(description=(
         "LA I/O-bank voltage the profile asks for, in volts; null when it sets none."))
     vref: Optional[str] = Field(None, description=(
-        "dut when the profile says the DUT's own I/O rail is wired to J1 pin 21 (BenchPod v4): power_on "
-        "makes the pod use it instead of supplying pin 21; null: the pod supplies pin 21."))
+        "J1 pin 21 is VREF OUT only. Do not connect a DUT supply."))
     supply: Optional[str] = Field(description=(
         "Target-power supply the tools default to: 5v, external or, on BenchPod v4, 3v3 / 1v8; "
         "null when the profile sets none (pass supply)."))
@@ -427,6 +424,12 @@ class MonitorPowerResult(BaseModel):
     current: float = Field(description="Amps, signed.")
 
 
+class HeatLimitResult(BaseModel):
+    state: str = Field(description="ok or off (the pod switched external off).")
+    trips: int = Field(description="How often the pod switched external off since it booted.")
+    retry_seconds: int = Field(description="Seconds until external may be switched on again; 0 = now.")
+
+
 class PowerStatusResult(BaseModel):
     supplies: Dict[str, SupplyResult] = Field(description=(
         "By name: 5v (eFuse 1) and external (eFuse 2) with on/off, tripped state and the current monitor; on "
@@ -435,6 +438,9 @@ class PowerStatusResult(BaseModel):
     external: SupplyResult = Field(description="Deprecated, use supplies['external'].")
     pod: Optional[PodPowerResult] = Field(None, description="The pod's own draw; null on boards that don't measure it.")
     monitors: Optional[Dict[str, MonitorPowerResult]] = Field(None, description="External INA current monitors attached with expansion, by name (null when none).")
+    heat_limit: Optional[HeatLimitResult] = Field(None, description=(
+        "First v3 boards only: 5v and external may not both run near their limits for more than about 1 s; "
+        "then the pod switches external off for 10 s. Null on other pods."))
 
 
 class ResetResult(BaseModel):

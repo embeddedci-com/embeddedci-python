@@ -146,3 +146,21 @@ def test_inputs_are_checked():
     assert m.predict(0.0005) == pytest.approx(5_000_000)
     s = m.stats(0.0005)
     assert s["samples"] == 1 and s["margin_us"] == pytest.approx(500.0)
+
+
+def test_usb_clock_bursts_do_not_erase_the_drift_baseline():
+    """Ten reads/s with asymmetric USB scheduling noise, plus bursts of timeline replies."""
+    m = ClockSync()
+    rng = random.Random(719)
+    estimates = []
+    for i in range(3120):
+        for j in range(8 if i % 100 == 0 else 1):
+            t = i / 10 + j * 0.002
+            sample = t + 0.0008 + rng.uniform(-0.00017, 0.00017)
+            m.add(t, t + 0.0016, 8e6 + sample * (1e6 - 37))
+        if i >= 936 and i % 156 == 0:
+            estimates.append(m.drift_ppm)
+            lo, hi = m.bounds(t)
+            assert lo <= 8e6 + t * (1e6 - 37) <= hi
+    assert max(estimates) - min(estimates) <= 1.0
+    assert abs(estimates[-1] + 37) < 0.5

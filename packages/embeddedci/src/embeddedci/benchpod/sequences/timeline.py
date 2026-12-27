@@ -39,6 +39,7 @@ import math
 import threading
 import time
 import warnings
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
@@ -72,6 +73,10 @@ DEPTH = 32
 #: Pushes on the wire at once over a connection that answers requests in order (TCP: LAN, USB network).
 #: The next push goes out while the pod plans the one before; the cloud relay takes one at a time.
 PIPELINE = 2
+#: Reserve enough lead to ride out a slow USB push and still refill the queue.
+USB_REFILL_RESERVE_US = 13000
+USB_LONG_DEPTH = 256
+USB_LONG_LEAD_S = 0.250
 #: How often the heartbeat thread looks at the pending batch, at most, seconds; it polls the pod when
 #: nothing was sent for a quarter of the link timeout (at most 0.5 s).
 HEARTBEAT_TICK_S = 0.002
@@ -149,7 +154,7 @@ class TimelineResult(SequenceResult):
     lead: float = 0.0
     clock: ClockModel = field(default_factory=ClockModel)
     sites: Dict[int, Tuple[str, int]] = field(default_factory=dict, repr=False)
-    #: Records the pod dropped because they were not polled in time (step records and faults of its 2 KB outbox).
+    #: Records the pod dropped because they were not polled in time (step records and faults in its outbox).
     #: 0 normally; a timing fault says so when it is not.
     records_lost: int = 0
 
@@ -232,7 +237,10 @@ class TimelineSession(PinClaims):
         self._safe: List[Tuple[str, Tuple[str, int]]] = []
         self.clock = ClockSync()
         self._direct = 0
-        self._wire = TimelineWire(_Direct(self), clock=lambda: _clock())
+        # The session owns this wire. A strong back-reference would keep all
+        # its stamped requests alive until a cyclic collection, potentially
+        # pausing the writer in the middle of the next timeline.
+        self._wire = TimelineWire(_Direct(weakref.proxy(self)), clock=lambda: _clock())
         self._lock = threading.RLock()
         # Set when the timeline opens.
         self.run_id = 0
@@ -250,11 +258,16 @@ class TimelineSession(PinClaims):
         self._pending: List[TimelineItem] = []
         # Pushes sent and not answered yet (pipelined), oldest first: (reply, its items).
         self._inflight: List[Tuple["concurrent.futures.Future[TimedReply]", List[TimelineItem]]] = []
+        self._usb_net = False
+        self._order_send = None
+        self._last_send: Optional[threading.Event] = None
         self._pusher: Optional[concurrent.futures.ThreadPoolExecutor] = None
         self._slots = 1                   # pushes on the wire at once (with a pusher)
         self._push_wire = self._wire
         self._gaps = 0                      # gap refusals in a row (pipelined pushes out of order)
         self._sent_upto = 0                 # the last n the pod accepted
+        self._room_until = 0               # highest item number known to fit, from a push reply
+        self._polled_at = 0                 # accepted through here at the last outbox drain
         self._done = 0                      # the last n the pod ran
         self._ack = 0
         self._lost = 0                      # the pod's count of records dropped from its outbox
@@ -292,6 +305,12 @@ class TimelineSession(PinClaims):
             raise TimelineError("a benchpod.timeline() block is already open on this pod")
         if current() is not None:
             raise TimelineError("a timeline is already open on this thread")
+        # Timed commands are queued, not sent through BenchPod.command's I/O voltage check, and the
+        # pod's sequence code takes a missing voltage from its default profile. Check it before the
+        # block records anything, while commands still go straight to the pod.
+        ensure = getattr(self._pod, "_ensure_la_voltage", None)
+        if ensure is not None:
+            ensure()
         self._owner = threading.get_ident()
         self._pod._recorder = self
         self._active = True
@@ -520,6 +539,12 @@ class TimelineSession(PinClaims):
         options = dict(self.options)
         options["stop_on"] = self._stop_on()
         options[TIMELINE_OPTION] = {"lead_us": int(round(self.lead * 1e6)), "report": self.report}
+        # A longer lead only covers a dense stream if it fits on the pod.
+        # Ask for extra slots only on USB and only at an explicit long lead.
+        # Older pods ignore the hint. Always honor the actual depth below.
+        if (self.report == "faults" and self.lead >= USB_LONG_LEAD_S and not self._cloud
+                and getattr(self._pod._transport, "usb_net", False)):
+            options[TIMELINE_OPTION]["depth"] = USB_LONG_DEPTH
         timeout = self._timeout if self._timeout is not None else 600.0
         sent = _clock()
         reply = seq.start({}, timeout_s=timeout, async_=True, wiring={}, options=options, prog_hash=compiled.prog_hash)
@@ -538,6 +563,8 @@ class TimelineSession(PinClaims):
             # (about 100 ms) is the limit, so send the most a push may carry (the pod takes up to 8).
             self._batch_max = max(self._batch_max, BATCH_MAX)
         if _pipelined(self._pod):
+            self._usb_net = bool(getattr(self._pod._transport, "usb_net", False))
+            self._order_send = getattr(self._pod._transport, "_ordered_send", None)
             self._pusher = concurrent.futures.ThreadPoolExecutor(max_workers=PIPELINE, thread_name_prefix="benchpod-tl-push")
             self._push_wire = TimelineWire(_Transport(self._pod), clock=lambda: _clock())
             self._slots = PIPELINE
@@ -588,7 +615,7 @@ class TimelineSession(PinClaims):
             self._pending.append(item)
             if read:
                 self._push_all()          # the read waits for its value anyway: everything before it is in
-            elif self._due():
+            elif self._due(recording=True):
                 self._flush()
         if not read:
             return None
@@ -597,7 +624,7 @@ class TimelineSession(PinClaims):
         self._restart()
         return dict(item.reply or {})
 
-    def _due(self) -> bool:
+    def _due(self, *, recording: bool = False) -> bool:
         """Whether the pending batch must go now: full, or its first command is close to the pod's clock."""
         if not self._pending:
             return False
@@ -605,7 +632,25 @@ class TimelineSession(PinClaims):
             return True
         ahead_us = self._epoch_us + self._pending[0].t_ns / 1000 - self.clock.pod_hi(_clock())
         rtt = self.clock.stats().get("accept_rtt_ms", 0.0) / 1000
-        return ahead_us / 1e6 < max(self.lead / 2, 2 * rtt)
+        horizon = self.lead / 2
+        if self._slots > 1 and self._bg is not None:
+            # A 32-item ring at 1 kHz often has less than half the default
+            # lead left. Sending each new item alone then burns the remaining
+            # lead in USB round trips. Allow two heartbeat ticks for a partial
+            # batch, in addition to the normal two round trips.
+            horizon = min(horizon, 2 * HEARTBEAT_TICK_S + 2 * rtt)
+            # Once a dense stream falls inside that horizon, flushing on
+            # each append turns every remaining item into a USB round trip.
+            # Let the heartbeat send a partial batch if recording pauses.
+            # Reads and close force a flush. Keep short leads and sparse
+            # commands on the immediate path.
+            if recording and self.lead >= 4 * HEARTBEAT_TICK_S:
+                first = self._pending[0]
+                previous = self._items.get(first.n - 1)
+                if (previous is not None and not previous.read and first.n > self._batch_max
+                        and first.t_ns - previous.t_ns <= HEARTBEAT_TICK_S * 1e9):
+                    return False
+        return ahead_us / 1e6 < max(horizon, 2 * rtt)
 
     def _next_batch(self) -> List[TimelineItem]:
         batch: List[TimelineItem] = []
@@ -642,9 +687,29 @@ class TimelineSession(PinClaims):
                 if self._pusher is None:
                     self._absorb_result(self._send_push(batch), batch)
                     continue
-                self._inflight.append((self._pusher.submit(self._send_push, batch), batch))
+                # The pool takes work FIFO, but its threads can reach sendall in either order.
+                if self._order_send is not None:
+                    sent = threading.Event()
+                    future = self._pusher.submit(self._ordered_push, batch, self._last_send, sent)
+                    self._last_send = sent
+                else:
+                    future = self._pusher.submit(self._send_push, batch)
+                self._inflight.append((future, batch))
+                # A queued USB push blocks the next interactive request behind
+                # the pod's planner. Apply backpressure at a full batch while
+                # comfortably ahead. When catching up, keep both slots active.
+                if self._usb_net and len(batch) == self._batch_max:
+                    ahead_us = self._epoch_us + batch[0].t_ns / 1000 - self.clock.pod_hi(_clock())
+                    if ahead_us > USB_REFILL_RESERVE_US:
+                        self._drain()
             if self._state != "open":
                 self._pending.clear()     # the pod stopped the timeline: nothing more goes out
+
+    def _ordered_push(self, batch: List[TimelineItem], previous: Optional[threading.Event],
+                      sent: threading.Event) -> Any:
+        assert self._order_send is not None
+        with self._order_send(previous, sent):
+            return self._send_push(batch)
 
     def _send_push(self, batch: List[TimelineItem]) -> Any:
         """One push: its reply, or the firmware error it got (handled by :meth:`_absorb_result`)."""
@@ -712,15 +777,20 @@ class TimelineSession(PinClaims):
 
     def _make_room(self, count: int) -> None:
         """Wait until the pod's queue can take ``count`` more commands (they leave it when they run)."""
-        while True:
-            inflight = [n for n in range(self._done + 1, self._sent_upto + 1)]
-            if len(inflight) + count + sum(len(b) for _, b in self._inflight) <= self._depth:
+        while self._state == "open":
+            end = self._sent_upto + count + sum(len(b) for _, b in self._inflight)
+            if end <= self._done + self._depth:
+                return
+            # Each accepted push reports the remaining input slots. Reserve space for
+            # unanswered pushes too. Limit this shortcut to one ring between polls so
+            # a continuous stream still collects faults. Never infer execution from
+            # free slots (a refused item consumes a number but no queue space).
+            if end <= min(self._room_until, self._polled_at + self._depth):
                 return
             if self._inflight:
                 self._drain()             # their acc first, then count again
                 continue
-            need = len(inflight) + count - self._depth
-            target = self._items[inflight[need - 1]]
+            target = self._items[end - self._depth]
             self._sleep_until(self.clock.host_when_passed(self._epoch_us + target.t_ns / 1000))
             self._poll()
 
@@ -728,6 +798,10 @@ class TimelineSession(PinClaims):
         d = r.data
         acc = d.get("acc")
         self._sent_upto = max(self._sent_upto, int(acc) if isinstance(acc, int) else batch[-1].n)
+        free = d.get("free")
+        if (self.report == "faults" and self._slots > 1 and type(acc) is int and acc == self._sent_upto
+                and type(free) is int and 0 <= free <= self._depth):
+            self._room_until = acc + free
         for ref in d.get("refused") or []:
             if not isinstance(ref, Mapping):
                 continue
@@ -786,6 +860,7 @@ class TimelineSession(PinClaims):
                     self._state = "stopped"
                     self._stop_reason = str(d.get("reason") or "")
                 if not d.get("more"):
+                    self._polled_at = self._sent_upto
                     return
 
     def _fault(self, fd: Mapping[str, Any]) -> SequenceFault:

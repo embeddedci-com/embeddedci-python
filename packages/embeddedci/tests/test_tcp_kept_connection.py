@@ -47,6 +47,9 @@ class _Pod:
                 if what == "reset":
                     c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
                     return
+                if isinstance(what, threading.Event):
+                    if not what.wait(3):
+                        return
                 if what == "slow":
                     time.sleep(0.3)
                 if what == "double":  # a reply with a line too many
@@ -193,3 +196,30 @@ def test_drop_connection_closes_the_kept_socket_and_the_next_command_dials_again
     assert t.command({"cmd": "x", "n": 2}) == 2
     assert p.accepted == 2
     t.close()
+
+
+def test_ordered_writes_overlap_replies_and_release_on_failure(pod):
+    release = threading.Event()
+    p, t = pod([release])
+    before, first, second = (threading.Event() for _ in range(3))
+    replies = {}
+
+    def push(n, prior, sent):
+        with t._ordered_send(prior, sent):
+            replies[n] = t.command({"cmd": "ping"})
+
+    b = threading.Thread(target=push, args=(2, first, second))
+    a = threading.Thread(target=push, args=(1, before, first))
+    b.start()
+    a.start()
+    with pytest.raises(ValueError), t._ordered_send(None, before):
+        raise ValueError("encode failed")
+    try:
+        assert second.wait(2)
+        assert not replies
+    finally:
+        release.set()
+    a.join(2)
+    b.join(2)
+    assert replies == {1: 1, 2: 2}
+    assert p.accepted == 1

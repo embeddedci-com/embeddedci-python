@@ -34,8 +34,24 @@ class _DropAuthOnRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
-_opener = urllib.request.build_opener(_DropAuthOnRedirect)
+# Built on first use, not at import: ``build_opener`` reads the system proxy settings, which on
+# macOS calls into the SystemConfiguration framework. A process that imports this module and then
+# forks (a test runner or a service that forks workers) crashes in the child if that framework was
+# touched before the fork.
+_opener: Optional[urllib.request.OpenerDirector] = None
+_opener_lock = threading.Lock()
 _STDLIB_URLOPEN = urllib.request.urlopen
+
+
+def _get_opener() -> urllib.request.OpenerDirector:
+    global _opener
+    opener = _opener
+    if opener is None:
+        with _opener_lock:
+            opener = _opener
+            if opener is None:
+                opener = _opener = urllib.request.build_opener(_DropAuthOnRedirect)
+    return opener
 
 
 def urlopen(req: Any, data: Optional[bytes] = None, timeout: Optional[float] = None, **kw: Any):
@@ -49,9 +65,10 @@ def urlopen(req: Any, data: Optional[bytes] = None, timeout: Optional[float] = N
         if timeout is not None:
             args["timeout"] = timeout
         return urllib.request.urlopen(req, **args)
+    opener = _get_opener()
     if timeout is None:
-        return _opener.open(req, data, **kw)
-    return _opener.open(req, data, timeout=timeout, **kw)
+        return opener.open(req, data, **kw)
+    return opener.open(req, data, timeout=timeout, **kw)
 
 
 # -- keep-alive ---------------------------------------------------------------------------------

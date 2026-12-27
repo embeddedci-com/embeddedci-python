@@ -578,7 +578,7 @@ def test_cloud_command_gives_up_after_two_retries(monkeypatch):
     from embeddedci.benchpod.errors import TransportError
 
     t = CloudTransport("dev-a", api_base="https://example.test", token="x")
-    calls = _scripted_urlopen(monkeypatch, [_edge_error(502, b"<html></html>")] * 3)
+    calls = _scripted_urlopen(monkeypatch, [_edge_error(502, b"<html></html>") for _ in range(3)])
     with pytest.raises(TransportError, match="HTTP 502"):
         t.command({"cmd": "status"})
     assert len(calls) == 3
@@ -927,3 +927,35 @@ def test_ws_tunnel_pings_while_open_and_stops_on_close(monkeypatch):
     sock.close()
     sock._ping_thread.join(1)
     assert not sock._ping_thread.is_alive()
+
+
+@pytest.mark.parametrize("body", [
+    b'{"error":"unknown outcome; retry shortly"}',
+    b'{"code":"device_timeout","error":"pod is connected to another server instance; retry shortly"}',
+    b'<html>retry shortly</html>', b'["retry shortly"]',
+])
+def test_ambiguous_unavailable_never_replays_write(monkeypatch, body):
+    from embeddedci.benchpod.errors import TransportError
+    transport = CloudTransport("dev-a", api_base="https://example.test", token="token")
+    calls = _scripted_urlopen(monkeypatch, [_edge_error(503, body), None])
+    with pytest.raises(TransportError):
+        transport.command({"cmd": "spi_xfer", "tx": "9f"})
+    assert len(calls) == 1
+
+
+def test_reconnecting_code_survives_message_change(monkeypatch):
+    transport = CloudTransport("dev-a", api_base="https://example.test", token="token")
+    body = b'{"code":"device_reconnecting","error":"changed message"}'
+    calls = _scripted_urlopen(monkeypatch, [_edge_error(503, body), None])
+    assert transport.command({"cmd": "spi_xfer", "tx": "9f"}) == "pong"
+    assert len(calls) == 2
+
+
+def test_cloud_command_redacts_echoed_credentials(monkeypatch):
+    from embeddedci.benchpod.errors import TransportError
+    transport = CloudTransport("dev-a", api_base="https://example.test", token="sample/token", api_key="sample-key")
+    transport.lease_id = "sample-lease"
+    _scripted_urlopen(monkeypatch, [_edge_error(400, b'{"error":"sample%2Ftoken sample-lease sample-key"}')])
+    with pytest.raises(TransportError) as error:
+        transport.command({"cmd": "status"})
+    assert "sample" not in str(error.value)

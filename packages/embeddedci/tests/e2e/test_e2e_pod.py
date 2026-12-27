@@ -98,9 +98,9 @@ def test_reset_line_and_usb_cc(pod, rev3):
     lambda p: p.analog_path("5v"),
     lambda p: p.dac_output("off", volts=1.0),
     lambda p: p.adc_read("sma"),
-    lambda p: p.enable_pullup(7),
-    lambda p: p.enable_pulldown(1),
-    lambda p: p.set_la_voltage(5),
+    lambda p: p.enable_pullup(15),
+    lambda p: p.enable_pulldown(0),
+    lambda p: p.set_la_voltage(2.5),
     lambda p: p.generate("sine", freq_hz=100, amplitude=0.0),
     lambda p: p.capture_adc(0),
     lambda p: p.capture_la(64, sample_rate_hz=0),
@@ -110,7 +110,7 @@ def test_reset_line_and_usb_cc(pod, rev3):
     lambda p: p.can_write(0x10, list(range(65))),
     lambda p: p.decode([0, 1], "jtag"),     # not a decoder (can, usb, modbus... are)
     lambda p: p.control_loop(vmin=50000, vmax=1000),
-], ids=["analog_path alias", "volts on off", "adc source", "pullup on LA7", "pulldown on LA1",
+], ids=["analog_path alias", "volts on off", "adc source", "pullup on LA15", "pulldown on LA0",
         "la voltage", "zero amplitude", "zero samples", "zero rate", "dac path", "fpga image",
         "zero steps", "65 CAN bytes", "protocol", "inverted clamp"])
 def test_invalid_arguments_raise_before_touching_the_pod(pod, bad_call):
@@ -989,7 +989,13 @@ def test_fpga_image_round_trip(pod):
 
 def test_bias_resistors_report_their_direction(pod):
     """Read-only, so it runs on a bench that wires every channel."""
-    assert [pod.pull_state(la).direction for la in range(1, 9)] == ["up"] * 6 + ["down"] * 2
+    if pod.supports("la_pull_strength"):
+        for la in range(1, 15):
+            state = pod.pull_state(la)
+            assert state.supported == ("up", "down")
+            assert state.direction in (state.supported if state.enabled else (None,))
+    else:
+        assert [pod.pull_state(la).direction for la in range(1, 9)] == ["up"] * 6 + ["down"] * 2
 
 
 @FREE_PULL_LA

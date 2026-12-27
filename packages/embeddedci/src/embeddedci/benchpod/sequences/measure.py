@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from ..results import Capture, LaCapture
+from ..power import PowerProfile
+from ..decode import UartFrame, decode_uart
 
 __all__ = ["CaptureSpec", "SequenceCapture", "parse_capture", "measure_steps"]
 
@@ -58,6 +60,40 @@ class CaptureSpec:
     pre: Optional[float] = None
     post: Optional[float] = None
     rate_hz: Optional[float] = None
+    uart: Union[bool, Mapping[str, Any]] = False
+    power: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.power not in (None, "5v", "external"):
+            raise ValueError("capture power needs a metered supply ('5v' or 'external')")
+        if not isinstance(self.uart, bool) and (not isinstance(self.uart, Mapping) or
+                                               set(self.uart) - {"rx", "baud", "parity", "stop_bits"}):
+            raise ValueError("capture uart expects True or a mapping of rx, baud, parity and stop_bits")
+
+    def uart_settings(self, names: Mapping[str, str], wiring: Any) -> Optional[Dict[str, Any]]:
+        if self.uart is False:
+            return None
+        opts = {} if self.uart is True else self.uart
+        rx = _la_of(opts.get("rx", "uart_rx"), names)
+        if rx is None:
+            raise ValueError("capture uart needs uart_rx in the wiring or an rx pin (LA1..LA14)")
+        baud = opts.get("baud", int(names.get("uart_baud", "115200")))
+        parity = opts.get("parity", getattr(wiring, "uart_parity", "none"))
+        stop = opts.get("stop_bits", getattr(wiring, "uart_stop_bits", 1))
+        if not isinstance(baud, int) or isinstance(baud, bool) or baud <= 0:
+            raise ValueError("capture uart needs a positive integer baud")
+        # Match the firmware's nearest integer divider of the 24 MHz FPGA clock.
+        # A requested rate just above 2x baud can round below the decoder's floor.
+        rate = self.uart_rate(baud)
+        if rate <= 0 or 2 * baud * max(2, int(24_000_000 / rate + 0.5)) > 24_000_000:
+            raise ValueError("capture uart needs at least two samples per bit after LA clock rounding")
+        if parity not in ("none", "even", "odd") or isinstance(stop, bool) or stop not in (1, 2):
+            raise ValueError("capture uart expects none/even/odd parity and 1 or 2 stop bits")
+        return {"rx": rx, "baud": baud, "parity": parity, "stop_bits": stop}
+
+    def uart_rate(self, baud: int) -> int:
+        """Pin the rate for UART. The generic auto planner can slow down to fit a long window."""
+        return int(self.rate_hz) if self.rate_hz is not None else min(12_000_000, max(367, 8 * baud))
 
     def to_option(self, la_default: Sequence[int]) -> Dict[str, Any]:
         """The pod's ``capture`` object."""
@@ -75,6 +111,8 @@ class CaptureSpec:
             out["pre_us"] = int(round(self.pre * 1e6))
         if self.post is not None:
             out["post_us"] = int(round(self.post * 1e6))
+        if self.power:
+            out["power"] = self.power
         return out
 
 
@@ -89,10 +127,10 @@ def parse_capture(value: Any) -> Optional[CaptureSpec]:
     if not isinstance(value, Mapping):
         raise ValueError(f"capture is True or a dict like {{'la': [...], 'adc': 'ext', 'pre': 100 * us, "
                          f"'post': 1 * ms}}, got {value!r}")
-    known = {"la", "adc", "pre", "post", "rate", "rate_hz", "pre_us", "post_us"}
+    known = {"power", "uart", "la", "adc", "pre", "post", "rate", "rate_hz", "pre_us", "post_us"}
     bad = sorted(set(value) - known)
     if bad:
-        raise ValueError(f"unknown capture option {bad[0]!r}: use la, adc, pre, post, rate")
+        raise ValueError(f"unknown capture option {bad[0]!r}: use la, adc, pre, post, rate, uart, power")
     pre = value.get("pre", None if "pre_us" not in value else value["pre_us"] / 1e6)
     post = value.get("post", None if "post_us" not in value else value["post_us"] / 1e6)
     rate = value.get("rate", value.get("rate_hz"))
@@ -109,7 +147,8 @@ def parse_capture(value: Any) -> Optional[CaptureSpec]:
         raise ValueError(f"capture adc source {adc!r}: use one of {', '.join(ADC_SOURCES)}")
     if la is None and adc in (None, False):
         la = None                                     # the same as capture=True
-    return CaptureSpec(la=la, adc=adc, pre=pre, post=post, rate_hz=rate)
+    return CaptureSpec(la=la, adc=adc, pre=pre, post=post, rate_hz=rate,
+                       uart=value.get("uart", False), power=value.get("power"))
 
 
 # -- the capture ---------------------------------------------------------------------------------
@@ -169,6 +208,46 @@ class SequenceCapture:
     #: step at ``e`` seconds is at sample ``t0_sample + e * rate * (1 + ppm / 1e6)``).
     ppm: Optional[float] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    uart: Optional[Dict[str, Any]] = None
+    power: Optional[PowerProfile] = None
+
+    def uart_frames(self) -> List[UartFrame]:
+        """RX bytes, including framing errors. Frame times are microseconds from sequence t0."""
+        if self.uart is None or not self.has_la or self.la is None:
+            raise ValueError("UART needs a recorded RX trace (capture uart=True)")
+        rate = float(self.la_rate_hz or 0)
+        frames = decode_uart(self.la.words, sample_rate_hz=rate, **self.uart)
+        for frame in frames:
+            frame.start_us = self.la_time(frame.start_us * rate / 1e6 - 0.5) * 1e6
+            frame.end_us = self.la_time(frame.end_us * rate / 1e6 - 0.5) * 1e6
+        return frames
+
+    def uart_log(self) -> List[Tuple[float, bytes]]:
+        """(seconds from t0 at first byte, line) pairs, including newlines and the final partial line."""
+        lines = []
+        data = bytearray()
+        start = 0.0
+        for frame in self.uart_frames():
+            if not frame.ok:
+                raise ValueError(f"UART decode error at {frame.start_us} us: {frame.error}. Inspect uart_frames()")
+            if not data:
+                start = frame.start_us / 1e6
+            data.append(frame.value)
+            if frame.value == 10:
+                lines.append((start, bytes(data)))
+                data.clear()
+        if data:
+            lines.append((start, bytes(data)))
+        return lines
+
+    def power_trace(self) -> Tuple[List[float], List[float], List[float]]:
+        """Seconds from sequence t0, amps and volts. The profile itself keeps its native time origin."""
+        if self.power is None:
+            raise ValueError("no supply profile recorded")
+        offset = self.power.raw["start_us"] / 1e6
+        points = self.power.samples
+        return [offset + p[0] for p in points], [p[1] for p in points], [p[2] for p in points]
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "SequenceCapture":
@@ -288,6 +367,13 @@ class SequenceCapture:
     def to_saved(self) -> Dict[str, Any]:
         doc: Dict[str, Any] = {k: v for k, v in self.raw.items()}
         doc["read_error"] = self.read_error
+        if self.uart is not None:
+            doc["uart"] = dict(self.uart)
+        if self.power is not None:
+            doc["power_data"] = {"stats": self.power.raw,
+                                 "t_us": [round(t * 1e6) for t, _, _ in self.power.samples],
+                                 "current_ua": [round(i * 1e6) for _, i, _ in self.power.samples],
+                                 "bus_mv": [round(v * 1000) for _, _, v in self.power.samples]}
         if self.ppm is not None:
             doc["ppm"] = self.ppm
         if self.la is not None:
@@ -313,6 +399,9 @@ class SequenceCapture:
     def from_saved(cls, doc: Mapping[str, Any]) -> "SequenceCapture":
         cap = cls.from_json(doc)
         cap.read_error = str(doc.get("read_error") or "")
+        cap.uart = doc.get("uart")
+        if "power_data" in doc:
+            cap.power = PowerProfile.from_chunks([doc["power_data"]])
         la = doc.get("la_data")
         adc = doc.get("adc_data")
         la_cap = adc_cap = None
@@ -661,8 +750,6 @@ def _spi(ctx: _Ctx, s: Any, req: Mapping[str, Any], e: float, lo: float, hi: flo
 
 
 def _uart(ctx: _Ctx, s: Any, req: Mapping[str, Any], e: float, lo: float, hi: float) -> bool:
-    from ..decode import decode_uart
-
     cap = ctx.cap
     pin = _la_of(ctx.names.get("uart_tx"), ctx.names)
     baud = float(getattr(ctx.wiring, "uart_baud", 0) or req.get("baud") or 0)

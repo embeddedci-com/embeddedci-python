@@ -190,7 +190,7 @@ description, ranges and enums, so an agent sees more than this table.
 | `connect` | Open a connection (closing any previous one) and report status, capabilities and where the wiring profile came from. Without a `connection` or a configured default (`--connection`, `BENCHPOD_CONNECTION`, the CLI's saved connection), finds the one pod on the LAN over mDNS. `wiring_profile` names a profile stored on the pod (default: the pod's default profile). | `connection`, `la_voltage`, `lease_wait_s=30`, `wiring_profile` |
 | `disconnect` | Close UART/CAN sessions and the connection, releasing a cloud lease. | none |
 | `status` | Firmware, capabilities, LA voltage, open sessions and warnings (works when not connected); `eth_mac` and `wifi_mac`, the MACs a network admin registers before the pod gets an address (from the pod with firmware after 3.10.7, else from embeddedci.com's record; `wifi_mac` null until the pod scanned for Wi-Fi or joined). | none |
-| `set_la_voltage` | Select the LA I/O voltage to match the DUT (1.8 V needs a rev3 pod). Usually not needed: `connect` sets it from the wiring profile's `la_mv` (and `vref`). | `la_voltage` (omit to read), `vref` (`dut`: the DUT's rail supplies J1 pin 21, BenchPod v4; or `pod`) |
+| `set_la_voltage` | Select the LA I/O voltage to match the DUT. J1 pin 21 is VREF OUT only. Do not connect a DUT supply. | `la_voltage` (omit to read), `vref` (only `pod`) |
 
 ### Cloud (embeddedci.com)
 
@@ -217,7 +217,7 @@ description, ranges and enums, so an agent sees more than this table.
 
 | Tool | Purpose | Parameters |
 | --- | --- | --- |
-| `power_on` | Power the board on with its wiring profile applied first: the profile's I/O voltage (when the pod has none or another one), its pull resistors (`pulls`, at 3.3 V), then the supply; the pod records the profile. Never changes the I/O voltage under a powered board. `wiring_profile` powers on with a stored profile. `supply` names the output: `5v` (the pod's 5 V, eFuse 1), `external` (eFuse 2), or on BenchPod v4 `3v3` / `1v8` (J1 pins 17 and 18, on from boot, independent of the eFuses and of resets, no current monitor); omitted it is the wiring profile's supply. `efuse` (1 or 2) is the deprecated name. | `supply`, `delay_s`, `wiring_profile`, `efuse` |
+| `power_on` | Power the board on with its wiring profile applied first: the profile's I/O voltage (when the pod has none or another one), its pull resistors (`pulls`, at 3.3 V), then the supply; the pod records the profile. Never changes the I/O voltage under a powered board. `wiring_profile` powers on with a stored profile. `supply` names the output: `5v` (the pod's 5 V, eFuse 1), `external` (eFuse 2), or on BenchPod v4 `3v3` / `1v8` (J1 pins 17 and 18, off unless the pod's default profile enables them, only one on at a time unless that profile enables both, independent of the eFuses, no current monitor); omitted it is the wiring profile's supply. `efuse` (1 or 2) is the deprecated name. | `supply`, `delay_s`, `wiring_profile`, `efuse` |
 | `power_off` | Switch the target's power supply off (`supply` as for `power_on`). | `supply`, `delay_s`, `efuse` |
 | `power_status` | The target-power supplies by name (`supplies`: `5v` and `external` with on/off, tripped, bus voltage and current; on BenchPod v4 also `3v3` and `1v8`, on or off), the pod's own draw, and the external INA `monitors`. `internal` and `external` are deprecated copies. | none |
 | `reset_target` | Drive the DUT's reset line from the pod's reset pin. | `action=pulse`, `pulse_s=0.1` |
@@ -269,9 +269,9 @@ the board's with `pullups="external"`.
 
 | Tool | Purpose | Parameters |
 | --- | --- | --- |
-| `capture_uart` | Record the DUT's UART for a window, or until a regex matches. `port` `usb` records the serial port of the board the pod hosts over USB instead of LA pins (pod firmware 4.0.3+, `usb_host` first; `baud` defaults to 115200, `dtr` and `rts` to true). | **`duration_s`**, `rx`, `tx`, `baud`, `until_regex`, `parity`, `stop_bits`, `half_duplex`, `entry`, `de`, `de_active_low`, `port`, `dtr`, `rts` |
+| `capture_uart` | Record the DUT's UART for a window, or until a regex matches. `port` `usb` records the serial port of the board the pod hosts over USB instead of LA pins (pod firmware 4.0.3+, `usb_host` first; `baud` defaults to 115200, `dtr` and `rts` to true). | **`duration_s`**, `rx`, `tx`, `baud`, `until_regex`, `parity`, `stop_bits`, `half_duplex`, `entry`, `de`, `de_active_low`, `port`, `dtr`, `rts`, `tx_gap_us` |
 | `power_cycle_and_capture` | Power-cycle the target and capture UART across the boot. | `rx`, `tx`, `supply`, `efuse`, `delay_s=1`, `duration_s=4`, `baud`, `until_regex`, `off_settle_s=0.3`, `parity`, `stop_bits` |
-| `uart_open` | Start buffering the DUT's UART in the background. The frame is the profile's (`uart_parity`, `uart_stop_bits`; 8N1 unless set) unless `parity` (`none`/`even`/`odd`) or `stop_bits` (1/2) say otherwise; anything but 8N1 needs firmware 3.10.8+. `half_duplex` runs it on one wire (`rx`; `tx` defaults to it) and `entry` (`reset_ms`, `tx_low`, `hold_ms`, `idle_ms`, `data_hex`) runs a pod-timed boot-mode entry first: reset with TX held low, release, the first bytes (gateware v57, for boot-ROM pins such as RL78 TOOL0). `port` `usb` opens the serial port of the hosted board (a CDC ACM port, or an FTDI, CP210x or CH34x chip) instead of LA pins: no pins, wiring profile or I/O voltage, the result has no `rx` or `tx` (pod firmware 4.0.3+; `baud` defaults to 115200; `dtr` and `rts` default to true). | `rx`, `tx`, `baud`, `parity`, `stop_bits`, `half_duplex`, `entry`, `de`, `de_active_low`, `port`, `dtr`, `rts` |
+| `uart_open` | Start buffering the DUT's UART in the background. The frame is the profile's (`uart_parity`, `uart_stop_bits`; 8N1 unless set) unless `parity` (`none`/`even`/`odd`) or `stop_bits` (1/2) say otherwise; anything but 8N1 needs firmware 3.10.8+. `half_duplex` runs it on one wire (`rx`; `tx` defaults to it) and `entry` (`reset_ms`, `tx_low`, `hold_ms`, `idle_ms`, `data_hex`) runs a pod-timed boot-mode entry first: reset with TX held low, release, the first bytes (gateware v57, for boot-ROM pins such as RL78 TOOL0). `tx_gap_us` keeps the line idle that long after each byte the pod sends (0 to 1 s, for a device that loses characters sent back to back; firmware 4.2.5 or later). `port` `usb` opens the serial port of the hosted board (a CDC ACM port, or an FTDI, CP210x or CH34x chip) instead of LA pins: no pins, wiring profile or I/O voltage, the result has no `rx` or `tx` (pod firmware 4.0.3+; `baud` defaults to 115200; `dtr` and `rts` default to true). | `rx`, `tx`, `baud`, `parity`, `stop_bits`, `half_duplex`, `entry`, `de`, `de_active_low`, `port`, `dtr`, `rts`, `tx_gap_us` |
 | `uart_write` | Send text to the DUT through the open UART session. | **`text`**, `line_ending=lf` |
 | `uart_read` | Return output received since the last read, optionally waiting for a match. | `until_regex`, `timeout_s=2` |
 | `uart_close` | Stop the background UART session. | none |
@@ -425,6 +425,13 @@ server's device lease, the one the web app and other runs see.
 | `vision_cloud_boards` | The AI Vision boards on embeddedci.com, online or not, with the `connection` to pass to `vision_connect`. | none |
 | `vision_connect` | Open the AI Vision connection (a LAN address, `discover` or `embeddedci:<name>`; closing a previous one) and report its status. | `connection`, `token`, `lease_as` |
 | `vision_disconnect` | Close the connection and release its lease. | none |
+| `rf_status` | Inspect the agent selected by RF_CONNECTION. Use `embeddedci:<name>` with CLI login or BENCHPOD_API_KEY, or a LAN origin with RF_TOKEN and RF_CA_FILE. | none |
+| `rf_nbiot_iq` | Run a simulated NB-IoT attach and check the UDP echo or rejection timeline. | `profile=lab-echo` |
+| `rf_iq_power` | Measure a synthetic IQ tone in dBFS. | none |
+| `rf_wifi_scan` | Passively scan the dedicated test interface. | `ssid`, `channel`, `timeout` |
+| `rf_ble_scan` | Scan allowed BLE devices under a temporary lease. | `name`, `timeout` |
+| `rf_ble_discover` | Connect to the named DUT and list its GATT services. | `name` |
+| `rf_ble_echo` | Write 1–20 bytes to the BenchPod echo fixture (UUID 8d1fa002-1832-4ea6-9eb2-17c7529025db), verify notification and readback, then disconnect. | `name`, `uuid`, `value_b64` |
 | `vision_status` | Version, calibration, camera lock, actuators, lease, capabilities, with warnings. | none |
 | `vision_look` | The screen as an image (an image content block), or what the camera sees; a `region` zooms in at full sensor resolution. | `space=screen`, `overlay`, `region` |
 | `vision_ocr` | All text on the screen or in a region, in reading order, with boxes. | `region`, `zoom` |

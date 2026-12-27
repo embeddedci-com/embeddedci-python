@@ -147,6 +147,8 @@ def test_link_timeout_is_10_s_over_the_cloud(monkeypatch):
     monkeypatch.setattr(seq_core, "_is_cloud", lambda _bp: True)
     on_pod_source(PLAIN, async_=True)(bp)
     assert run_req(pod)["link_timeout_ms"] == 10000
+    on_pod_source(PLAIN.replace("sleep(1 * ms)", "sleep(3)"), link_timeout=0.4)(bp)
+    assert run_req(pod)["async"] and run_req(pod)["link_timeout_ms"] == 400
 
 
 def test_an_explicit_link_timeout_is_sent_in_ms_and_none_turns_it_off():
@@ -155,8 +157,10 @@ def test_an_explicit_link_timeout_is_sent_in_ms_and_none_turns_it_off():
     assert run_req(pod)["link_timeout_ms"] == 500
     on_pod_source(PLAIN, async_=True, link_timeout=None)(bp)
     assert run_req(pod)["link_timeout_ms"] == 0
-    on_pod_source(PLAIN, async_=False, link_timeout=3)(bp)      # a sync run sends no commands: it would only trip
-    assert "link_timeout_ms" not in run_req(pod)
+    with pytest.raises(ValueError, match="heartbeat polls"):
+        on_pod_source(PLAIN, async_=False, link_timeout=3)(bp)
+    on_pod_source(PLAIN, link_timeout=0.2)(bp)
+    assert run_req(pod)["async"] and run_req(pod)["link_timeout_ms"] == 200
 
 
 def test_the_poll_interval_stays_under_a_quarter_of_the_heartbeat(monkeypatch):

@@ -115,8 +115,9 @@
     "capture_adc": "(self, samples: 'int' = 4096, *, sample_rate_hz: 'Optional[float]' = None, source: 'Optional[AdcSource]' = None, trigger: 'Optional[Trigger]' = None, trigger_timeout: 'float' = 10.0, range: 'Optional[AdcRange]' = None, oversample: 'bool' = False) -> 'Capture'",
     "capture_correlated": "(self, *, adc_samples: 'int' = 4096, adc_sample_rate_hz: 'Optional[float]' = None, la_samples: 'int' = 4096, la_sample_rate_hz: 'Optional[float]' = None, stop_dac_after: 'Optional[float]' = None, trigger: 'Optional[Trigger]' = None, trigger_timeout: 'float' = 10.0, source: 'Optional[AdcSource]' = None) -> 'CorrelatedCapture'",
     "capture_la": "(self, samples: 'int' = 4096, *, sample_rate_hz: 'Optional[float]' = None, stop_dac_after: 'Optional[float]' = None, trigger: 'Optional[Trigger]' = None, trigger_timeout: 'float' = 10.0, send: 'Optional[_i2c_master.Send]' = None) -> 'LaCapture'",
-    "capture_uart": "(self, *, rx: 'Union[Pin, int, str, None]' = None, tx: 'Union[Pin, int, str, None]' = None, baud: 'Optional[int]' = None, duration: 'float', until: 'Optional[_uart.Until]' = None, parity: 'Optional[str]' = None, stop_bits: 'Optional[int]' = None, half_duplex: 'bool' = False, entry: 'Optional[_uart.UartEntry]' = None, de: 'Union[Pin, int, str, None]' = None, de_active_low: 'bool' = False, port: 'Optional[str]' = None, dtr: 'Optional[bool]' = None, rts: 'Optional[bool]' = None) -> '_uart.UartCapture'",
+    "capture_uart": "(self, *, rx: 'Union[Pin, int, str, None]' = None, tx: 'Union[Pin, int, str, None]' = None, baud: 'Optional[int]' = None, duration: 'float', until: 'Optional[_uart.Until]' = None, parity: 'Optional[str]' = None, stop_bits: 'Optional[int]' = None, half_duplex: 'bool' = False, entry: 'Optional[_uart.UartEntry]' = None, de: 'Union[Pin, int, str, None]' = None, de_active_low: 'bool' = False, port: 'Optional[str]' = None, dtr: 'Optional[bool]' = None, rts: 'Optional[bool]' = None, tx_gap_us: 'Optional[int]' = None) -> '_uart.UartCapture'",
     "clear_calibration": "(self, part: 'Optional[CalibrationPart]' = None) -> 'Calibration'",
+    "clear_default_wiring": "(self) -> 'None'",
     "close": "(self) -> 'None'",
     "command": "(self, req: 'Dict[str, Any]') -> 'Any'",
     "configure_gpio": "(self, las: 'Sequence[Union[Pin, int, str]]', mode: 'GpioMode' = 'output', *, level: 'Optional[int]' = None) -> 'List[Any]'",
@@ -162,7 +163,7 @@
     "open_i2c": "(self, sda: 'Union[Pin, int, str, None]' = None, scl: 'Union[Pin, int, str, None]' = None, *, hz: 'int' = 100000, pullups: 'str' = 'pod') -> '_i2c_master.I2CMaster'",
     "open_motor_emulator": "(self, *, sck: 'Union[Pin, int, str, None]' = None, mosi: 'Union[Pin, int, str, None]' = None, miso: 'Union[Pin, int, str, None]' = None, cs: 'Union[Pin, int, str, None]' = None, programn: 'Union[Pin, int, str, None]' = None, done: 'Union[Pin, int, str, None]' = None, hz: 'int' = 6000000, calibration: 'Optional[_motor_emulator.EmulatorCalibration]' = None) -> '_motor_emulator.MotorEmulator'",
     "open_spi": "(self, *, sck: 'Union[Pin, int, str, None]' = None, mosi: 'Union[Pin, int, str, None]' = None, miso: 'Union[Pin, int, str, None]' = None, cs: 'Union[Pin, int, str, None]' = None, hz: 'int' = 1000000, mode: 'int' = 0) -> '_spi.SpiSession'",
-    "open_uart": "(self, *, rx: 'Union[Pin, int, str, None]' = None, tx: 'Union[Pin, int, str, None]' = None, baud: 'Optional[int]' = None, max_buffer: 'int' = 1048576, parity: 'Optional[str]' = None, stop_bits: 'Optional[int]' = None, encoding: 'str' = 'utf-8', half_duplex: 'bool' = False, entry: 'Optional[_uart.UartEntry]' = None, de: 'Union[Pin, int, str, None]' = None, de_active_low: 'bool' = False, port: 'Optional[str]' = None, dtr: 'Optional[bool]' = None, rts: 'Optional[bool]' = None) -> '_uart.UartSession'",
+    "open_uart": "(self, *, rx: 'Union[Pin, int, str, None]' = None, tx: 'Union[Pin, int, str, None]' = None, baud: 'Optional[int]' = None, max_buffer: 'int' = 1048576, parity: 'Optional[str]' = None, stop_bits: 'Optional[int]' = None, encoding: 'str' = 'utf-8', half_duplex: 'bool' = False, entry: 'Optional[_uart.UartEntry]' = None, de: 'Union[Pin, int, str, None]' = None, de_active_low: 'bool' = False, port: 'Optional[str]' = None, dtr: 'Optional[bool]' = None, rts: 'Optional[bool]' = None, tx_gap_us: 'Optional[int]' = None) -> '_uart.UartSession'",
     "pair": "(self, name: 'Optional[str]' = None) -> \"'LanClients'\"",
     "pin_directions": "(self, wiring: 'Optional[Wiring]' = None) -> 'Dict[int, str]'",
     "pin_levels": "(self) -> 'Dict[int, int]'",
@@ -360,6 +361,7 @@
       "uart_frame",
       "uart_hd",
       "uart_de",
+      "uart_tx_gap",
       "gateware",
       "features_rev",
       "api",
@@ -536,7 +538,8 @@
       "a",
       "b",
       "offset",
-      "gain_ppm"
+      "gain_ppm",
+      "points"
     ],
     "from_reply": "(cls, d: 'Any') -> \"Optional['DacLine']\""
   },
@@ -793,6 +796,14 @@
       "level"
     ],
     "to_request": "(self) -> 'Dict[str, Any]'"
+  },
+  "HeatLimit": {
+    "__fields__": [
+      "state",
+      "trips",
+      "retry_seconds"
+    ],
+    "from_reply": "(cls, reply: 'Any') -> \"'HeatLimit'\""
   },
   "I2CByte": {
     "__fields__": [
@@ -1320,6 +1331,7 @@
       "total_current",
       "monitors",
       "input_alert",
+      "heat_limit",
       "raw"
     ],
     "external": "property",
@@ -1487,7 +1499,9 @@
       "adc",
       "read_error",
       "ppm",
-      "raw"
+      "raw",
+      "uart",
+      "power"
     ],
     "adc_span": "(self) -> 'Optional[Tuple[float, float]]'",
     "adc_time": "(self, index: 'float') -> 'float'",
@@ -1504,9 +1518,12 @@
     "la_span": "(self) -> 'Optional[Tuple[float, float]]'",
     "la_time": "(self, index: 'float') -> 'float'",
     "la_trace": "(self, ch: 'int') -> 'Tuple[List[float], List[int]]'",
+    "power_trace": "(self) -> 'Tuple[List[float], List[float], List[float]]'",
     "set_traces": "(self, la: 'Optional[LaCapture]', adc: 'Optional[Capture]') -> 'None'",
     "to_saved": "(self) -> 'Dict[str, Any]'",
-    "tolerance": "property"
+    "tolerance": "property",
+    "uart_frames": "(self) -> 'List[UartFrame]'",
+    "uart_log": "(self) -> 'List[Tuple[float, bytes]]'"
   },
   "SequenceCheck": {
     "__fields__": [
@@ -2345,7 +2362,10 @@
       "version",
       "dut_dirs",
       "pulls",
-      "vref"
+      "vref",
+      "j1_3v3",
+      "j1_1v8",
+      "can_enabled"
     ],
     "assignments": "(self) -> 'Iterator[Tuple[str, int]]'",
     "coerce": "(cls, value: \"Union['Wiring', Mapping[str, Any], str, Path]\") -> \"'Wiring'\"",
@@ -2454,6 +2474,7 @@
     "GpioMode",
     "GpioPin",
     "GpioSend",
+    "HeatLimit",
     "I2CByte",
     "I2CMaster",
     "I2CMessage",

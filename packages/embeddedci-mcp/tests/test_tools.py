@@ -43,6 +43,7 @@ EXPECTED_TOOLS = {
     "cloud_run_get",
     "cloud_run_compare",
     "cloud_run_trace",
+    "rf_nbiot_iq", "rf_iq_power", "rf_status", "rf_wifi_scan", "rf_ble_scan", "rf_ble_discover", "rf_ble_echo",
     "vision_cloud_boards", "vision_connect", "vision_disconnect", "vision_status", "vision_look", "vision_ocr", "vision_find",
     "vision_wait_for", "vision_compare", "vision_screen_health", "vision_calibrate", "vision_add_reference",
     "vision_press", "vision_tap",
@@ -905,6 +906,25 @@ def test_uart_frame_format(connected):
     call("uart_close")
 
 
+def test_uart_tx_gap(connected):
+    if "tx_gap_us" not in inspect.signature(BenchPod.open_uart).parameters:
+        with pytest.raises(ToolError, match="newer embeddedci SDK"):
+            call("uart_open", rx=5, tx=4, tx_gap_us=9)
+        return
+    with pytest.raises(ToolError, match="newer pod firmware"):
+        call("uart_open", rx=5, tx=4, tx_gap_us=9)
+    connected.features_rev = 49
+    SESSION.require().refresh_capabilities()
+    call("uart_open", rx=5, tx=4, tx_gap_us=9)
+    call("capture_uart", rx=5, tx=4, duration_s=0.2)
+    assert connected.uart_gaps[-2:] == [9, None]
+    with pytest.raises(ToolError):
+        call("uart_open", rx=5, tx=4, tx_gap_us=-1)
+    with pytest.raises(ToolError, match="usb"):
+        call("uart_open", port="usb", tx_gap_us=9)
+    call("uart_close")
+
+
 def test_uart_half_duplex_and_entry(connected):
     if "half_duplex" not in inspect.signature(BenchPod.open_uart).parameters:
         # The minimum SDK (mcp-min-sdk) predates the arguments: the tool says to upgrade it.
@@ -1499,8 +1519,10 @@ def test_log_level_on_old_firmware_is_a_clean_error(fake_open, fake_transport, m
 def test_switched_supplies(fake_open, fake_transport):
     """power_on / power_off take supply 3v3 / 1v8 (BenchPod v4); power_status reports them;
     efuse stays as the deprecated name; both together is refused."""
+    from embeddedci.benchpod.errors import error_catalog
+
     fake_transport.features_rev = 22
-    fake_transport.switched = {"3v3": True, "1v8": True}
+    fake_transport.switched = {"3v3": True, "1v8": False}
     call("connect", connection="192.168.1.50", la_voltage=3.3)
     assert call("power_status")["supplies"]["3v3"] == {"enabled": True, "fault": None, "state_valid": None,
                                                        "monitor_ok": None, "bus_voltage": None, "current": None}
@@ -1508,6 +1530,13 @@ def test_switched_supplies(fake_open, fake_transport):
     assert off["supply"] == "1v8" and off["efuse"] is None and off["on"] is False
     assert fake_transport.requests[-1] == {"cmd": "target_power", "supply": "1v8", "enabled": False}
     assert call("power_status")["supplies"]["1v8"]["enabled"] is False
+    # the pod keeps the second one off (BP0122) and says how to allow both; the first stays on
+    with pytest.raises(ToolError, match="BP0122") as e:
+        call("power_on", supply="1v8")
+    if "BP0122" in error_catalog()["codes"]:   # the oldest SDK the pin allows has no text for it
+        assert "power_off with supply 3v3" in str(e.value) and "j1_3v3 and j1_1v8" in str(e.value)
+    assert call("power_status")["supplies"]["3v3"]["enabled"] is True
+    call("power_off", supply="3v3")
     assert call("power_on", supply="1v8")["supply"] == "1v8"
     # the efuses were not touched
     assert not any(c[0] == "target_power" for c in fake_transport.calls if c[0] != "command")
@@ -1693,3 +1722,18 @@ def test_can_write_refuses_a_temporary_rule_that_would_remove_the_users(connecte
         call("can_write", can_id=0x7E8, data=[1], fault={"action": "skip"})
     assert len(connected.can_faults) == 1                       # the user's rule is still there
     call("can_write", can_id=0x7E8, data=[1], fault={"action": "corrupt"})     # another action: fine
+
+
+def test_rf_requires_recent_sdk(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "embeddedci.rf", None)
+    with pytest.raises(ToolError, match="upgrade embeddedci"):
+        call("rf_status")
+
+
+def test_rf_echo_only_writes_fixture_characteristic():
+    with pytest.raises(ToolError, match="echo UUID"):
+        call("rf_ble_echo", name="BP-Pi4", uuid="2a19", value_b64="YQ==")
+    with pytest.raises(ToolError, match="echo bytes"):
+        call("rf_ble_echo", name="BP-Pi4", uuid="8d1fa002-1832-4ea6-9eb2-17c7529025db", value_b64="")

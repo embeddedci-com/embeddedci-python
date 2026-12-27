@@ -710,7 +710,8 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
     * ``capture``: ``True`` (record the pins the program drives) or ``{"la": [...], "adc": "ext", "pre": 100 * us,
       "post": 1 * ms}``: the pod records its own pins during the run; the result has the traces
       (``r.capture``) and each step's ``measured`` time. Needs firmware with ``sequence_capture``.
-      See "Measured runs" in the user guide
+      Set ``"uart": True`` to decode the wired RX line and ``"power": "5v"`` or
+      ``"power": "external"`` to include best-effort supply readings. See "Measured runs".
     * ``start_on``: ``rising("TRIG")`` (or ``falling(pin)``, ``edge(pin)``; a bare pin means rising): the
       run is prepared and armed, then t0 is that edge on the pin (a wiring name or LA channel). The first
       step comes at least 60 us after it (2.06 ms when ``start_timeout`` is over 100 ms). Needs firmware with
@@ -723,7 +724,7 @@ def on_pod(fn: Optional[Callable[..., Any]] = None, *, faults: Optional[Mapping[
       body (a failed ``check``, ``fail()``, a step error, a wait timeout). Needs firmware with ``sequence_safety``
     * ``link_timeout``: seconds without a command from this connection after which the pod trips (``safe_state``,
       then ``finally``) and records a ``connection`` fault. The SDK's status polls are the commands, so it applies
-      to async runs: the default is 2 s on the LAN and USB and 10 s over the cloud; ``None`` or 0 turns it off.
+      to async runs. A positive explicit timeout selects polling even for short runs. The default is 2 s on the LAN and USB and 10 s over the cloud; ``None`` or 0 turns it off.
       A closed connection trips the run at once, whatever this says. Needs firmware with ``sequence_safety``
 
     Inside the function ``bp.wait_for(rising("ACK"), timeout=10 * ms)`` waits for an edge on the pod, and the
@@ -1305,7 +1306,8 @@ def _capture_option(spec: CaptureSpec, plan: List[Dict[str, Any]], names: Mappin
     if not default:                             # no engine, or a program with no pin: record the wired channels
         default = sorted({int(v[2:]) for v in names.values() if v[:2].upper() == "LA" and v[2:].isdigit()}) \
             or list(range(1, 15))
-    return spec.to_option(default)
+    out = spec.to_option(default)
+    return out
 
 
 def _read_capture(bp: Any, result: SequenceResult) -> None:
@@ -1314,6 +1316,26 @@ def _read_capture(bp: Any, result: SequenceResult) -> None:
     from ..capture import read_run_capture
 
     cap = result.capture
+    if cap is not None and cap.uart and cap.la_samples and (cap.la_rate_hz or 0) < 2 * cap.uart["baud"]:
+        result.faults.append(SequenceFault(category="capture", message="UART trace has fewer than two samples per bit"))
+    if cap is not None and result.options.get("capture", {}).get("power"):
+        from ..power import PowerProfile
+
+        try:
+            rail = result.options["capture"]["power"]
+            if cap.raw.get("power") != rail or not result.run_id:
+                raise ValueError("missing sequence power capture metadata")
+            req = {"cmd": "power_profile", "action": "stop", "run_id": result.run_id}
+            profile = PowerProfile.from_chunks(bp._power_profile_chunks(req))
+            if (profile.raw.get("run_id") != result.run_id or profile.supply != rail or
+                    not isinstance(profile.raw.get("start_us"), int) or len(profile.samples) != profile.n):
+                raise ValueError("incomplete or mismatched sequence power profile")
+            cap.power = profile
+            if profile.truncated or not profile.samples:
+                raise ValueError("supply profile truncated" if profile.truncated else
+                                 "no supply readings fit between the timed steps")
+        except (BenchPodError, OSError, ValueError, TypeError, KeyError) as exc:
+            result.faults.append(SequenceFault(category="capture", message=f"power capture: {exc}"))
     if cap is None or not cap.kept or (cap.la_samples <= 0 and cap.adc_samples <= 0):
         return
     try:
@@ -1532,8 +1554,26 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
         _require_capture(bp)
         plan = _plan_steps(program, args, names, opts)
     planned = _planned_seconds(program, args, names, opts)
+    uart = None
     if capture is not None:
+        uart = capture.uart_settings(names, getattr(bp, "_wiring", None))
+        if capture.power:
+            if _is_cloud(bp):
+                raise ValueError("power capture needs a direct USB or LAN connection for waveform readback")
+            if not bp.capabilities.has("sequence_power_capture"):
+                from ..errors import UnsupportedFeatureError
+
+                raise UnsupportedFeatureError(
+                    "capture power needs firmware with sequence_power_capture. Update the pod or omit power.",
+                    cmd="sequence", feature="sequence_power_capture", firmware_version=bp.capabilities.firmware_version)
         opts["capture"] = _capture_option(capture, plan, names, opts)
+        if uart:
+            # All LA channels are recorded. Include RX even for an ADC-only selection.
+            opts["capture"]["rate_hz"] = capture.uart_rate(uart["baud"])
+            channels = opts["capture"].setdefault("la", [])
+            pin = f"LA{uart['rx']}"
+            if pin not in channels and not any(names.get(ch) == pin for ch in channels):
+                channels.append(pin)
     safety = _has_safety(bp) is True
     if safety and resolver is not None:
         opts.update(_miss_options(program, args, names, opts, resolver))
@@ -1613,6 +1653,8 @@ def run_once(bp: Any, wire: SequenceWire, program: Program, args: Mapping[str, A
                 category="step_error", code=exc.code, message=str(exc), step=v.get("step"), line=v.get("line")))
         raise
     result = SequenceResult.from_json(doc, source=program.source)
+    if result.capture is not None:
+        result.capture.uart = uart
     result._flag_missing_steps()        # no steps although the timing counts some: the result was cut
     result.name, result.args, result.wiring_names = program.name, dict(args), dict(names)
     result.options, result.plan = {k: v for k, v in opts.items()}, plan

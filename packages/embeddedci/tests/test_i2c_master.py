@@ -84,6 +84,8 @@ class BusPod:
         return {"addr": addr, "ack": True, "rx": b64(rx)}
 
     def command(self, req: dict) -> Any:
+        if req["cmd"] == "wiring_list":   # a pod without stored profiles (not part of what is logged)
+            raise FirmwareError("unknown command", cmd="wiring_list")
         self.commands.append(req)
         cmd = req["cmd"]
         if cmd == "i2c_start":

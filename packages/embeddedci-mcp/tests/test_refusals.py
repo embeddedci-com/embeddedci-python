@@ -115,7 +115,7 @@ def test_supplies_are_named_the_same_everywhere():
     joined = "\n".join(texts)
     assert "supply='5v'" in guide.GUIDE and "supply='external'" in guide.GUIDE
     assert "supply='5v'" in guide.WIRING
-    for old in ("j1_3v3", "j1_1v8", "= internal 5 V", "= external supply", "internal 5 V (efuse 1)"):
+    for old in ("supply='j1_3v3'", "supply='j1_1v8'", "= internal 5 V", "= external supply", "internal 5 V (efuse 1)"):
         assert old not in joined, old
 
 

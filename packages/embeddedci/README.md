@@ -17,6 +17,8 @@ can:
 * run **timed sequences** on the pod's own clock with `@on_pod` (see [Timed sequences](docs/sequences.md): tutorial, [how-to guides](docs/sequences-how-to.md), [reference](docs/sequences-reference.md), [how it works](docs/sequences-how-it-works.md))
 * check what the DUT's **screen** shows, and press its buttons, with the AI Vision board
   (`embeddedci.aivision`, see [AI Vision board](#ai-vision-board))
+* test Wi-Fi and BLE with [BenchPod RF](docs/rf.md), including a preview
+  of NB-IoT and SDR testing on a simulated radio
 
 The same test runs against a pod on your desk or a remote pod in CI.
 
@@ -195,16 +197,7 @@ if st.vref_out and st.vref_out.state == "high":
 `VrefOut` (`Pin21` is the old name) has `source` (`"bank"`, `"5v"` or `"dut"`), `setting` and `measured` (volts), `state` (`"ok"`,
 `"high"`, `"low"`, `"short"`, `"dut_missing"` or `"unknown"`), `up` (high enough for the pulls), `ok` and `from_dut`.
 
-**Pin 21 from the DUT (BenchPod v4).** When the DUT has its own I/O rail and it is wired to J1 pin 21,
-the pod can use it as the reference instead of supplying pin 21 itself. You state it with
-`vref: "dut"` in the wiring profile (absent: the pod supplies pin 21 as before) or
-`bp.set_la_voltage(3.3, vref="dut")` (`vref="pod"` takes it back; `set_la_voltage(vref="dut")` alone works once
-an I/O voltage is set). The pod switches both of its sources off and accepts 1.65 to 5.5 V on pin 21: otherwise it
-supplies pin 21 itself again and `FirmwareError` `BP0096` is raised. `power_on()` applies the key after the supply is on
-(the DUT's rail usually comes from it) and retries for a few seconds while the DUT boots. If the DUT's rail goes away
-later, `get_la_voltage().vref_out.state` is `"dut_missing"` and the pull resistors are off until it is back.
-`vref="dut"` does not go with `la_mv` 5000 (5 V I/O is the pod's own source) and needs the `vref_dut` feature
-(`bp.supports("vref_dut")`); no board is built yet, so it is host-tested only so far.
+J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
 
 Other constructor arguments: `timeout` (seconds, default 30), `api_key`, `api_base`,
 `cloud_token`, `cloud_audience`, `cloud_user_token`, `lease`, `lease_wait`, `lease_ttl` (see [Cloud](#cloud-embeddedcidevice-name)),
@@ -884,7 +877,6 @@ print(wiring.describe())                        # a pin table: bias resistor and
 | Key | When not set | Meaning |
 |---|---|---|
 | `la_mv` | not set | LA I/O-bank voltage in mV (1800 or 3300; 5000 on v4); `wiring.la_voltage` in volts |
-| `vref` | not set | `"dut"`: the DUT's I/O rail is wired to J1 pin 21 and supplies it (BenchPod v4, feature `vref_dut`; see above); not set: the pod supplies it |
 | `supply` | not set (pass `supply=`) | the target-power supply: `"5v"`, `"external"` or, on BenchPod v4, `"3v3"` / `"1v8"`; every power call that names no supply uses it. Stored with the old key `efuse` (1 / 2) next to it for `"5v"` and `"external"`; a profile with only `efuse` is read as before |
 | `uart_rx`, `uart_tx`, `uart_baud` | not wired, not wired, `115200` | `rx` samples the DUT's TX; `tx` drives the DUT's RX |
 | `uart_parity`, `uart_stop_bits` | `"none"`, `1` | The UART frame after the 8 data bits (`"even"`, `"odd"`; 2 stop bits). `open_uart`, `capture_uart` and `power_cycle_and_capture` use it when `parity` / `stop_bits` are omitted; anything but 8N1 needs firmware 3.10.8+ |
@@ -951,8 +943,25 @@ bp.delete_wiring("old")                      # not the default
 connection uses; both are empty when the profile came from elsewhere.
 
 Scripts and tests never save on their own: a test that changes the baud for one run must not change
-the bench for everyone. Saving never changes the default; the pod's first profile becomes its
-default. Saving the profile this connection loaded checks nobody saved it meanwhile: when someone
+the bench for everyone. On profile-aware firmware the first save leaves the profile inactive.
+Earlier firmware made the first save active. Editing an active profile applies electrical
+changes immediately. Check your connections before saving or activating.
+
+```python
+bp.save_wiring({"version": 2, "la_mv": 3300, "j1_3v3": True,
+                "j1_1v8": False, "can_enabled": False}, name="fixture")
+bp.set_default_wiring("fixture")  # apply now and on subsequent normal boots
+bp.clear_default_wiring()        # deactivate and keep the saved profile
+```
+
+On v4 and newer, `j1_3v3` and `j1_1v8` control auxiliary outputs 17 and 18. On v4.1
+`can_enabled` wakes the transceiver without starting traffic. Starting CAN also wakes it.
+These flags default to false. Setting both `j1_3v3` and `j1_1v8` is also what allows both outputs to be on at the
+same time (`BP0122` otherwise). The I/O voltage drives REF on J1.21. Leave the voltage
+unset for REF off on v4.1. Never wire a DUT supply to REF. Main DUT power stays explicit.
+A connection can keep its local wiring after deactivation. Use `bp.load_wiring()` to reload.
+
+ Saving the profile this connection loaded checks nobody saved it meanwhile: when someone
 did, `save_wiring` raises `FirmwareError` with `code == "BP0009"` instead of overwriting their change
 (`load_wiring` to see it). Saving refuses with `BP0016` while the DAC runs or a capture holds the
 pod's bus; reading never touches it. Firmware that stores no profiles: `save_wiring()` replaces a
@@ -1028,9 +1037,15 @@ state back. An omitted supply is the wiring profile's.
 | `"1v8"` | switched 1.8 V, J1 pin 18; BenchPod v4 only | no |
 
 `"3v3"` and `"1v8"` need the hardware fact and feature `supply_3v3_1v8` (`ValueError` before anything
-is sent on a pod without it). They are on from boot, independent of the eFuses and of resets, and
-have no current monitor (`measure_power` and `power_profile` on one raise `ValueError`: use an
+is sent on a pod without it). They start off unless the active profile enables them (firmware before 4.2.3 switched both on
+at boot), operate independently of the eFuses and have no current monitor (`measure_power` and `power_profile` on one raise `ValueError`: use an
 external INA monitor). Any other string is a `ValueError` listing the four.
+
+Only one of `"3v3"` and `"1v8"` may be on by default (firmware 4.2.5 or later): J1 pins 17 and 18 sit side by side, and a
+leftover or mistaken 3.3 V output must not join a 1.8 V board. Switching the second one on raises `FirmwareError`
+with `code == "BP0122"`, and the first stays on. If the board needs both, set `j1_3v3` and `j1_1v8` to `True` in the pod's
+active wiring profile. This is not short-circuit protection: with only 3.3 V on and the two pins bridged, 3.3 V still
+reaches the 1.8 V wire.
 
 `TargetStatus.supplies` is a dict by name (`"3v3"` and `"1v8"` only on v4, with just `enabled`);
 `supply(name)` reads one. `PowerStatus.supplies` has `"5v"` and `"external"`.
@@ -1047,6 +1062,12 @@ ia = bp.power_status().input_alert
 if ia and (ia.events or ia.before_boot):
     print(f"USB-C input dipped {ia.events}x since boot, lowest {ia.min_voltage} V")
 ```
+
+**Heat limit (first v3 boards).** The first v3 boards get too hot when `"5v"` and `"external"` both run near their limits, for
+example 2 A and 3 A. From firmware 4.2.7 the pod switches external off after about 1 s of that, and refuses `power_on("external")`
+with `code == "BP0124"` for 10 s. Either supply alone keeps its full rating. `PowerStatus.heat_limit` is a `HeatLimit` on those
+boards, `None` elsewhere: `state` is `"ok"` or `"off"` (the pod switched external off), `trips` counts the
+switch-offs since boot, and `retry_seconds` is the time until external may be switched on again.
 
 **Old names, still accepted:** `"internal"` for `"5v"`, the ints 1 and 2 and the `Efuse` enum
 (`INTERNAL`, `EXTERNAL`), and the keyword `efuse=` (a `DeprecationWarning`; passing both `supply=`
@@ -1662,6 +1683,11 @@ channel): the pod only pulls the line low and lets the pull-up hold it high, so 
 on the same wire, and the pod does not read back its own bytes. Use LA1 to LA6, whose pull-up the
 pod turns on for the session, or a pull-up on the board.
 
+Read the whole reply before you send again. The pod does not listen while it sends on that wire, so anything sent while a
+reply is still arriving cuts bytes out of the middle of the reply, and nothing reports it. Loop until the frame is
+complete, with a timeout of about 1 s before a retry: a long logic capture on the same pod can hold a reply back for as
+long as the capture takes.
+
 **Boot-mode entry.** A boot ROM that picks its mode from the UART pin at reset needs the pin held
 low while the chip leaves reset, then a byte soon after. `entry=UartEntry(...)` has the pod run that
 sequence before the session starts, timed on the pod so no network delay sits in between: TX
@@ -1679,6 +1705,24 @@ with bp.open_uart(rx=PIN3, half_duplex=True, entry=entry, encoding="latin-1") as
 Both need gateware v57 (`bp.supports("uart_hd")`), and `entry` also the pod's reset pin
 (`bp.supports("nrst_pin")`); older pods raise `UnsupportedFeatureError` before anything is sent.
 The USB console has neither.
+
+**Time between bytes.** `tx_gap_us=` keeps the line idle at least that many microseconds after each byte the pod
+sends, the `entry` bytes included, for a device that cannot take bytes back to back: a console that polls its
+UART and loses pasted text, or a boot ROM at a low clock.
+
+```python
+with bp.open_uart(tx_gap_us=2000) as uart:        # 2 ms per character for a slow console
+    uart.write("setenv bootargs console=ttyS0,115200\n")
+```
+
+The range is 0 to 1000000 (1 s). The pod times the gap, so write a whole line or frame at once. The gap is a minimum:
+up to 63 bit times (546 us at 115200) the FPGA times it to the bit, and a longer one comes out 0.3 to 2 ms
+longer than asked, or more while the pod is busy. The pod queues up to 4096 bytes and drops what does not fit (`bp.diag()["uart_tx_dropped"]` counts it),
+so send long data in parts. It needs firmware 4.2.5 or later (`bp.supports("uart_tx_gap")`).
+
+**Two stop bits on one wire.** With `half_duplex=True` and `stop_bits=2`, gateware before v78 loses the first bytes
+of a reply that starts during the second stop bit; use `stop_bits=1` with such a device there.
+`bp.diag()["uart_rx_frame_error"]` turns true when a received byte was dropped because its stop bit was low.
 
 **Binary protocols.** A session decodes what it receives as UTF-8, which suits a console. For bytes
 that are not text (a binary protocol's frames), open it with `encoding="latin-1"`: every byte is one
@@ -2315,7 +2359,14 @@ Calibration.
 With a bench DMM the pod can also take out what the offset leaves (firmware 3.9.4+, capability
 `cal_dmm`, `Capabilities.cal_dmm`): its own DAC line per output, then the ADC gain per source.
 Every step is optional and stored on its own; an output or source without one keeps the built-in
-fit. Disconnect the DUT from the DAC outputs first: this drives up to ±5 V on them.
+fit. Disconnect the DUT from the DAC outputs first. The two-point procedure drives up to ±5 V.
+
+For five-point bipolar calibration check `bp.calibration().raw.get("bipolar5")` first.
+Use a DC meter covering ±11.5 V. Drive `"12v"` at each of `bp.DMM_BIPOLAR_POINTS`
+(−11.5, −5, 0, +5, +11.5 V). Collect each returned code and settled DMM voltage as below.
+Call `bp.calibrate_dac("12v", points)`. With `points == 5` on the returned DAC line,
+the coefficients summarize the outer endpoints. Firmware interpolates all five readings.
+A two-point write restores the linear mode.
 
 ```python
 points = []
@@ -3423,3 +3474,5 @@ python -m pip install build twine
 python -m build           # -> dist/embeddedci-*.tar.gz and *.whl
 twine check dist/*
 ```
+
+See [EmbeddedCI RF](docs/rf.md) for BLE, Wi-Fi and the `rf` pytest fixture.

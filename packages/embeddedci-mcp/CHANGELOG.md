@@ -5,6 +5,33 @@
 - Docs and instruction text only: no C8051F in the `efm8` description, `msp430`/`sbw` in the README's `flash` row,
   firmware 4.0.0+ and the two too-old errors in the server instructions, pull and I/O voltage text for BenchPod v4,
   and the serial console described as `status` only.
+## 4.2.2
+
+- `uart_open` and `capture_uart` take `tx_gap_us` (idle time after each byte the pod sends, 0 to 1 s, for devices that lose characters sent back to back; needs pod firmware 4.2.5). Needs embeddedci 4.2.2 (`embeddedci>=4.2.2,<5`).
+- The tools and the guide say how `3v3` and `1v8` behave: off unless the pod's default profile enables them (firmware before
+  4.2.3 switched both on at boot), and only one on at a time unless that profile enables both (`BP0122`, firmware 4.2.5 or later).
+- `set_wiring` describes the profile keys `j1_3v3` and `j1_1v8`.
+
+## 4.2.1
+
+- `set_wiring` builds the profile the pod takes: on a pod with switchable J1 pulls the pulls may use LA9-LA14 and a list means
+  pull-up, and a profile with pulls but no `la_mv` is rejected before it is sent. Needs embeddedci
+  4.2.1 (`embeddedci>=4.2.1,<5`).
+- A profile stored on the pod with `vref: "dut"` no longer makes `wiring`, `power_on` and `save_wiring` fail; and LA tools raise a
+  clear error instead of using the wrong I/O voltage for the connection's profile.
+- `set_wiring` and `set_la_voltage` no longer take `vref: "dut"`: J1 pin 21 is an output only, so do not connect a supply of
+  the DUT to it.
+
+## 4.2.0
+
+- Add BenchPod RF inventory, Wi-Fi and Bluetooth LE scans, GATT discovery and echo verification.
+- Run simulated NB-IoT attach tests and measure a synthetic IQ tone. Set RF_CONNECTION to the same local or EmbeddedCI connection used by the Python SDK.
+- Require EmbeddedCI SDK 4.2.0 for RF support.
+
+## 4.1.2
+
+- Honor explicit heartbeats for short sequences and explain how to check the outcome after a timeout.
+- Require SDK 4.1.5 for cloud retry and sequence engine fixes.
 
 ## 4.1.1
 
@@ -60,8 +87,7 @@ firmware 4.1.0 or later for them.
 
 Update the SDK and the MCP server together. Needs embeddedci 4.0.12 or later.
 
-- `set_la_voltage` takes `vref` (`dut` or `pod`); `set_wiring` accepts the profile key `vref` (`dut`), which
-  is never autosaved; `wiring` reports it. Pin 21 from the DUT is BenchPod v4 only.
+- External reference selection has since been retired. J1 pin 21 is VREF OUT only.
 - Tool text for 5 V mode: the pod pulls up the lines it drives by itself, so the tools no longer tell you to
   switch the pull-up on for pod outputs.
 

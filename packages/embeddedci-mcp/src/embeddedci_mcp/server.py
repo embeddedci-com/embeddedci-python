@@ -129,7 +129,9 @@ WiredEfuse = Annotated[Optional[Literal[1, 2]], Field(description=(
 PowerSupply = Annotated[Optional[Literal["5v", "external", "3v3", "1v8"]], Field(description=(
     "The power supply: 5v (the pod's 5 V through eFuse 1), external (your own supply through eFuse 2) or, on "
     "BenchPod v4, 3v3 (switched 3.3 V, J1 pin 17, about 1.45 A limit) or 1v8 (switched 1.8 V, J1 pin 18). "
-    "3v3 and 1v8 are on from boot and independent of the eFuses and of resets, and have no current monitor. "
+    "3v3 and 1v8 are independent of the eFuses and have no current monitor. They start off unless the pod's active "
+    "wiring profile enables them (firmware before 4.2.3 switched both on at boot). Only one of the two may be on "
+    "(BP0122) unless the active profile enables both. "
     "Omit for the wiring profile's supply (wiring shows it; power_status says whether the board has "
     "3v3 and 1v8)."))]
 BaudRate = Annotated[int, Field(ge=300, le=4_000_000)]
@@ -181,7 +183,7 @@ def _refusal_hint(exc: BenchPodError) -> str:
         return ("The credential in use is not allowed to do this. It needs an organization owner "
                 "or admin (an API key needs the benchpod:admin scope), or access to this device.")
     if isa("TransportTimeout"):
-        return "The pod did not answer in time. Check that it is online (status), then retry."
+        return "The pod did not answer in time. Check status and read back the result before retrying a write."
     if isa("UnsupportedFeatureError"):  # embeddedci after 2.7.0
         if getattr(exc, "feature", "") == "analog":
             return ("This is the digital-only board: it has no analog front end (ADC, DAC, "
@@ -592,11 +594,7 @@ def _vref_out(state: Any) -> Optional[m.VrefOutResult]:
 async def set_la_voltage(la_voltage: Annotated[Optional[Literal[1.8, 3.3, 5.0]], Field(description=(
         "The DUT's I/O voltage. 5.0 needs a pod with BenchPod v4 (status capabilities "
         "vref_out). Omit it to read the current voltage and VREF OUT without changing anything."))] = None,
-        vref: Annotated[Optional[Literal["pod", "dut"]], Field(description=(
-            "BenchPod v4 (feature vref_dut) only: who supplies J1 pin 21 (VREF OUT). dut: the DUT's own I/O "
-            "rail is wired to pin 21, so the pod switches both of its sources off; it accepts 1.65 to 5.5 V "
-            "and refuses with BP0096 otherwise (power the DUT first). pod: the pod supplies it again (the "
-            "default). Not with la_voltage 5.0. Normally set by vref in the wiring profile."))] = None,
+        vref: Annotated[Optional[Literal["pod"]], Field(description="J1 pin 21 is VREF OUT only. Do not connect a DUT supply.")] = None,
 ) -> m.LaVoltageResult:
     """Select the LA I/O-bank voltage to match the DUT's I/O (1.8 V needs a rev3 pod, 5.0 a BenchPod
     v4).
@@ -612,9 +610,7 @@ async def set_la_voltage(la_voltage: Annotated[Optional[Literal[1.8, 3.3, 5.0]],
     v4 the result has vref_out (the I/O reference, VREF OUT); when its state is high, tell the user a DUT signal is above the I/O
     voltage (select 5.0 or remove the signal).
 
-    vref dut: only the user knows the DUT's rail is on pin 21, so ask before using it. With the DUT
-    off the pod refuses (BP0096) and keeps supplying pin 21 itself; state dut_missing in vref_out
-    means the DUT's rail went away (the pulls are off until it is back).
+    J1 pin 21 is VREF OUT only. Do not connect a DUT supply.
     """
     if la_voltage is None and vref is None:
         state = await _call(lambda: SESSION.require().get_la_voltage())
@@ -694,15 +690,14 @@ async def wiring() -> m.WiringResult:
 @mcp.tool(annotations=_ann("Set the wiring profile", idempotent=True, cloud=True))
 async def set_wiring(
     profile: Annotated[Dict[str, Any], Field(description=(
-        "The profile as a JSON object (schema version 2): la_mv, vref (\"dut\" on BenchPod v4 when the DUT's own I/O rail is wired to "
-        "J1 pin 21 and supplies it: the pod then uses it instead of its own sources, checked 1.65 to 5.5 V; left out: the pod "
-        "supplies pin 21; not with la_mv 5000; ask the user, power_on applies it), supply (5v, external, 3v3 or 1v8), uart_rx/uart_tx/uart_baud, "
+        "The profile as a JSON object (schema version 2): la_mv, supply (5v, external, 3v3 or 1v8), uart_rx/uart_tx/uart_baud, "
         "i2c_sda/i2c_scl/i2c_addr, swd_swclk/swd_swdio/swd_nreset/swd_target, jtag_tck/jtag_tms/jtag_tdi/jtag_tdo/jtag_trst, debug_port (\"swd\" or \"jtag\": what flash uses when "
         "the call passes no pins; null: automatic), spi_*, and signals "
         "[{name, la, direction, active_low, description}], pulls (the pull resistors power_on switches "
         "on, the others off: {\"1\": \"up\", \"2\": \"up\", \"8\": \"down\"}, or a list of channels "
         "that pull their own way, e.g. [1, 2]; today LA1-LA6 pull up, LA7/LA8 down; left out: "
-        "power_on leaves the pulls as they are). What it leaves out is undefined (not "
+        "power_on leaves the pulls as they are), j1_3v3 and j1_1v8 (BenchPod v4: true switches that J1 output on "
+        "while the profile is the pod's default; both true is the only way to have both on, so ask the user first). What it leaves out is undefined (not "
         "wired); a pin set to null is not wired. {\"version\": 1} objects fill in the old default pins."))],
     save: Annotated[bool, Field(description=(
         "Also store it on the pod (as save_wiring does). Default false: this connection only, unless "
@@ -713,14 +708,20 @@ async def set_wiring(
 
     The profile is validated first: two roles or signals on one LA channel, an out-of-range pin or
     an unknown key are rejected with a message naming every problem. Autosave never stores a change
-    of the I/O voltage, pin 21's source, the power supply or the SWD target: call save_wiring for those.
+    of the I/O voltage, the power supply or the SWD target: call save_wiring for those.
     """
     def op() -> m.WiringResult:
         pod = SESSION.require()
         before = pod.wiring
         data = dict(profile)
+        if data.get("vref") is not None:
+            raise ValueError("vref must be omitted. J1 pin 21 is VREF OUT only. Do not connect a DUT supply.")
         data.setdefault("version", 2)
-        pod.wiring = replace(Wiring.from_dict(data), profile_name=before.profile_name,
+        # The class the pod takes (a pod with switchable J1 pulls has them on LA1-LA14): an older SDK
+        # without the hook builds the plain profile and assigns it.
+        kind = getattr(pod, "_wiring_kind", None)
+        profile_cls = kind() if callable(kind) and data.get("pulls") else Wiring
+        pod.wiring = replace(profile_cls.from_dict(data), profile_name=before.profile_name,
                              profile_rev=before.profile_rev, source="dict")
         risky = any(before.to_dict().get(k) != pod.wiring.to_dict().get(k) for k in _NEVER_AUTOSAVE)
         do_save = save or (SESSION.wiring_autosave and not risky)
@@ -732,7 +733,7 @@ async def set_wiring(
         result.monitors = pod.monitors_status or None
         result = _pod_wiring_state(pod, result)
         if SESSION.wiring_autosave and risky and not save:
-            result.hint = ("not autosaved: the I/O voltage, pin 21's source, power supply or SWD target changed. " +
+            result.hint = ("not autosaved: the I/O voltage, power supply or SWD target changed. " +
                            (result.hint or "Call save_wiring once the user confirms it."))
         return result
 
@@ -839,6 +840,8 @@ def _switch_power(efuse: Optional[int], on: bool, delay: Optional[float],
         pod.load_wiring(wiring_profile)
     chosen = pod._supply(_supply_arg(supply, efuse))   # raises when none is known
     if on:
+        if getattr(pod.wiring, "vref", None) == "dut":
+            raise ValueError("J1 pin 21 is VREF OUT only. Disconnect any DUT supply and remove vref.")
         pod.power_on(chosen, delay=delay)
     else:
         pod.target_power(chosen, on=False, delay=delay)
@@ -999,8 +1002,11 @@ async def power_status() -> m.PowerStatusResult:
         mons = {name: m.MonitorPowerResult(monitor_ok=r.ok, bus_voltage=r.bus_voltage, current=r.current)
                 for name, r in ps.monitors.items()}
         supplies = {name: supply(name) for name in ts.supplies}
+        hl = getattr(ps, "heat_limit", None)   # embeddedci after 4.2.3
         return m.PowerStatusResult(supplies=supplies, internal=supplies["5v"], external=supplies["external"],
-                                   pod=pod, monitors=mons or None)
+                                   pod=pod, monitors=mons or None,
+                                   heat_limit=None if hl is None else m.HeatLimitResult(
+                                       state=hl.state, trips=hl.trips, retry_seconds=hl.retry_seconds))
 
     return await _call(op)
 
@@ -1513,7 +1519,8 @@ UartStopBits = Annotated[Optional[Literal[1, 2]], Field(description=(
 UartHalfDuplex = Annotated[bool, Field(description=(
     "One-wire UART: rx alone carries both directions (tx defaults to rx). The pod only pulls the "
     "line low and its pull-up (LA1-LA6) or the board's holds it high; the pod does not read back "
-    "its own bytes. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57."))]
+    "its own bytes. Read the whole reply before writing again: a write during a reply cuts bytes "
+    "out of it. For boot-ROM programming pins such as RL78 TOOL0. Needs gateware v57."))]
 
 
 class UartEntryArg(BaseModel):
@@ -1550,6 +1557,22 @@ UartDe = Annotated[Optional[LaRef], Field(description=(
     "while it sends and low otherwise, so the transceiver listens whenever the pod is not "
     "sending and a fast device's reply is heard. Needs gateware v58. Omit for a plain UART."))]
 UartDeActiveLow = Annotated[bool, Field(description="Drive DE low while sending (an active-low enable).")]
+
+
+UartTxGap = Annotated[Optional[int], Field(ge=0, le=1_000_000, description=(
+    "Microseconds the pod keeps the line idle, at least, after each byte it sends (the entry bytes included). "
+    "Use it when a device loses characters that are sent back to back: a console that polls its UART (try "
+    "1000 to 5000) or a boot ROM at a low clock. The pod queues at most 4096 bytes. Needs pod firmware after "
+    "4.2.4. Omit for none."))]
+
+
+def _uart_gap(pod: Any, method: str, tx_gap_us: Optional[int]) -> Dict[str, Any]:
+    """The TX gap keyword argument for an SDK UART call: none when unused."""
+    if not tx_gap_us:
+        return {}
+    if "tx_gap_us" not in inspect.signature(getattr(type(pod), method)).parameters:
+        raise ValueError("UART tx_gap_us needs a newer embeddedci SDK; upgrade embeddedci")
+    return {"tx_gap_us": tx_gap_us}
 
 
 def _uart_de(pod: Any, method: str, de: Any, de_active_low: bool) -> Dict[str, Any]:
@@ -1620,6 +1643,7 @@ async def capture_uart(
     port: UartPort = None,
     dtr: UartDtr = None,
     rts: UartRts = None,
+    tx_gap_us: UartTxGap = None,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> m.UartCaptureResult:
     """Record the DUT's UART output for a fixed window (or until until_regex matches).
@@ -1629,6 +1653,7 @@ async def capture_uart(
     half_duplex runs it on one wire, and entry runs a pod-timed boot-mode entry first (reset
     with TX low, release, first bytes).
     de: the pod switches an RS-485 transceiver's DE on that LA channel while it sends.
+    tx_gap_us: idle time after each byte the pod sends.
     port usb captures the hosted board's USB serial port instead (baud default 115200, dtr, rts).
     """
     pattern = _compile(until_regex)
@@ -1639,6 +1664,7 @@ async def capture_uart(
                                              **_uart_frame(pod, "capture_uart", parity, stop_bits),
                                              **_uart_line(pod, "capture_uart", half_duplex, entry),
                                              **_uart_de(pod, "capture_uart", de, de_active_low),
+                                             **_uart_gap(pod, "capture_uart", tx_gap_us),
                                              **_uart_usb(pod, "capture_uart", port, dtr, rts)))
 
     return await _call_reporting(ctx, "capturing UART", op)
@@ -1689,6 +1715,7 @@ async def uart_open(
     port: UartPort = None,
     dtr: UartDtr = None,
     rts: UartRts = None,
+    tx_gap_us: UartTxGap = None,
 ) -> m.UartSessionResult:
     """Start buffering the DUT's UART in the background (replacing any open session).
 
@@ -1700,16 +1727,18 @@ async def uart_open(
     first (gpio_release). half_duplex runs the session on one wire (rx; tx defaults to it), and
     entry runs a pod-timed boot-mode entry before it starts (reset with TX held low, release, the
     first bytes), for boot-ROM programming such as RL78 TOOL0. de puts an RS-485 transceiver's
-    DE on an LA channel the pod switches itself while it sends.
+    DE on an LA channel the pod switches itself while it sends. tx_gap_us adds idle time after each
+    byte the pod sends.
     port usb opens the serial port of the board the pod hosts over USB instead of LA pins (usb_host
     first; baud default 115200, parity, stop_bits, dtr and rts apply; the result has no rx or tx).
     """
     def op() -> m.UartSessionResult:
         pod = SESSION.require()
         if port is not None:
-            if rx is not None or tx is not None or half_duplex or entry is not None or de is not None:
-                raise ValueError("port usb is the board's USB serial port: rx, tx, half_duplex, entry "
-                                 "and de are for UARTs on LA pins")
+            if (rx is not None or tx is not None or half_duplex or entry is not None or de is not None
+                    or tx_gap_us):
+                raise ValueError("port usb is the board's USB serial port: rx, tx, half_duplex, entry, "
+                                 "de and tx_gap_us are for UARTs on LA pins")
             rate_usb = 115200 if baud is None else int(baud)
             kw = _uart_usb(pod, "open_uart", port, dtr, rts)
             SESSION.close_uart()
@@ -1726,6 +1755,7 @@ async def uart_open(
         frame = _uart_frame(pod, "open_uart", parity, stop_bits)
         line = _uart_line(pod, "open_uart", half_duplex, entry)
         line.update(_uart_de(pod, "open_uart", de, de_active_low))
+        line.update(_uart_gap(pod, "open_uart", tx_gap_us))
         SESSION.close_uart()
         SESSION.uart = pod.open_uart(rx=rx_i, tx=tx_i, baud=rate, **frame, **line)
         SESSION.uart_port = (rx_i, tx_i, rate)
@@ -4026,7 +4056,7 @@ LinkTimeout = Annotated[Optional[float], Field(ge=0, le=600, description=(
     "Heartbeat in seconds (0.2 to 600; 0 turns it off): the pod trips (safe_state, then finally) when no "
     "command arrives on the run's connection for this long, for a connection that is open but dead (a pulled "
     "cable). A closed connection always trips at once. Default: 2 s on the LAN and USB, 10 s over the cloud, "
-    "for runs that are polled (more than 2 s). Needs `sequence_safety`."))]
+    "for polled runs (over 2 s locally or 5 s in the cloud). A positive value forces polling. Needs `sequence_safety`."))]
 StartOn = Annotated[Optional[Union[Annotated[int, Field(ge=1, le=14)], str, Dict[str, Any]]], Field(description=(
     "Make t0 an external edge: the pod prepares and arms the whole run, then waits for the edge on this pin, "
     "and the body's steps keep their times from it (the first step comes at least 60 us after it, or 2.06 ms "
@@ -4233,6 +4263,9 @@ async def run_sequence(
             run_options["safe_state_on"] = safe_state_on
         if link_timeout_s is not None:
             run_options["link_timeout"] = link_timeout_s
+            # SDK 4.1.4 drops positive timeouts on synchronous short runs.
+            if link_timeout_s > 0:
+                run_options["async_"] = True
         if start_on is not None:
             run_options["start_on"] = start_on
         if start_timeout_s is not None:
@@ -4745,6 +4778,8 @@ def capture_decode_resource() -> str:
 from . import vision as _vision  # noqa: E402  (registers the vision_* tools on this server)
 
 _vision.register(mcp)
+from . import rf as _rf  # noqa: E402
+_rf.register(mcp)
 
 
 # -- smaller tool definitions ---------------------------------------------------------------

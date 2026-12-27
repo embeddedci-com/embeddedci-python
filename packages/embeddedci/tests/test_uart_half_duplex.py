@@ -11,6 +11,7 @@ import pytest
 from embeddedci.benchpod import UartEntry, UnsupportedFeatureError
 from embeddedci.benchpod.transport.tcp import TcpTransport
 
+from test_uart_de import _bp as _table_bp
 from test_uart_frame import _bp, _serve_once
 
 HD = ["la_pins", "uart_frame", "uart_hd", "nrst_pin"]
@@ -88,3 +89,34 @@ def test_tcp_sends_half_duplex_and_entry_only_when_set():
         {"cmd": "uart_proxy_start", "rx": 3, "tx": 3, "baud": 115200, "half_duplex": True,
          "entry": {"reset_ms": 10, "tx_low": False, "hold_ms": 10, "idle_ms": 10, "hex": "3aff"}},
     ]
+
+
+def test_tx_gap():
+    bp, pod = _table_bp(features_rev=49, gateware=77)       # any gateware
+    bp._uart_link(3, None, 115200, half_duplex=True, tx_gap_us=174)
+    bp._uart_link(3, 4, 115200, tx_gap_us=0)                      # 0 is the default: not sent
+    assert pod.starts == [{"rx": 3, "tx": 3, "baud": 115200, "half_duplex": True, "tx_gap_us": 174},
+                          {"rx": 3, "tx": 4, "baud": 115200}]
+    for bad in (-1, 1.5, True, "9", 1_000_001):
+        with pytest.raises(ValueError, match="tx_gap_us"):
+            bp.open_uart(rx=3, tx=4, tx_gap_us=bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="usb"):
+        bp.open_uart(port="usb", tx_gap_us=9)
+    old, pod2 = _table_bp(features_rev=48, gateware=78)
+    with pytest.raises(UnsupportedFeatureError) as info:
+        old.capture_uart(rx=3, tx=4, duration=0.1, tx_gap_us=9)
+    assert info.value.feature == "uart_tx_gap" and "newer pod firmware" in str(info.value)
+    assert len(pod.starts) == 2 and pod2.starts == []
+
+
+def test_tcp_sends_tx_gap_only_when_set():
+    seen: List[dict] = []
+    srv, addr = _serve_once(seen)
+    try:
+        t = TcpTransport(addr, timeout=2)
+        t.uart_proxy_start(3, 4, 115200, tx_gap_us=9).close()
+        t.uart_proxy_start(3, 4, 115200, tx_gap_us=0).close()
+    finally:
+        srv.close()
+    assert seen == [{"cmd": "uart_proxy_start", "rx": 3, "tx": 4, "baud": 115200, "tx_gap_us": 9},
+                    {"cmd": "uart_proxy_start", "rx": 3, "tx": 4, "baud": 115200}]

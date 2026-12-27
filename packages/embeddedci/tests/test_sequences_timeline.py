@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 import time
 import warnings
+import weakref
 
 import pytest
 
@@ -40,6 +42,22 @@ def test_a_pod_without_the_feature_is_refused_before_anything_is_sent():
             bp.set_gpio(3, 1)
     assert not [q for q in pod.requests if q["cmd"] == "sequence"]
     assert bp._recorder is None and tl_mod.current() is None
+
+
+@pytest.mark.skipif(sys.implementation.name != "cpython", reason="requires reference counting")
+def test_completed_timeline_releases_requests_without_cyclic_gc(monkeypatch):
+    _, _, bp = make(monkeypatch)
+    with bp.timeline() as tl:
+        for i in range(100):
+            bp.set_gpio(3, i % 2)
+            tl.sleep(5 * ms)
+    session = weakref.ref(tl)
+    item = weakref.ref(tl._items[1])
+    result = tl.result
+    del tl
+    assert session() is None
+    assert item() is None
+    assert result.items == len(result.sites) == 100
 
 
 def test_a_pulse_is_stamped_on_the_pods_clock(monkeypatch):
@@ -461,3 +479,112 @@ def test_claiming_a_pin_again_in_the_block_adds_no_item(monkeypatch):
         bp.gpio(5).low()                             # ... once
     assert [(i["bi"], i["req"]["la"]) for i in pod.pushed()] == [
         ("gpio.high", 3), ("gpio.low", 3), ("gpio.low", 5), ("gpio.high", 5), ("gpio.low", 5)]
+
+
+def test_pipeline_coalesces_partial_batch_until_heartbeat_needs_it(monkeypatch):
+    t, pod, bp = make(monkeypatch)
+    with bp.timeline(lead=50 * ms) as tl:
+        bp.set_gpio(3, 1)
+        t.sleep(0.030)
+        assert tl._due()    # no heartbeat to send it later
+        with monkeypatch.context() as m:
+            m.setattr(tl, "_slots", 2)
+            m.setattr(tl, "_bg", object())  # simulate a running heartbeat on the fake clock
+            assert not tl._due()
+            t.sleep(0.017)
+            assert tl._due()
+    assert [r["n"] for r in pod.ran] == [1]
+
+
+def test_dense_pipeline_under_pressure_waits_for_batch_or_heartbeat(monkeypatch):
+    t, pod, bp = make(monkeypatch, batch_max=4)
+    with bp.timeline(lead=50 * ms) as tl:
+        for k in range(5):
+            bp.set_gpio(3, k % 2)
+            bp.sleep(1 * ms)
+        t.sleep(0.049)
+        with monkeypatch.context() as m:
+            m.setattr(tl, "_slots", 2)
+            m.setattr(tl, "_bg", object())
+            assert not tl._due(recording=True)
+            assert tl._due()  # the next heartbeat can send the partial batch
+            for k in range(2):
+                bp.set_gpio(3, k % 2)
+            assert len(tl._pending) == 3
+            bp.set_gpio(3, 1)
+            assert not tl._pending
+    assert [len(q["items"]) for q in pod.requests if q.get("op") == "tl_push"] == [4, 4]
+
+
+def test_push_space_is_bounded_and_never_completes_a_command(monkeypatch):
+
+    _, _, bp = make(monkeypatch)
+    tl = bp.timeline()
+    tl._state, tl._depth, tl._slots = "open", 8, 2
+    tl._polled_at = 6
+    tl._absorb_push(tl_mod.TimedReply({"acc": 10, "free": 6}, 0, 1), [])
+    assert tl._done == 0
+    tl._make_room(4)  # fits the reported free slots and the poll interval
+    assert tl._done == 0
+    # One outstanding batch also needs reserving. Even with enough reported
+    # input space, drain it for the outbox after a ring's worth of pushes.
+    tl._inflight = [(None, [None])]
+    monkeypatch.setattr(tl, "_drain", lambda: setattr(tl, "_state", "stopped"))
+    tl._make_room(4)
+    assert tl._state == "stopped"
+
+
+@pytest.mark.parametrize("report,free", [("all", 4), ("faults", None), ("faults", True), ("faults", 9)])
+def test_ignore_unusable_push_space(monkeypatch, report, free):
+    _, _, bp = make(monkeypatch)
+    tl = bp.timeline(report=report)
+    tl._depth, tl._slots = 8, 2
+    tl._absorb_push(tl_mod.TimedReply({"acc": 6, "free": free}, 0, 1), [])
+    assert tl._room_until == tl._done == 0
+
+
+@pytest.mark.parametrize("usb,lead,queued", [(True, 50, 0), (True, 5, 1), (False, 50, 1)])
+def test_usb_paces_full_batches_only_with_reserve(monkeypatch, usb, lead, queued):
+    _, pod, bp = make(monkeypatch, batch_max=2)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    pod.usb_net = usb
+    with bp.timeline(lead=lead * ms) as tl:
+        bp.set_gpio(3, 1)
+        bp.sleep(1 * ms)
+        bp.set_gpio(3, 0)
+        assert len(tl._inflight) == queued
+    assert [r["n"] for r in pod.ran] == [1, 2]
+
+
+@pytest.mark.parametrize("usb,lead,report,hint,depth", [
+    (True, 300, "faults", 256, 32),
+    (True, 250, "faults", 256, 256),
+    (True, 249, "faults", None, 32),
+    (True, 300, "all", None, 32),
+    (False, 300, "faults", None, 32),
+])
+def test_usb_long_lead_uses_advertised_depth(monkeypatch, usb, lead, report, hint, depth):
+    _, pod, bp = make(monkeypatch, depth=depth)
+    pod.usb_net = usb
+    with bp.timeline(lead=lead * ms, report=report) as tl:
+        for _ in range(300):
+            bp.set_gpio(3, 1)
+            tl.sleep(1 * ms)
+    assert pod.run_opts["timeline"].get("depth") == hint
+    assert tl._depth == depth
+    assert tl.result.items == 300
+
+
+@pytest.mark.parametrize("usb,depth,size", [(True, 256, 8), (True, 64, 5), (False, 64, 5)])
+def test_usb_queue_uses_advertised_batch_size(monkeypatch, usb, depth, size):
+    _, pod, bp = make(monkeypatch, batch_max=size, depth=depth)
+    monkeypatch.setattr(tl_mod, "_pipelined", lambda p: True)
+    pod.usb_net = usb
+    with bp.timeline(lead=300 * ms) as tl:
+        for _ in range(size):
+            bp.set_gpio(3, 1)
+            bp.sleep(1 * ms)
+        if usb:
+            assert not tl._inflight
+    assert [r["n"] for r in pod.ran] == list(range(1, size + 1))
+    assert tl._batch_max == size
