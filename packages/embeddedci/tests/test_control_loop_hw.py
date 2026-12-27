@@ -32,7 +32,7 @@ def _ensure_loop_image(device) -> bool:
     except Exception:
         return False
     time.sleep(1.0)  # let the reconfigured gateware + front-end settle
-    return int(out.get("features", 0)) == 1 or device.refresh_capabilities().dac_control_loop
+    return bool(out.features & 1) or device.refresh_capabilities().dac_control_loop
 
 
 def test_control_loop_settles_on_panel_curve(benchpod):
