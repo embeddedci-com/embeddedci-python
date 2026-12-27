@@ -96,8 +96,8 @@ def parse_args(argv=None):
     ap.add_argument("--gen-rate-mhz", type=float, default=None, dest="gen_rate_mhz",
                     help="override the DAC effective playback rate in MHz (default: auto — the "
                          "firmware picks a divider that plays --freq accurately)")
-    ap.add_argument("--amplitude", type=int, default=127, help="DAC 8-bit amplitude 1..127 (default 127)")
-    ap.add_argument("--offset", type=int, default=128, help="DAC 8-bit offset 0..255 (default 128)")
+    ap.add_argument("--amplitude", type=float, default=1.0, help="sine amplitude in volts, peak (default 1.0)")
+    ap.add_argument("--offset", type=float, default=2.0, help="DC offset in volts (default 2.0)")
     ap.add_argument("--waveform", default="sine", choices=["sine", "square", "sawtooth"])
     ap.add_argument("--source", default="cal1",
                     help="ADC analog path: cal1 (DAC loopback, default) | ext/sma (SMA input) | current_in | cal2")
@@ -166,9 +166,9 @@ def capture(args):
                 # loopback FFT the DAC's update rate must stay below the ADC's Nyquist
                 # (else its zero-order-hold images alias in and swamp the fundamental).
                 gen_rate = args.gen_rate_mhz or capturable_gen_rate_mhz(args.freq, fs_hz)
-                bp.command({"cmd": "generate", "waveform": args.waveform, "freq": args.freq,
-                            "amplitude": args.amplitude, "offset": args.offset,
-                            "sample_rate_mhz": gen_rate})
+                bp.command({"cmd": "generate", "waveform": args.waveform, "freq_hz": args.freq,
+                            "path": args.source, "amplitude_v": args.amplitude,
+                            "offset_v": args.offset, "sample_rate_hz": gen_rate * 1e6})
                 gen = {"waveform": args.waveform, "freq": args.freq, "rate_hz": gen_rate * 1e6}
                 print(f"[dac ] {args.waveform} {args.freq:.1f} Hz amp={args.amplitude} "
                       f"@ {gen_rate*1e3:.0f} kS/s continuous, path={args.source}")
@@ -310,7 +310,7 @@ def run_sweep(args):
         # harmonics), so the recovered peak is the fundamental across the range.
         a = parse_args(["--addr", args.addr, "--freq", str(f), "--samples", str(args.samples),
                         "--source", args.source, "--settle", str(args.settle),
-                        "--amplitude", str(min(args.amplitude, 60))])
+                        "--amplitude", str(min(args.amplitude, 1.0))])
         res = capture(a)
         peak = fft_peak(counts_to_volts(res["counts"], res["bits"], res["fullscale_mv"]),
                         res["fs_hz"]) if res["counts"] else None

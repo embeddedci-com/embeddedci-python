@@ -1,10 +1,11 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.2.3
 
 - Docs and instruction text only: no C8051F in the `efm8` description, `msp430`/`sbw` in the README's `flash` row,
   firmware 4.0.0+ and the two too-old errors in the server instructions, pull and I/O voltage text for BenchPod v4,
   and the serial console described as `status` only.
+
 ## 4.2.2
 
 - `uart_open` and `capture_uart` take `tx_gap_us` (idle time after each byte the pod sends, 0 to 1 s, for devices that lose characters sent back to back; needs pod firmware 4.2.5). Needs embeddedci 4.2.2 (`embeddedci>=4.2.2,<5`).

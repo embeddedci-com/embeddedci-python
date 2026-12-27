@@ -1,9 +1,11 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.2.4
 
 - `power_status().heat_limit` (`HeatLimit`): on the first v3 boards, firmware 4.2.7 switches `"external"` off when it and `"5v"`
   both run near their limits for about 1 s, and refuses it for 10 s (`BP0124`). `None` on other pods.
+- `capture_adc` reports the rate the pod really ran at (firmware 4.2.7, feature table revision 50). Asking for more than the ADC can
+  do, such as 1 MS/s, used to return the rate asked for.
 
 ## 4.2.3
 
