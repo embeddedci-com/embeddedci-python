@@ -1,5 +1,10 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- `power_status().heat_limit` (`HeatLimit`): on the first v3 boards, firmware 4.2.7 switches `"external"` off when it and `"5v"`
+  both run near their limits for about 1 s, and refuses it for 10 s (`BP0124`). `None` on other pods.
+
 ## 4.2.3
 
 - A SIGTERM (a CI timeout, `timeout`, `kill`) now always ends the process. It hung forever when it arrived while a session waited

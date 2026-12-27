@@ -722,6 +722,7 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0121": (FirmwareError, _NO_FIELDS),                   # seq_timeline_option {option, detail}
     "BP0122": (FirmwareError, _NO_FIELDS),                   # power_supply_interlock {supply, other}
     "BP0123": (FirmwareError, _NO_FIELDS),                   # uart_tx_gap {max}
+    "BP0124": (FirmwareError, _NO_FIELDS),                   # power_external_heat {seconds}
 }
 
 
