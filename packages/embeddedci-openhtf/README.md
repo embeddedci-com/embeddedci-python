@@ -2,13 +2,13 @@
 
 Drive an **EmbeddedCI BenchPod** from [OpenHTF](https://www.openhtf.com/) —
 Google's open-source hardware test framework — connecting **directly** to the pod
-over a TCP socket or serial port. No EmbeddedCI cloud account, OIDC, or web UI is
+over the LAN (TLS, port 8443) or the pod's USB network adapter. No EmbeddedCI cloud account, OIDC, or web UI is
 required: this package is for teams who want OpenHTF's test sequencing, limits,
 records, and station GUI while talking straight to a pod on their own bench.
 
 It's a thin wrapper over the [`embeddedci`](../embeddedci) BenchPod SDK: a single
 plug plus phase helpers. The dependency direction is strictly
-**`embeddedci-openhtf` → `embeddedci`**, and 2.x requires `embeddedci` 2.x. Upgrading
+**`embeddedci-openhtf` → `embeddedci`**, and 3.0.x requires `embeddedci>=4.0.10,<5` (pod firmware 4.0.0 or later). Upgrading
 from 0.1? See the [changelog](CHANGELOG.md).
 
 ```bash
@@ -37,7 +37,7 @@ supply it through OpenHTF config / environment variables.
 import openhtf as htf
 from embeddedci_openhtf import benchpod_plug
 
-# TCP — or benchpod_plug("/dev/ttyACM0"). Bind it once per station; la_voltage is the DUT's
+# LAN host — or benchpod_plug("usb"). Bind it once per station; la_voltage is the DUT's
 # I/O voltage — change it to 1.8 for a 1V8 board.
 bench = benchpod_plug("192.168.1.50", la_voltage=3.3)
 
@@ -52,9 +52,9 @@ Connection forms (all **direct**, never cloud):
 
 | Form | Example |
 | --- | --- |
-| TCP `host[:port]` | `benchpod_plug("192.168.1.50")` |
-| USB, auto-detected | `benchpod_plug("usb")` (the pod's USB network adapter on firmware 3.9.0+, else its console) |
-| Serial device path | `benchpod_plug("/dev/ttyACM0")` / `benchpod_plug("COM5")` (the console only) |
+| LAN `host[:port]` (TLS on 8443) | `benchpod_plug("192.168.1.50")` |
+| USB, auto-detected | `benchpod_plug("usb")` (the pod's USB network adapter, else its console: `status` only) |
+| Serial device path | `benchpod_plug("/dev/ttyACM0")` / `benchpod_plug("COM5")` (the console: `status` only) |
 | `BENCHPOD_CONNECTION` env | `benchpod_plug()` (unbound) |
 | OpenHTF config | `htf.conf.load(benchpod_connection="...")` then `@htf.plug(bench=BenchPodPlug)` |
 
@@ -103,7 +103,7 @@ unset for analog-only tests that don't touch the LA bank.
 import openhtf as htf
 from embeddedci_openhtf import BenchPodPlug
 
-htf.conf.load(benchpod_connection="/dev/ttyACM0", benchpod_la_voltage=3.3)
+htf.conf.load(benchpod_connection="192.168.1.50", benchpod_la_voltage=3.3)
 
 @htf.plug(bench=BenchPodPlug)
 def power_up(test, bench):
@@ -147,7 +147,7 @@ to map SDK results onto measurements and attachments:
 import openhtf as htf
 from embeddedci_openhtf import benchpod_plug, record_uart
 
-bench = benchpod_plug("/dev/ttyACM0", la_voltage=3.3)
+bench = benchpod_plug("usb", la_voltage=3.3)
 
 @htf.measures(htf.Measurement("boot_ok").equals(True),
               htf.Measurement("rail_v").in_range(4.75, 5.25).with_units("V"))
@@ -237,10 +237,9 @@ Notes:
   `current_out_phase` switches them off, and a voltage waveform also moves the loop.
   `signal_generate_phase` and `dac_replay_phase` take `dac_path="current_out"` for a waveform in
   amps. Needs firmware 3.4.0.
-- Use a TCP connection, or `usb` on firmware 3.9.0 and later (it reaches the pod's USB network
-  adapter, which carries the full API, unless Wi-Fi is configured on the pod). The STM32 pod's
-  USB serial console is a text shell without a JSON mode, so over the console only `power_phase`,
-  status and the LA voltage work; flashing, UART, analog and replay phases need TCP (or the cloud).
+- Use a LAN connection, or `usb` (it reaches the pod's USB network adapter, which carries the full
+  API, unless Wi-Fi is configured on the pod). The STM32 pod's USB serial console is a text shell
+  without a JSON mode, so over the console only `status` works; every phase needs the network (or the cloud).
 
 The low-level helpers take a connected `BenchPod` or the injected plug:
 `signal_generate`, `signal_stop`, `analog_path`, `dac_output`, `current_out`, `adc_read`,

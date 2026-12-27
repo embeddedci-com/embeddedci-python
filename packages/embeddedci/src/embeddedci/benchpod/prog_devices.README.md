@@ -66,7 +66,8 @@ first one only (later ones `none`).
 ## Sources
 
 Every family's numbers come from the vendor documents below; where a vendor's tools were used to
-cross-check, that is said. Nothing here was run on hardware yet.
+cross-check, that is said. Only some chips were run on hardware (`tests/e2e/test_e2e_prog.py` checks the one wired to a bench pod); a family
+marked "Not run on hardware yet" below was not.
 
 ### AVR UPDI (`updi`): tinyAVR 0/1/2, megaAVR 0, AVR DA/DB/DD
 
@@ -91,7 +92,7 @@ cross-check, that is said. Nothing here was run on hardware yet.
   and the page erase of the ATtiny102/104.
 * IDs and sizes cross-checked with avrdude's `avrdude.conf`.
 * **Voltage:** the ATtiny4/5/9/10, 20 and 40 can be programmed at 5 V only (datasheets: "Apply 5V",
-  4.75-5.5 V in the programming tables). The pod's I/O is 1.8 or 3.3 V, so these are marked
+  4.75-5.5 V in the programming tables). The pod's programming pins are 1.8 or 3.3 V (v3 boards; BenchPod v4 adds 5.0 V by pull-ups to J1 pin 21, which the programmers do not use), so these are marked
   `vmin_mv: 4750` and refused with a message. The ATtiny102/104 datasheet gives 1.8-5.5 V in one
   section and 5 V in another: they are allowed and the note says to try it.
 

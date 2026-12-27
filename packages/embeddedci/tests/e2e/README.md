@@ -16,7 +16,7 @@ make e2e POD=192.168.1.215 FIRMWARE=… REV=v3
 make e2e POD=192.168.1.215 FIRMWARE=… BOARD=digital
 
 # add the USB console and the cloud tiers
-make e2e POD=192.168.1.215 FIRMWARE=… USB=/dev/cu.usbmodem357D377F31331
+make e2e POD=192.168.1.215 FIRMWARE=… USB=/dev/cu.usbmodem<id>
 BENCHPOD_API_KEY=eci_… make e2e-cloud CLOUD_DEVICE=benchpod-v2.0.0
 ```
 
