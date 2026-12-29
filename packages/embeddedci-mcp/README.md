@@ -65,6 +65,12 @@ names `:8080`. `BENCHPOD_TLS=on|off` and `BENCHPOD_TLS_CA` work as in the SDK. A
 certificate stops `connect` with both fingerprints: after a deliberate change, the user runs
 `benchpod lan-tls trust`. The `lan_tls` tool shows the certificate and switches HTTPS-only.
 
+**Pairing.** From firmware 4.0.1 a computer on Ethernet or Wi-Fi must be paired with the pod before it
+can do more than read its status; `connect` and `status` warn when it is not, and other tools fail
+with `BP0081`. Plug the pod's USB-C port into this computer once and ask the agent to pair it (the
+`pair` tool), or run `benchpod setup`: the CLI, the SDK and this server share one key. USB and cloud
+connections need no pairing.
+
 ### Claude Desktop / Cursor
 
 `claude_desktop_config.json` (Claude Desktop) or `.cursor/mcp.json` (Cursor):
@@ -189,6 +195,7 @@ description, ranges and enums, so an agent sees more than this table.
 | --- | --- | --- |
 | `connect` | Open a connection (closing any previous one) and report status, capabilities and where the wiring profile came from. Without a `connection` or a configured default (`--connection`, `BENCHPOD_CONNECTION`, the CLI's saved connection), finds the one pod on the LAN over mDNS. `wiring_profile` names a profile stored on the pod (default: the pod's default profile). | `connection`, `la_voltage`, `lease_wait_s=30`, `wiring_profile` |
 | `disconnect` | Close UART/CAN sessions and the connection, releasing a cloud lease. | none |
+| `pair` | Pair the computer this server runs on with the pod, once, so it may control the pod over Ethernet and Wi-Fi (firmware 4.0.1+). This changes who can control the pod: the agent asks you first. Over `usb` or `usb:<name>` with the pod plugged into this computer, or `embeddedci:<device>` as an organization owner or admin. It adds this computer only and never turns pairing off. | `connection=usb`, `name` (default: the host name) |
 | `status` | Firmware, capabilities, LA voltage, open sessions and warnings (works when not connected); `eth_mac` and `wifi_mac`, the MACs a network admin registers before the pod gets an address (from the pod with firmware after 3.10.7, else from embeddedci.com's record; `wifi_mac` null until the pod scanned for Wi-Fi or joined). | none |
 | `set_la_voltage` | Select the LA I/O voltage to match the DUT. J1 pin 21 is VREF OUT only. Do not connect a DUT supply. | `la_voltage` (omit to read), `vref` (only `pod`) |
 
