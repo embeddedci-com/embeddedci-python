@@ -1115,6 +1115,19 @@ class LanTlsResult(BaseModel):
     error: str = Field("", description="Why there is no certificate in use.")
 
 
+class PairResult(BaseModel):
+    """This computer on the pod's list of paired computers (firmware 4.0.1+)."""
+    paired: bool = Field(description="This computer is on the pod's list: it can control the pod over Ethernet and Wi-Fi.")
+    name: str = Field("", description="The name the pod lists this computer under.")
+    pairing_required: bool = Field(description=(
+        "Whether the pod wants computers on the network paired. False: every computer there can control it."))
+    count: int = Field(description="How many computers are paired with the pod.")
+    max: int = Field(description="How many it can hold.")
+    computers: List[str] = Field(default_factory=list, description="The names of all paired computers.")
+    connection: str = Field(description="The connection the pairing went over.")
+    note: str = Field("", description="What to do next.")
+
+
 class SigKeyInfo(BaseModel):
     kind: str = Field(description='"ed25519" or "lms".')
     key_id: str = Field(description="The key id (16 hex digits).")

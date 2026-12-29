@@ -4275,6 +4275,37 @@
       "type": "object"
     }
   },
+  "pair": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": "Pair this computer with the pod"
+    },
+    "input": {
+      "properties": {
+        "connection": {
+          "default": "usb",
+          "description": "Where to pair over: 'usb' (the pod plugged into the computer this server runs on), 'usb:<name>' (one of several, 'usb:benchpod-baea06') or 'embeddedci:<device>' (a registered pod, as an organization owner or admin). Never a network address: the pod refuses pairing from the network.",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The name the pod lists this computer under (up to 23 characters). Default: its host name."
+        }
+      },
+      "type": "object"
+    }
+  },
   "power_cycle_and_capture": {
     "annotations": {
       "destructiveHint": true,

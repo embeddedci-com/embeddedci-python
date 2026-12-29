@@ -19,7 +19,8 @@ from __future__ import annotations
 import os
 import threading
 import time
-from typing import Any, Callable, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator, Optional, Tuple
 
 from embeddedci.benchpod import (
     BenchPod,
@@ -360,3 +361,33 @@ class Session:
 
 #: The one shared session for this server process.
 SESSION = Session()
+
+
+@contextmanager
+def open_for_pairing(connection: str) -> Iterator[BenchPod]:
+    """The pod at ``connection`` (USB or cloud) for one pairing, next to the session: the session's own pod
+    when it is that connection, else a connection closed afterwards.
+
+    ``usb`` goes to the pod's network address when Wi-Fi turned its USB networking off, and the pod
+    refuses pairing there: then this uses the pod's USB console, which takes it."""
+    if SESSION.connected and SESSION.connection == connection and SESSION.kind != "tcp":
+        yield SESSION.require()
+        return
+    cloud = connection_kind(connection) == "embeddedci"
+    # A cloud pod is shared: take its lease. Over USB none is needed, and the session may hold it.
+    pod = BenchPod(connection, timeout=SESSION.timeout, lease=cloud, lease_wait=SESSION.lease_wait,
+                   wiring_source="local", cloud_user_token=cloud_user_token(connection))
+    try:
+        if getattr(pod.transport, "usb_lan_fallback", ""):
+            pod.close()
+            pod = BenchPod(transport=_usb_console(connection), lease=False, wiring_source="local")
+        yield pod
+    finally:
+        pod.close()
+
+
+def _usb_console(connection: str) -> Any:
+    """The USB console of the pod ``usb`` or ``usb:<name>`` names."""
+    from embeddedci.benchpod.transport import SerialTransport
+
+    return SerialTransport("", timeout=SESSION.timeout, pod=connection.partition(":")[2])

@@ -5,6 +5,7 @@
 - On a pod that stores no wiring profiles (the BenchPod simulator, firmware before 4.0), the SDK now sets the I/O voltage of
   the connection's wiring profile (`la_mv`) before the first LA operation when the pod has none. `open_uart()` before
   `power_on()` failed there with `BP0001`. A voltage that is already set is kept.
+- Error text only: the web fix of `BP0081` (this computer is not paired) no longer points to the pod's Settings tab.
 
 ## 4.2.4
 

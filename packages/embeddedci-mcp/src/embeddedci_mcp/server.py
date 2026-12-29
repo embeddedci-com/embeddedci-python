@@ -84,7 +84,7 @@ from ._version import __version__
 from . import models as m
 from . import seq_render
 from .guide import GUIDE, INSTRUCTIONS, SEQUENCES, WIRING
-from .session import SESSION, SessionStateError
+from .session import SESSION, SessionStateError, connection_kind, open_for_pairing
 from .summaries import adc_summary, clip, la_summary, pin_state, power_summary, wiring_summary
 
 class _StrictFastMCP(FastMCP):
@@ -199,6 +199,21 @@ _MCP_UPDATE = ("update embeddedci-mcp: uvx embeddedci-mcp@latest or pip install 
                "or update the benchpod plugin; then reconnect")
 
 
+#: How to pair this computer (BP0081, and status on a connection that is not paired). Written here
+#: rather than taken from the catalog's fix, which cannot assume a server that has the pair tool.
+_PAIR_FIX = ("pairing is needed once and changes who can control the pod, so ask the user first. They plug the "
+             "pod's USB-C port into the computer this server runs on, then call pair(connection='usb'); a pod "
+             "registered on embeddedci.com can be paired with pair(connection='embeddedci:<device>') instead. "
+             "Then connect again. A connection over 'usb' or 'embeddedci:<device>' needs no pairing")
+
+
+def _not_paired(firmware: Any) -> bool:
+    """The pod wants computers on Ethernet and Wi-Fi paired, and this connection's is not: it answers
+    status and refuses the rest (firmware 4.0.1+). USB and cloud connections have no ``lan_paired``."""
+    return (isinstance(firmware, dict) and firmware.get("lan_pairing") is True
+            and firmware.get("lan_paired") is False)
+
+
 def _mcp_version() -> str:
     try:
         from importlib.metadata import version
@@ -248,7 +263,8 @@ def _coded_text(exc: BenchPodError) -> Optional[str]:
     values = getattr(exc, "values", {}) or {}
     fill = lambda t: re.sub(r"\{([a-z0-9_]+)\}", lambda m: str(values.get(m.group(1), "?")), t)  # noqa: E731
     cmd = getattr(exc, "cmd", None)
-    text = f"{code}: {fill(entry['message'])}; {fill(entry['fix']['mcp'])} (docs: {exc.docs_url})"
+    fix = _PAIR_FIX if code == "BP0081" else fill(entry["fix"]["mcp"])
+    text = f"{code}: {fill(entry['message'])}; {fix} (docs: {exc.docs_url})"
     return f"{cmd}: {text}" if cmd else text
 
 
@@ -425,6 +441,10 @@ def _status() -> m.StatusResult:
         firmware = {}
         warnings.append("this pod's status is too large for the cloud channel; the status fields "
                         "are unknown")
+    not_paired = _not_paired(firmware)
+    if not_paired:
+        warnings.append("this computer is NOT PAIRED with the pod: over Ethernet and Wi-Fi only status works, and "
+                        f"every other tool is refused (BP0081). To fix it: {_PAIR_FIX}")
     if isinstance(firmware, dict) and firmware.get("short_form") and "lan_tls" not in firmware:
         # The cloud status is the short form: lan_tls is its own command there.
         try:
@@ -473,15 +493,17 @@ def _status() -> m.StatusResult:
         wiring_source: Optional[str] = pod.wiring.source
     except (BenchPodError, ValueError, OSError):
         wiring_source = None
-    dirs = getattr(pod, "pin_directions_status", "")
+    # Without pairing the pod refused these reads and writes, so they say nothing about the bench: the
+    # warning above is the one to act on.
+    dirs = "" if not_paired else getattr(pod, "pin_directions_status", "")
     if isinstance(dirs, str) and dirs.startswith("not sent") and "firmware" not in dirs:
         warnings.append(f"the wiring's pin directions were {dirs} (call la_dir(from_wiring=true) "
                         "once that pin is released)")
-    mons = getattr(pod, "monitors_status", "")
+    mons = "" if not_paired else getattr(pod, "monitors_status", "")
     if isinstance(mons, str) and "not attached" in mons:
         warnings.append(f"the wiring profile's current monitors: {mons} (fix the profile's monitors, or "
                         "attach them with expansion)")
-    if la is None:
+    if la is None and not not_paired:
         warnings.append("LA I/O voltage not selected, and the wiring profile sets none: ask the user for "
                         "the board's I/O voltage (1.8 or 3.3, 5.0 on a digital v4 pod) and set la_mv in the profile (set_wiring, "
                         "then save_wiring), or call set_la_voltage, before flash, UART, LA capture, "
@@ -2404,6 +2426,46 @@ async def lan_tls(
                               origin=info.origin, key=info.key, subject=info.subject, san=list(info.san),
                               not_after=info.not_after, sha256=info.sha256, error=info.error,
                               connected_over_tls=bool(getattr(pod.transport, "last_tls", False)))
+
+    return await _call(op)
+
+
+@mcp.tool(annotations=_ann("Pair this computer with the pod", destructive=True, idempotent=True, cloud=True))
+async def pair(
+    connection: Annotated[str, Field(description=(
+        "Where to pair over: 'usb' (the pod plugged into the computer this server runs on), 'usb:<name>' (one of "
+        "several, 'usb:benchpod-baea06') or 'embeddedci:<device>' (a registered pod, as an organization owner or "
+        "admin). Never a network address: the pod refuses pairing from the network."))] = "usb",
+    name: Annotated[Optional[str], Field(description=(
+        "The name the pod lists this computer under (up to 23 characters). Default: its host name."))] = None,
+) -> m.PairResult:
+    """Pair the computer this server runs on with the pod, so it may control the pod over Ethernet and Wi-Fi.
+
+    THIS CHANGES WHO CAN CONTROL THE POD: the pod stores this computer's key, and from then on every program of
+    this user here (this server, the SDK, the benchpod CLI) can drive it over the network, until it is removed
+    (`benchpod lan-clients remove <name>`). Ask the user before calling it.
+
+    Needed once per computer and pod (firmware 4.0.1+), when status warns that this computer is not paired or a tool
+    fails with BP0081. USB and cloud connections need no pairing. It adds this computer only: it never turns
+    pairing off and never removes another computer. The open connection stays as it is; call connect again
+    afterwards."""
+    def op() -> m.PairResult:
+        conn = connection.strip()
+        if connection_kind(conn) not in ("serial", "embeddedci"):
+            raise ValueError(f"pair works over 'usb', 'usb:<name>' or 'embeddedci:<device>', not {connection!r}: "
+                             "the pod does not take pairing from the network")
+        with open_for_pairing(conn) as pod:
+            out = pod.pair(name)
+        mine = next((c.name for c in out.clients if c.this), None)
+        note = "This computer can now control the pod over Ethernet and Wi-Fi. Call connect again to use it there."
+        if mine is None:
+            note = "The pod did not list this computer after pairing it. Read status over the network to check."
+        elif not out.pairing:
+            note = ("The pod stored this computer, but pairing is switched off on it: every computer on the network "
+                    "can control it. Tell the user; `benchpod lan-pairing on` turns it on.")
+        return m.PairResult(paired=mine is not None, name=mine or "", pairing_required=out.pairing,
+                            count=out.count, max=out.max, computers=[c.name for c in out.clients],
+                            connection=conn, note=note)
 
     return await _call(op)
 

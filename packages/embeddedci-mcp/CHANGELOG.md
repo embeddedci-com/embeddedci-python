@@ -1,5 +1,14 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- New tool `pair`: pairs the computer the server runs on with the pod over `usb`, `usb:<name>` or `embeddedci:<device>`,
+  so a pod on Ethernet or Wi-Fi can be used without installing the `benchpod` CLI. It also works while Wi-Fi keeps the
+  pod's USB networking off (over the USB console). It never turns pairing off.
+- `connect` and `status` say plainly when this computer is not paired with the pod (only status works then) and how to
+  pair it. The misleading warnings about pin directions, monitors and the I/O voltage no longer show in that case.
+- `BP0081` names the `pair` tool, and the server instructions and `benchpod://help` explain pairing.
+
 ## 4.2.3
 
 - Docs and instruction text only: no C8051F in the `efm8` description, `msp430`/`sbw` in the README's `flash` row,
