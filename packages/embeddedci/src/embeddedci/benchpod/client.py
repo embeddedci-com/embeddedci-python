@@ -1492,7 +1492,11 @@ class BenchPod:
         which can differ from the profile this connection uses (``wiring_profile=``, ``wiring=``,
         ``load_wiring``): the DUT would get 3.3 V while its profile says 1.8 V. So with a profile that
         sets ``la_mv``: no voltage on the pod yet: set the profile's; the same one: go on; another
-        one: raise, unless it was chosen with :meth:`set_la_voltage` for this profile."""
+        one: raise, unless it was chosen with :meth:`set_la_voltage` for this profile.
+
+        A pod that stores no profiles has no default to take a missing voltage from and refuses the
+        operation (BP0001), so there too the profile's voltage is set when the pod has none. A voltage
+        that is already set is kept, as the firmware would."""
         if self._la_guarding or type(self._transport).__name__ == "SerialTransport":
             return
         w = self.wiring
@@ -1507,6 +1511,8 @@ class BenchPod:
         self._la_guarding = True
         try:
             if not self._la_voltage_may_differ(w):
+                if self._has_store is False and w.source != "pod":
+                    self._la_voltage_without_store(want)
                 self._la_ok = (w, want)
                 return
             cur = self.get_la_voltage().voltage
@@ -1525,6 +1531,20 @@ class BenchPod:
                 self._la_ok = (w, want)
         finally:
             self._la_guarding = False
+
+    def _la_voltage_without_store(self, want: float) -> None:
+        """A pod that stores no profiles (the simulator, firmware before 4.0) has none to take a
+        missing voltage from: the first LA operation would fail with BP0001. Set the profile's when
+        the pod reports none; keep one that is set."""
+        try:
+            if self.get_la_voltage().voltage is not None:
+                return
+        except BenchPodError as exc:   # cannot tell: leave it to the pod, as before
+            _log.debug("la voltage guard: could not read the pod's I/O voltage: %s", exc)
+            return
+        self.set_la_voltage(want)
+        _log.info("I/O voltage %g V from this connection's wiring profile before the first LA operation "
+                  "(the pod stores no profiles)", want)
 
     def _la_voltage_may_differ(self, w: Wiring) -> bool:
         """Could the firmware pick another voltage than ``w``'s on the first LA operation? It takes it

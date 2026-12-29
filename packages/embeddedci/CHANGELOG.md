@@ -1,5 +1,11 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- On a pod that stores no wiring profiles (the BenchPod simulator, firmware before 4.0), the SDK now sets the I/O voltage of
+  the connection's wiring profile (`la_mv`) before the first LA operation when the pod has none. `open_uart()` before
+  `power_on()` failed there with `BP0001`. A voltage that is already set is kept.
+
 ## 4.2.4
 
 - `power_status().heat_limit` (`HeatLimit`): on the first v3 boards, firmware 4.2.7 switches `"external"` off when it and `"5v"`
