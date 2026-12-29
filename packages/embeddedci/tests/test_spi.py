@@ -49,6 +49,8 @@ class SpiPod:
     def command(self, req: dict) -> Any:
         if req["cmd"] == "wiring_list":   # a pod without stored profiles (not part of what is logged)
             raise FirmwareError("unknown command", cmd="wiring_list")
+        if req == {"cmd": "la_voltage"}:  # read once before the first LA operation: it is set (not logged)
+            return {"mv": 3300, "st": 1}
         self.commands.append(req)
         cmd = req["cmd"]
         if cmd == "nrst":

@@ -126,6 +126,45 @@ def test_a_profile_that_is_the_pods_default_needs_no_check():
     assert [c["cmd"] for c in pod.commands[n:]] == ["la_pull"]
 
 
+class NoStorePod(StreamPod):
+    """A pod that stores no wiring profiles (the simulator, firmware before 4.0): it has no profile to
+    take a missing I/O voltage from, so it refuses LA operations until one is set (BP0001)."""
+
+    def command(self, req: dict) -> Any:
+        if req["cmd"].startswith("wiring_"):
+            self.commands.append(req)
+            self._fail("BP0002", "unknown command", req["cmd"])
+        if req["cmd"] == "la_pull" and not self.la_mv:
+            self.commands.append(req)
+            self._fail("BP0001", "The I/O voltage is not set", req["cmd"])
+        return super().command(req)
+
+    def uart_proxy_start(self, rx, tx, baud, **kw):
+        if not self.la_mv:
+            self._fail("BP0001", "The I/O voltage is not set", "uart_proxy_start")
+        return super().uart_proxy_start(rx, tx, baud, **kw)
+
+
+def test_a_pod_without_a_profile_store_gets_the_voltage_of_the_connections_profile():
+    pod = NoStorePod()
+    bp = BenchPod(transport=pod, lease=False, wiring=HIGH)
+    assert not pod.la_mv
+    bp.open_uart()                     # failed with BP0001: nothing set the voltage
+    assert pod.la_mv == 3300 and len(pod.proxies) == 1
+    n = len(pod.commands)
+    bp.set_pull(1, "up")               # checked once per profile
+    assert [c["cmd"] for c in pod.commands[n:]] == ["la_pull"]
+
+
+def test_a_pod_without_a_profile_store_keeps_a_voltage_that_is_already_set():
+    pod = NoStorePod()
+    pod.la_mv = 1800                   # set earlier, for example by another client
+    bp = BenchPod(transport=pod, lease=False, wiring=HIGH)
+    bp.set_pull(1, "up")
+    assert pod.la_mv == 1800
+    assert not [c for c in pod.commands if c["cmd"] == "la_voltage" and "mv" in c]
+
+
 def test_a_timeline_checks_the_voltage_before_it_records(monkeypatch):
     # Timed commands are queued, so BenchPod.command's check never sees them, and the pod's sequence
     # code takes a missing voltage from its default profile: the block checks it on entry instead.
