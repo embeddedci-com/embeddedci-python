@@ -1,6 +1,6 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.2.4
 
 - New tool `pair`: pairs the computer the server runs on with the pod over `usb`, `usb:<name>` or `embeddedci:<device>`,
   so a pod on Ethernet or Wi-Fi can be used without installing the `benchpod` CLI. It also works while Wi-Fi keeps the

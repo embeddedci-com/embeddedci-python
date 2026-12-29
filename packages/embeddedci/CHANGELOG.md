@@ -1,6 +1,6 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.2.5
 
 - On a pod that stores no wiring profiles (the BenchPod simulator, firmware before 4.0), the SDK now sets the I/O voltage of
   the connection's wiring profile (`la_mv`) before the first LA operation when the pod has none. `open_uart()` before
