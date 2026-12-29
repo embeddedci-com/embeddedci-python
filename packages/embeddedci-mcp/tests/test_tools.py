@@ -30,7 +30,7 @@ EXPECTED_TOOLS = {
     "sensor_set", "sensor_stimulus_load", "sensor_stimulus_start", "sensor_stimulus_stop",
     "sensor_fault", "sensor_fault_clear", "sensor_stop", "sensor_status", "sensor_regs",
     "sensor_capture",
-    "set_pull", "pull_status", "usb_network", "log_level", "lan_tls", "reboot", "sig_lock", "loader_update",
+    "set_pull", "pull_status", "usb_network", "log_level", "lan_tls", "pair", "reboot", "sig_lock", "loader_update",
     "analog_path", "dac_output", "current_out", "adc_read", "adc_range", "calibration", "calibrate", "calibrate_dac", "calibrate_adc_gain",
     "capture_adc", "capture_la", "capture_correlated", "decode_la", "la_timing",
     "generate", "dac_stop", "replay", "list_waveforms",

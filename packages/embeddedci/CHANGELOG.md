@@ -1,5 +1,9 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- Error text only: the web fix of `BP0081` (this computer is not paired) no longer points to the pod's Settings tab.
+
 ## 4.2.4
 
 - `power_status().heat_limit` (`HeatLimit`): on the first v3 boards, firmware 4.2.7 switches `"external"` off when it and `"5v"`
