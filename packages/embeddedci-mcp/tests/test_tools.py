@@ -1519,10 +1519,9 @@ def test_log_level_on_old_firmware_is_a_clean_error(fake_open, fake_transport, m
 def test_switched_supplies(fake_open, fake_transport):
     """power_on / power_off take supply 3v3 / 1v8 (BenchPod v4); power_status reports them;
     efuse stays as the deprecated name; both together is refused."""
-    from embeddedci.benchpod.errors import error_catalog
-
     fake_transport.features_rev = 22
-    fake_transport.switched = {"3v3": True, "1v8": False}
+    fake_transport.switched = {"3v3": True, "1v8": True}   # the pod's active profile enables both
+    fake_transport.allow_both = True
     call("connect", connection="192.168.1.50", la_voltage=3.3)
     assert call("power_status")["supplies"]["3v3"] == {"enabled": True, "fault": None, "state_valid": None,
                                                        "monitor_ok": None, "bus_voltage": None, "current": None}
@@ -1530,14 +1529,9 @@ def test_switched_supplies(fake_open, fake_transport):
     assert off["supply"] == "1v8" and off["efuse"] is None and off["on"] is False
     assert fake_transport.requests[-1] == {"cmd": "target_power", "supply": "1v8", "enabled": False}
     assert call("power_status")["supplies"]["1v8"]["enabled"] is False
-    # the pod keeps the second one off (BP0122) and says how to allow both; the first stays on
-    with pytest.raises(ToolError, match="BP0122") as e:
-        call("power_on", supply="1v8")
-    if "BP0122" in error_catalog()["codes"]:   # the oldest SDK the pin allows has no text for it
-        assert "power_off with supply 3v3" in str(e.value) and "j1_3v3 and j1_1v8" in str(e.value)
-    assert call("power_status")["supplies"]["3v3"]["enabled"] is True
-    call("power_off", supply="3v3")
     assert call("power_on", supply="1v8")["supply"] == "1v8"
+    supplies = call("power_status")["supplies"]
+    assert supplies["3v3"]["enabled"] is True and supplies["1v8"]["enabled"] is True
     # the efuses were not touched
     assert not any(c[0] == "target_power" for c in fake_transport.calls if c[0] != "command")
     assert call("power_off", supply="external")["efuse"] == 2
@@ -1546,6 +1540,24 @@ def test_switched_supplies(fake_open, fake_transport):
         call("power_off", supply="5v", efuse=1)
     with pytest.raises(Exception, match="no current monitor"):
         call("measure_power", duration_s=1, supply="3v3")
+
+
+def test_second_switched_supply_is_refused(fake_open, fake_transport):
+    """Without a profile that enables both, the pod keeps the second one off (BP0122) and says how to
+    allow both; the first stays on."""
+    from embeddedci.benchpod.errors import error_catalog
+
+    fake_transport.features_rev = 22
+    fake_transport.switched = {"3v3": True, "1v8": False}
+    call("connect", connection="192.168.1.50", la_voltage=3.3)
+    with pytest.raises(ToolError, match="BP0122") as e:
+        call("power_on", supply="1v8")
+    if "BP0122" in error_catalog()["codes"]:   # the oldest SDK the pin allows has no text for it
+        assert "power_off with supply 3v3" in str(e.value) and "j1_3v3 and j1_1v8" in str(e.value)
+    supplies = call("power_status")["supplies"]
+    assert supplies["3v3"]["enabled"] is True and supplies["1v8"]["enabled"] is False
+    call("power_off", supply="3v3")
+    assert call("power_on", supply="1v8")["supply"] == "1v8"
 
 
 def test_switched_supplies_absent(connected):
