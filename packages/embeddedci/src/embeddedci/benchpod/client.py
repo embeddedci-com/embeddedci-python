@@ -277,6 +277,8 @@ SIG_LOCK_KINDS = ("ed25519", "lms", "lms-release")
 
 #: How long :meth:`BenchPod.reboot` waits for the pod to answer again, in seconds.
 REBOOT_WAIT_TIMEOUT = 60.0
+#: Pages :meth:`BenchPod.log` reads at most: several times the whole log, for a pod that logs while we read.
+_LOG_MAX_PAGES = 32
 #: The pod keeps answering for ~0.4 s after the reply (its reset is deferred so the reply flushes),
 #: and its network is down for seconds after that: poll from this long after the send.
 _REBOOT_FIRST_POLL_S = 1.5
@@ -2112,6 +2114,34 @@ class BenchPod:
             raise ValueError(f"level must be one of {', '.join(LOG_LEVELS)}, got {level!r}")
         self._require_capability("log_level", "Console log levels")
         return _log_level_from_reply(self.command({"cmd": "log_level", "set": name}))
+
+    # -- the pod's log ------------------------------------------------------
+
+    def log(self, *, previous: bool = False) -> str:
+        """The pod's recent log, for a support question without a serial console: the last 3 KB or so
+        since it started, oldest line first, each line with the pod's uptime in seconds in front.
+
+        ``previous=True`` reads the log of the boot before a crash or watchdog restart instead (empty
+        when there was none, or it was lost in a power cut). The log never holds Wi-Fi names,
+        passwords, tokens or keys; it does hold IP addresses and the device ID. Firmware after 4.2.9
+        (feature ``pod_log``); raises :class:`UnsupportedFeatureError` on older firmware."""
+        self._require_capability("pod_log", "Reading the pod's log")
+        text, at = "", 0
+        for _ in range(_LOG_MAX_PAGES):
+            req: Dict[str, Any] = {"cmd": "log", "from": at}
+            if previous:
+                req["boot"] = "prev"
+            page = _dict(self.command(req))
+            start, after, end, part = (page.get(k) for k in ("from", "next", "end", "text"))
+            if not (isinstance(start, int) and isinstance(after, int) and isinstance(part, str)):
+                raise BenchPodError(f"log: unexpected reply {page!r}")
+            if start != at and text and not text.endswith("\n"):
+                text += "\n"  # the lines between were pushed out while we read
+            text += part
+            if after == end or after == start:
+                break
+            at = after
+        return text
 
     # -- reboot -------------------------------------------------------------
 

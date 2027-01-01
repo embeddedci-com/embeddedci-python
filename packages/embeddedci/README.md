@@ -406,6 +406,19 @@ bp.set_log_level("debug")   # one of LOG_LEVELS: "error", "warn", "info", "debug
 Another name raises `ValueError` without asking the pod; older firmware raises
 `UnsupportedFeatureError` (it has no levels and prints everything).
 
+### The pod's log
+
+`bp.log()` returns the pod's recent log as text: the last 3 KB or so since it started, each line with
+the pod's uptime in seconds in front (firmware after 4.2.9, feature `pod_log`). Use it for a support
+question without a serial console. `bp.log(previous=True)` reads the log of the boot before a crash,
+and is empty when there was none.
+
+```python
+print(bp.log())
+```
+
+It has IP addresses and the device ID, but never Wi-Fi names, passwords, tokens or keys.
+
 ### Reboot
 
 `bp.reboot()` restarts the pod: it stops the DAC and control loop, switches the DUT supplies off and

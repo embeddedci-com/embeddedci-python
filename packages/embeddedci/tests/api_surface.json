@@ -153,6 +153,7 @@
     "load_wiring": "(self, name: 'Optional[str]' = None) -> 'Wiring'",
     "loader_update": "(self, *, confirm: 'Optional[str]' = None) -> \"'LoaderUpdate'\"",
     "local_lease": "(self) -> 'LocalLease'",
+    "log": "(self, *, previous: 'bool' = False) -> 'str'",
     "log_level": "(self) -> 'str'",
     "loop_input": "(self, input_code: 'Optional[int]' = None, *, source: 'Optional[LoopSource]' = None, step: 'Optional[int]' = None) -> 'LoopState'",
     "loop_probe": "(self) -> '_control_loop.IVPoint'",
