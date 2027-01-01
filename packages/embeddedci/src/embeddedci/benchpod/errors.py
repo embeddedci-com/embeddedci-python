@@ -723,6 +723,10 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0122": (FirmwareError, _NO_FIELDS),                   # power_supply_interlock {supply, other}
     "BP0123": (FirmwareError, _NO_FIELDS),                   # uart_tx_gap {max}
     "BP0124": (FirmwareError, _NO_FIELDS),                   # power_external_heat {seconds}
+    "BP0125": (FirmwareError, _NO_FIELDS),                   # wifi_bridge_no_mode {fw}
+    "BP0126": (FirmwareError, _NO_FIELDS),                   # capture_failed
+    "BP0127": (FirmwareError, _NO_FIELDS),                   # self_recovery {part, result}: in the pod's log only
+    "BP0128": (FirmwareError, _NO_FIELDS),                   # pod_too_hot {temp, resume}
 }
 
 
