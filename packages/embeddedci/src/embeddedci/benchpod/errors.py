@@ -727,6 +727,7 @@ _BY_CODE: Dict[str, Tuple[type, _FieldsFn]] = {
     "BP0126": (FirmwareError, _NO_FIELDS),                   # capture_failed
     "BP0127": (FirmwareError, _NO_FIELDS),                   # self_recovery {part, result}: in the pod's log only
     "BP0128": (FirmwareError, _NO_FIELDS),                   # pod_too_hot {temp, resume}
+    "BP0129": (FirmwareError, _NO_FIELDS),                   # capture_corrupted
 }
 
 

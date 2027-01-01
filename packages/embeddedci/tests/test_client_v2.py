@@ -200,7 +200,7 @@ def test_power_status_pod_temperature():
     bp, _ = _bp({"power_status": {**rails, "temp_c": 38, "heat_off": False}})
     ps = bp.power_status()
     assert ps.pod_temperature_c == 38 and ps.heat_off is False
-    bp, _ = _bp({"power_status": rails})          # firmware before 4.2.10
+    bp, _ = _bp({"power_status": rails})          # firmware before 4.3.0
     ps = bp.power_status()
     assert ps.pod_temperature_c is None and ps.heat_off is None
 

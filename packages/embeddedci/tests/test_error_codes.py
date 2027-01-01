@@ -147,6 +147,7 @@ CODED: Dict[str, Any] = {
     "BP0126": (FirmwareError, {}),
     "BP0127": (FirmwareError, {}),
     "BP0128": (FirmwareError, {}),
+    "BP0129": (FirmwareError, {}),
 }
 
 
