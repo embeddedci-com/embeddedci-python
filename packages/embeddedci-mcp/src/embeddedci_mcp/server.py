@@ -1027,6 +1027,9 @@ async def power_status() -> m.PowerStatusResult:
         hl = getattr(ps, "heat_limit", None)   # embeddedci after 4.2.3
         return m.PowerStatusResult(supplies=supplies, internal=supplies["5v"], external=supplies["external"],
                                    pod=pod, monitors=mons or None,
+                                   # embeddedci after 4.2.5
+                                   pod_temperature_c=getattr(ps, "pod_temperature_c", None),
+                                   heat_off=getattr(ps, "heat_off", None),
                                    heat_limit=None if hl is None else m.HeatLimitResult(
                                        state=hl.state, trips=hl.trips, retry_seconds=hl.retry_seconds))
 

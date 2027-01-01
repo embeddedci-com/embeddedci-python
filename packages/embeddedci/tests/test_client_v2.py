@@ -194,6 +194,17 @@ def test_power_status_input_alert():
     assert none_yet.min_voltage is None and none_yet.last_seconds_ago is None and none_yet.events == 0
 
 
+def test_power_status_pod_temperature():
+    rails = {"internal": {"ok": True, "bus_mv": 5012, "current_ua": 0},
+             "external": {"ok": False, "bus_mv": 0, "current_ua": 0}}
+    bp, _ = _bp({"power_status": {**rails, "temp_c": 38, "heat_off": False}})
+    ps = bp.power_status()
+    assert ps.pod_temperature_c == 38 and ps.heat_off is False
+    bp, _ = _bp({"power_status": rails})          # firmware before 4.2.10
+    ps = bp.power_status()
+    assert ps.pod_temperature_c is None and ps.heat_off is None
+
+
 def test_power_status_heat_limit():
     rails = {"internal": {"ok": True, "bus_mv": 5012, "current_ua": 2000000},
              "external": {"ok": True, "bus_mv": 12000, "current_ua": 0}}

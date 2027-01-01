@@ -1332,6 +1332,8 @@
       "monitors",
       "input_alert",
       "heat_limit",
+      "pod_temperature_c",
+      "heat_off",
       "raw"
     ],
     "external": "property",
