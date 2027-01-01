@@ -1,5 +1,10 @@
 # Changelog — `embeddedci`
 
+## Unreleased
+
+- `power_status().pod_temperature_c` (the pod's own processor, in degrees Celsius) and `power_status().heat_off` (the pod is too
+  hot and switched its supplies and outputs off), from firmware 4.2.10. `None` on older firmware.
+
 ## 4.2.5
 
 - On a pod that stores no wiring profiles (the BenchPod simulator, firmware before 4.0), the SDK now sets the I/O voltage of

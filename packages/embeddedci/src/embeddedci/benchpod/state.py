@@ -290,6 +290,12 @@ class PowerStatus:
     #: The heat limit on ``"5v"`` and ``"external"`` together (first v3 boards, firmware 4.2.7 and
     #: later); ``None`` on pods without it.
     heat_limit: Optional[HeatLimit] = None
+    #: The temperature of the pod's own processor in degrees Celsius, not of the board under test.
+    #: ``None`` on firmware before 4.2.10.
+    pod_temperature_c: Optional[int] = None
+    #: The pod is too hot and switched its supplies and outputs off (``BP0128``). ``None`` on firmware
+    #: before 4.2.10.
+    heat_off: Optional[bool] = None
     raw: Dict[str, Any] = _raw()
 
     @property
@@ -337,11 +343,13 @@ class PowerStatus:
         pod = one(d.get("pod")) if isinstance(d.get("pod"), Mapping) else None
         total_ua = _opt_int(_d(d.get("pod")), "total_ua")
         ia = _d(d.get("pod")).get("input_alert")
-        hl = d.get("heat_limit")
+        hl, hot = d.get("heat_limit"), d.get("heat_off")
         return cls(supplies=out, pod=pod,
                    total_current=None if total_ua is None else total_ua / 1e6,
                    input_alert=InputAlert.from_reply(ia) if isinstance(ia, Mapping) else None,
-                   heat_limit=HeatLimit.from_reply(hl) if isinstance(hl, Mapping) else None, raw=d)
+                   heat_limit=HeatLimit.from_reply(hl) if isinstance(hl, Mapping) else None,
+                   pod_temperature_c=_opt_int(d, "temp_c"),
+                   heat_off=hot if isinstance(hot, bool) else None, raw=d)
 
 
 @dataclass(frozen=True)

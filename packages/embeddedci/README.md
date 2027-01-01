@@ -1072,6 +1072,10 @@ switch-offs since boot, and `retry_seconds` is the time until external may be sw
 **Old names, still accepted:** `"internal"` for `"5v"`, the ints 1 and 2 and the `Efuse` enum
 (`INTERNAL`, `EXTERNAL`), and the keyword `efuse=` (a `DeprecationWarning`; passing both `supply=`
 and `efuse=` is a `ValueError`). `TargetStatus.internal` / `.external` / `.efuse(n)`,
+**Pod temperature (firmware 4.2.10).** `PowerStatus.pod_temperature_c` is the temperature of the pod's own processor, not of
+the board under test. `PowerStatus.heat_off` is `True` while the pod is too hot and keeps its supplies and outputs off.
+Both are `None` on older firmware.
+
 `PowerStatus.internal` / `.external` / `.rail(n)`, `Wiring.efuse` and `PowerProfile.efuse` are
 deprecated views of the dicts and fields above; `EfuseState` and `RailPower` are aliases of
 `SupplyState` and `SupplyPower`.
@@ -3283,7 +3287,7 @@ few built from other shapes); `to_dict()` goes the other way where a type is sen
 | `VrefOut` | `LaVoltage.vref_out` | `source`, `setting`, `measured` (V), `state`, `up`, `ok` |
 | `TargetStatus` | `target_status` | `supplies` (`"5v"`, `"external"`, and on v4 `"3v3"`, `"1v8"`: each a `SupplyState`), `supported`, `supply(name)` |
 | `SupplyState` | `TargetStatus.supplies` | `enabled`, `fault`, `valid` |
-| `PowerStatus` | `power_status` | `supplies` (`"5v"`, `"external"`: each a `SupplyPower`), `pod`, `total_current`, `monitors` (by name), `input_alert`, `supply(name)` |
+| `PowerStatus` | `power_status` | `supplies` (`"5v"`, `"external"`: each a `SupplyPower`), `pod`, `total_current`, `monitors` (by name), `input_alert`, `pod_temperature_c`, `heat_off`, `supply(name)` |
 | `SupplyPower` | `PowerStatus.supplies` | `ok`, `bus_voltage`, `current` |
 | `PowerProfile` | `measure_power`, `PowerProfileSession.result` | see [Power profiles](#power-profiles) |
 | `PowerProfileSession` | `power_profile` (a context manager) | `start()`, `stop()`, `status()`, `result` |

@@ -1,5 +1,9 @@
 # Changelog — `embeddedci-mcp`
 
+## Unreleased
+
+- `power_status` reports `pod_temperature_c` and `heat_off` (firmware 4.2.10 and an embeddedci that knows them; null otherwise).
+
 ## 4.2.4
 
 - New tool `pair`: pairs the computer the server runs on with the pod over `usb`, `usb:<name>` or `embeddedci:<device>`,
