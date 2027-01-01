@@ -291,10 +291,10 @@ class PowerStatus:
     #: later); ``None`` on pods without it.
     heat_limit: Optional[HeatLimit] = None
     #: The temperature of the pod's own processor in degrees Celsius, not of the board under test.
-    #: ``None`` on firmware before 4.2.10.
+    #: ``None`` on firmware before 4.3.0.
     pod_temperature_c: Optional[int] = None
     #: The pod is too hot and switched its supplies and outputs off (``BP0128``). ``None`` on firmware
-    #: before 4.2.10.
+    #: before 4.3.0.
     heat_off: Optional[bool] = None
     raw: Dict[str, Any] = _raw()
 

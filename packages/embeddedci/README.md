@@ -409,7 +409,7 @@ Another name raises `ValueError` without asking the pod; older firmware raises
 ### The pod's log
 
 `bp.log()` returns the pod's recent log as text: the last 3 KB or so since it started, each line with
-the pod's uptime in seconds in front (firmware after 4.2.9, feature `pod_log`). Use it for a support
+the pod's uptime in seconds in front (firmware 4.3.0+, feature `pod_log`). Use it for a support
 question without a serial console. `bp.log(previous=True)` reads the log of the boot before a crash,
 and is empty when there was none.
 
@@ -1085,7 +1085,7 @@ switch-offs since boot, and `retry_seconds` is the time until external may be sw
 **Old names, still accepted:** `"internal"` for `"5v"`, the ints 1 and 2 and the `Efuse` enum
 (`INTERNAL`, `EXTERNAL`), and the keyword `efuse=` (a `DeprecationWarning`; passing both `supply=`
 and `efuse=` is a `ValueError`). `TargetStatus.internal` / `.external` / `.efuse(n)`,
-**Pod temperature (firmware 4.2.10).** `PowerStatus.pod_temperature_c` is the temperature of the pod's own processor, not of
+**Pod temperature (firmware 4.3.0).** `PowerStatus.pod_temperature_c` is the temperature of the pod's own processor, not of
 the board under test. `PowerStatus.heat_off` is `True` while the pod is too hot and keeps its supplies and outputs off.
 Both are `None` on older firmware.
 

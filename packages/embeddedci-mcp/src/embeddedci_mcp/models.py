@@ -442,10 +442,10 @@ class PowerStatusResult(BaseModel):
         "First v3 boards only: 5v and external may not both run near their limits for more than about 1 s; "
         "then the pod switches external off for 10 s. Null on other pods."))
     pod_temperature_c: Optional[int] = Field(None, description=(
-        "Degrees Celsius of the pod's own processor, not of the board under test. Null on firmware before 4.2.10."))
+        "Degrees Celsius of the pod's own processor, not of the board under test. Null on firmware before 4.3.0."))
     heat_off: Optional[bool] = Field(None, description=(
         "The pod is too hot: its supplies and outputs are off and refused (BP0128) until it has cooled down. "
-        "Null on firmware before 4.2.10."))
+        "Null on firmware before 4.3.0."))
 
 
 class ResetResult(BaseModel):

@@ -2123,7 +2123,7 @@ class BenchPod:
 
         ``previous=True`` reads the log of the boot before a crash or watchdog restart instead (empty
         when there was none, or it was lost in a power cut). The log never holds Wi-Fi names,
-        passwords, tokens or keys; it does hold IP addresses and the device ID. Firmware after 4.2.9
+        passwords, tokens or keys; it does hold IP addresses and the device ID. Firmware 4.3.0+
         (feature ``pod_log``); raises :class:`UnsupportedFeatureError` on older firmware."""
         self._require_capability("pod_log", "Reading the pod's log")
         text, at = "", 0

@@ -1,8 +1,8 @@
 # Changelog — `embeddedci-mcp`
 
-## Unreleased
+## 4.3.0
 
-- `power_status` reports `pod_temperature_c` and `heat_off` (firmware 4.2.10 and an embeddedci that knows them; null otherwise).
+- `power_status` reports `pod_temperature_c` and `heat_off` (firmware 4.3.0 and an embeddedci that knows them; null otherwise).
 
 ## 4.2.4
 

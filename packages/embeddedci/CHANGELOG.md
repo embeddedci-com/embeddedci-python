@@ -1,14 +1,14 @@
 # Changelog — `embeddedci`
 
-## Unreleased
+## 4.3.0
 
 - `power_status().pod_temperature_c` (the pod's own processor, in degrees Celsius) and `power_status().heat_off` (the pod is too
-  hot and switched its supplies and outputs off), from firmware 4.2.10. `None` on older firmware.
-- Explanations and fixes for the codes of firmware 4.2.9 and 4.2.10: `BP0125` (a Wi-Fi bridge too old to switch its mode), `BP0126`
+  hot and switched its supplies and outputs off), from firmware 4.3.0. `None` on older firmware.
+- Explanations and fixes for the codes of firmware 4.2.9 and 4.3.0: `BP0125` (a Wi-Fi bridge too old to switch its mode), `BP0126`
   (the capture failed, before: only the text "capture failed"), `BP0127` (the pod restarted a part by itself, in its log) and
   `BP0128` (the pod is too hot).
 - `BenchPod.log()` returns the pod's recent log as text, and `log(previous=True)` the log of the boot before a crash. Needs firmware
-  after 4.2.9 (`pod_log`); older firmware raises `UnsupportedFeatureError`.
+  4.3.0 (`pod_log`); older firmware raises `UnsupportedFeatureError`.
 
 ## 4.2.5
 
